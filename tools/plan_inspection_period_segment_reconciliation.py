@@ -1,0 +1,167 @@
+"""Read-only, source-bound audit of missing canonical inspection-period segments.
+
+Never creates periods from compatibility scalar dates, decisions or minutes.
+Requires the audited immutable legacy snapshot and a read-only rehearsal DB.
+"""
+from __future__ import annotations
+
+import argparse
+from collections import Counter
+from datetime import date, datetime
+import json
+from pathlib import Path
+
+from sqlalchemy import text
+from sqlalchemy.orm import Session
+
+from backend.app.domain.inspection_periods import InspectionPeriodSourceState, parse_legacy_inspection_periods
+from backend.app.domain.phase2_import import normalize_row, parse_int
+from tools.backfill_inspection_outcome_periods import (
+    CANONICAL_WORKBOOK_SHA256, CANONICAL_SNAPSHOT_SHA256,
+    _case_projection, load_audited_snapshot_json,
+)
+from tools.plan_inspection_case_lifecycle_reconciliation import (
+    _resolve_case_identity, build_engine, require_rehearsal_database,
+)
+
+
+def _date(value):
+    if isinstance(value, datetime):
+        return None
+    if isinstance(value, date):
+        return value
+    if isinstance(value, str):
+        try:
+            return date.fromisoformat(value)
+        except ValueError:
+            pass
+    return None
+
+
+def plan_segments(legacy_rows, canonical_cases):
+    """Return diagnostics only, preserving the source order of every visit."""
+    seen = set()
+    records = []
+    for raw in legacy_rows:
+        raw_source = raw.get("__source_ktra", raw)
+        if not isinstance(raw_source, dict):
+            raise ValueError("invalid db.ktra source structure")
+        row = normalize_row(raw_source)
+        legacy_id = parse_int(row.get("ID"))
+        if legacy_id is None or legacy_id in seen:
+            raise ValueError("invalid or duplicate db.ktra legacy ID")
+        seen.add(legacy_id)
+        parsed = parse_legacy_inspection_periods(row.get("inspected_at"))
+        rec = {"legacy_inspection_id": legacy_id, "source_state": parsed.state.value,
+               "status": None, "case_id": None, "outcome_id": None,
+               "source_visits": [], "current_visits": []}
+        records.append(rec)
+        if parsed.state != InspectionPeriodSourceState.KNOWN or not parsed.segments:
+            rec["status"] = "BLOCKED_SOURCE_UNRESOLVED"
+            continue
+        expected = [(s.ordinal, s.started_on, s.ended_on) for s in parsed.segments]
+        rec["source_visits"] = [
+            {"ordinal": n, "started_on": a.isoformat(), "ended_on": b.isoformat()}
+            for n, a, b in expected
+        ]
+        identity, matches = _resolve_case_identity(legacy_id, canonical_cases)
+        if identity != "MATCHED" or len(matches) != 1:
+            rec["status"] = "BLOCKED_CASE_IDENTITY"
+            continue
+        case = matches[0]
+        rec["case_id"] = str(case["id"])
+        outcomes = case.get("outcomes") or []
+        if len(outcomes) != 1:
+            rec["status"] = "BLOCKED_OUTCOME_CARDINALITY"
+            continue
+        outcome = outcomes[0]
+        rec["outcome_id"] = str(outcome["id"])
+        current = outcome.get("inspection_period_segments") or []
+        actual = []
+        for item in current:
+            a, b, ordinal = _date(item.get("started_on")), _date(item.get("ended_on")), item.get("ordinal")
+            if type(ordinal) is not int or ordinal < 1 or a is None or b is None or a > b:
+                rec["status"] = "BLOCKED_INVALID_CANONICAL_SEGMENT"
+                break
+            actual.append((ordinal, a, b))
+        if rec["status"] is not None:
+            continue
+        rec["current_visits"] = [
+            {"ordinal": n, "started_on": a.isoformat(), "ended_on": b.isoformat()}
+            for n, a, b in actual
+        ]
+        if actual:
+            rec["status"] = "ALREADY_MATCHES" if actual == expected else "CONFLICT_CANONICAL_SEGMENTS"
+            continue
+        if outcome.get("inspection_period_state") not in (None, "KNOWN"):
+            rec["status"] = "BLOCKED_SOURCE_OWNED_STATE"
+            continue
+        raw_start, raw_end = outcome.get("inspected_on"), outcome.get("inspected_to_on")
+        start, end = _date(raw_start), _date(raw_end)
+        if (raw_start is not None and start is None) or (raw_end is not None and end is None):
+            rec["status"] = "BLOCKED_INVALID_SCALAR_DATE"
+        elif (start is None and end is not None) or (start is not None and end is not None and start > end):
+            rec["status"] = "CONFLICT_SCALAR_DATE"
+        elif len(expected) == 1:
+            _, source_start, source_end = expected[0]
+            rec["status"] = ("CONFLICT_SCALAR_DATE"
+                if (start is not None and start != source_start) or (end is not None and end != source_end)
+                else "CANDIDATE_SINGLE_SOURCE_VERIFIED")
+        else:
+            rec["status"] = ("CANDIDATE_MULTI_SOURCE_VERIFIED" if start is None and end is None
+                             else "BLOCKED_MULTI_WITH_SCALAR")
+    counts = dict(sorted(Counter(item["status"] for item in records).items()))
+    eligible = {"CANDIDATE_SINGLE_SOURCE_VERIFIED", "CANDIDATE_MULTI_SOURCE_VERIFIED"}
+    return {"schema_version": "inspection-period-segment-source-plan/v1",
+            "database_mutated": False,
+            "summary": {"rows": len(records), "statuses": counts,
+                        "segment_insert_candidates": sum(r["status"] in eligible for r in records),
+                        "unresolved": sum(r["status"] not in eligible | {"ALREADY_MATCHES"} for r in records)},
+            "records": records}
+
+
+def run_readonly(database_url, snapshot):
+    require_rehearsal_database(database_url)
+    engine = build_engine(database_url)
+    try:
+        with engine.connect() as connection:
+            transaction = connection.begin()
+            try:
+                connection.execute(text("SET TRANSACTION READ ONLY"))
+                if connection.execute(text("SELECT current_database()")).scalar_one() != "gxp_legacy_rehearsal":
+                    raise RuntimeError("wrong database")
+                if str(connection.execute(text("SHOW transaction_read_only")).scalar_one()).lower() != "on":
+                    raise RuntimeError("read-only transaction not established")
+                session = Session(bind=connection, autoflush=False)
+                try:
+                    result = plan_segments(snapshot["legacy_rows"], _case_projection(session))
+                finally:
+                    session.close()
+                result["source_snapshot_sha256"] = snapshot["file_integrity_sha256"]
+                result["source_workbook_sha256"] = snapshot["provenance"]["source_workbook_sha256"]
+                return result
+            finally:
+                transaction.rollback()
+    finally:
+        engine.dispose()
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--database-url", required=True)
+    parser.add_argument("--snapshot", type=Path, required=True)
+    parser.add_argument("--expected-workbook-sha256", default=CANONICAL_WORKBOOK_SHA256)
+    parser.add_argument("--expected-snapshot-sha256", default=CANONICAL_SNAPSHOT_SHA256)
+    parser.add_argument("--output", type=Path, required=True)
+    args = parser.parse_args()
+    snapshot = load_audited_snapshot_json(
+        args.snapshot,
+        expected_workbook_sha256=args.expected_workbook_sha256,
+        expected_snapshot_sha256=args.expected_snapshot_sha256)
+    result = run_readonly(args.database_url, snapshot)
+    args.output.write_text(json.dumps(result, ensure_ascii=False, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    print(json.dumps({"summary": result["summary"], "output": str(args.output)}, sort_keys=True))
+
+
+if __name__ == "__main__":
+    main()

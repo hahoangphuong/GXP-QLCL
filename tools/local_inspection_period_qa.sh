@@ -4,7 +4,6 @@
 set -Eeuo pipefail
 umask 077
 export PYTHONDONTWRITEBYTECODE=1
-export PYTEST_DISABLE_PLUGIN_AUTOLOAD=1
 
 MODE="${1:-focused}"
 EXPECTED_SHA="${2:-}"
@@ -53,6 +52,22 @@ TEST_ARGS=(
   tests/test_materialize_inspection_period_segments.py
 )
 if [[ "$MODE" == "full" ]]; then
+  if [[ "${GXP_QA_DISPOSABLE_POSTGRES:-}" != "YES_DISPOSABLE_ONLY" ]]; then
+    echo "BLOCKED=FULL_SUITE_REQUIRES_EXPLICIT_DISPOSABLE_POSTGRES" >&2
+    exit 2
+  fi
+  # Never allow the full tests to touch a live, rehearsal or production DB.
+  "$PYTHON" -B - <<'PY'
+import os
+from sqlalchemy.engine import make_url
+url_text = os.environ.get("DATABASE_URL", "")
+if not url_text:
+    raise SystemExit("BLOCKED=DATABASE_URL_REQUIRED")
+url = make_url(url_text)
+if url.database != "gxp_qlcl_test" or url.host not in {"127.0.0.1", "localhost"}:
+    raise SystemExit("BLOCKED=NOT_LOCAL_DISPOSABLE_POSTGRES")
+print("DISPOSABLE_DB=localhost/gxp_qlcl_test")
+PY
   TEST_ARGS=(tests)
 fi
 
@@ -78,7 +93,7 @@ from pathlib import Path
 
 data = Path(os.environ["GXP_QA_LOG"]).read_bytes()
 content = data.decode("utf-8", errors="replace")
-totals = re.findall(r"(?m)^.*?(?:(\\d+) passed|(?:\\d+) failed|(?:\\d+) skipped).*? in [0-9.]+s\\s*$", content)
+totals = re.findall(r"(?m)^.*?(?:(\d+) passed|(?:\d+) failed|(?:\d+) skipped).*? in [0-9.]+s\s*$", content)
 passed = [int(n) for n in totals if n]
 result = {
     "schema_version": "gxp-local-qa-receipt/v1",
@@ -93,7 +108,7 @@ result = {
     "github_required_checks_replaced": False,
 }
 Path(os.environ["GXP_QA_RUN"], "receipt.json").write_text(
-    json.dumps(result, indent=2, sort_keys=True) + "\\n", encoding="utf-8"
+    json.dumps(result, indent=2, sort_keys=True) + "\n", encoding="utf-8"
 )
 print("QA_RECEIPT=" + str(Path(os.environ["GXP_QA_RUN"], "receipt.json")))
 print("QA_TEST_EXIT=" + str(result["pytest_exit_code"]))

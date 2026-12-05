@@ -112,7 +112,7 @@ describe("CaseApplicationWorkspace inspection-folder lookup", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Tra cứu thư mục kiểm tra" }));
 
-    expect(await screen.findByRole("alert")).toHaveTextContent("Không đủ định danh legacy");
+    expect(await screen.findByRole("alert")).toHaveTextContent("Chưa đủ thông tin để tìm thư mục kiểm tra");
     expect(screen.queryByText("Không thể truy cập lưu trữ:")).not.toBeInTheDocument();
   });
 
@@ -169,7 +169,7 @@ describe("CaseApplicationWorkspace inspection-folder lookup", () => {
     fireEvent.click(screen.getByRole("button", { name: "Tra cứu thư mục kiểm tra" }));
 
     expect(await screen.findByRole("alert")).toHaveTextContent("Không thể truy cập lưu trữ: SMB unavailable");
-    expect(screen.queryByText("Không đủ định danh legacy")).not.toBeInTheDocument();
+    expect(screen.queryByText(/Chưa đủ thông tin để tìm thư mục kiểm tra/)).not.toBeInTheDocument();
   });
 
   it("rejects a late success from case A after switching to case B and releases B lookup", async () => {

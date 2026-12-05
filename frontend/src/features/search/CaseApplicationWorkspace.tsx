@@ -326,7 +326,7 @@ export function CaseApplicationWorkspace({
         {folderLookup?.status === "resolved" ? <p>Đã tìm thấy thư mục: {folderLookup.relative_path}</p> : null}
         {folderLookup?.status === "ambiguous" ? <p role="alert">Có {folderLookup.candidate_count} thư mục trùng khớp; không chọn tự động.</p> : null}
         {folderLookup?.status === "not_found" ? <p role="alert">Không tìm thấy thư mục kiểm tra khớp chính xác.</p> : null}
-        {folderLookup?.status === "invalid" ? <p role="alert">Không đủ định danh legacy để tra cứu thư mục kiểm tra.</p> : null}
+        {folderLookup?.status === "invalid" ? <p role="alert">Chưa đủ thông tin để tìm thư mục kiểm tra của hồ sơ này.</p> : null}
         {folderLookupError ? <p className="form-error" role="alert">Không thể truy cập lưu trữ: {folderLookupError}</p> : null}
       </section>
     </div>

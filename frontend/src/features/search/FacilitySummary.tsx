@@ -45,7 +45,6 @@ export function FacilitySummary({ summary, profileActions }: { summary: Facility
         <SummaryField label="Thông tin liên hệ" value={summary.contact_information} className="general-contact" />
         <SummaryField label="Chuyên viên" value={summary.assigned_specialist} />
         <SummaryField label="Nước ngoài" value={summary.company_foreign_investment} className="general-highlight" />
-        <SummaryField label="Tỉnh/thành" value={summary.province_name} />
       </dl>
     </section>
   </div>;

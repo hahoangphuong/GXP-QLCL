@@ -1794,7 +1794,7 @@ describe("App Slice A.4 search workspace", () => {
     fireEvent.click(screen.getByRole("button", { name: "Kiểm tra thực tế" }));
 
     expect(await screen.findByText("Chưa có nội dung phạm vi đánh giá để hiển thị.")).toBeInTheDocument();
-    expect(screen.getByText("Chưa có phạm vi chứng nhận GPs canonical liên kết trực tiếp với hồ sơ này.")).toBeInTheDocument();
+    expect(screen.getByText("Chưa có phạm vi chứng nhận GPs cho hồ sơ này.")).toBeInTheDocument();
   });
 
   it("enables only Tái đánh giá when backend readiness says available and keeps other actions disabled", async () => {
@@ -3800,16 +3800,26 @@ describe("App Slice A.4 search workspace", () => {
     expect(container.querySelectorAll(".inspection-workflow-layout .document-workspace")).toHaveLength(1);
     expect(container.querySelector(".inspection-document-column")).toContainElement(screen.getByRole("table", { name: "Danh sách tài liệu liên quan" }));
     expect(container.querySelector(".inspection-date-fields")).toContainElement(screen.getByText("Ngày kiểm tra"));
-    for (const field of ["Từ ngày", "Đến ngày", "Số/Tham chiếu QĐKT", "Biên bản legacy (chỉ đọc)", "Tiêu chuẩn áp dụng", "Đánh giá kết quả"]) {
+    for (const field of ["Ngày kiểm tra", "Ngày viết báo cáo", "Số/Tham chiếu QĐKT", "Tiêu chuẩn áp dụng", "Đánh giá kết quả"]) {
       expect(screen.getAllByText(field).length).toBeGreaterThan(0);
     }
     expect(screen.getByRole("button", { name: "Sửa đoàn kiểm tra" })).toBeDisabled();
     expect(screen.getByText(/structured_read_unavailable/i)).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Chỉnh sửa" })).not.toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Sửa Từ ngày kế hoạch" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Sửa Đến ngày kế hoạch" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Sửa Từ ngày kế hoạch", hidden: true })).not.toBeVisible();
+    expect(screen.getByRole("button", { name: "Sửa Đến ngày kế hoạch", hidden: true })).not.toBeVisible();
+    fireEvent.click(screen.getByText("Thông tin kế hoạch"));
+    expect(screen.getByRole("button", { name: "Sửa Từ ngày kế hoạch" })).toBeVisible();
+    expect(screen.getByRole("button", { name: "Sửa Đến ngày kế hoạch" })).toBeVisible();
     expect(screen.getByRole("button", { name: "Sửa các đợt kiểm tra" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Sửa Kết quả kiểm tra" })).toBeInTheDocument();
+    const stageViewport = container.querySelector<HTMLElement>(".event-step-content")!;
+    stageViewport.scrollTop = 126;
+    fireEvent.click(screen.getByRole("button", { name: "Xử lý tiếp", exact: true }));
+    expect(stageViewport.scrollTop).toBe(0);
+    expect(screen.getByRole("region", { name: "Kết quả xử lý hồ sơ" })).toBeVisible();
+    expect(apiMocks.upsertInspectionPlan).not.toHaveBeenCalled();
+    expect(apiMocks.upsertInspectionOutcome).not.toHaveBeenCalled();
   });
 
   it("lets the operator edit only CaseApplication owner fields and cancel back to authoritative values", async () => {
@@ -4825,6 +4835,7 @@ describe("App Slice A.4 search workspace", () => {
 
     expect(await screen.findByText("Kế hoạch kiểm tra")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Kiểm tra thực tế" })).toHaveAttribute("aria-current", "step");
+    fireEvent.click(screen.getByText("Thông tin kế hoạch"));
     await activateInlineEditor("Sửa Từ ngày kế hoạch");
     fireEvent.change(screen.getByLabelText("Từ ngày kế hoạch"), { target: { value: "2026-09-01" } });
     fireEvent.click(screen.getByRole("button", { name: "Lưu Từ ngày" }));

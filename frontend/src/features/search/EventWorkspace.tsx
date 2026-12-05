@@ -644,7 +644,12 @@ export function EventWorkspace({
   onFinalizeInspectionOutcome?: (payload: InspectionFinalEvaluationRequest) => Promise<void>;
 }) {
   const rootRef = useRef<HTMLElement>(null);
+  const stepContentRef = useRef<HTMLDivElement>(null);
   const pendingLifecycleFocus = useRef<{ caseId: string; target: CaseGuidanceTarget } | null>(null);
+  // Start at the selected stage's form before a targeted shortcut applies focus.
+  useLayoutEffect(() => {
+    if (stepContentRef.current) stepContentRef.current.scrollTop = 0;
+  }, [activeTab, selectedHistory?.id, selectedHistory?.source_type]);
   useLayoutEffect(() => {
     const request = pendingLifecycleFocus.current;
     if (!request) return;
@@ -696,33 +701,7 @@ export function EventWorkspace({
         </ol>
       </nav>
       <div className={selectedHistory.source_type === "case" && caseWorkspace ? "workspace-body event-workspace-body has-scope-context" : "workspace-body event-workspace-body"}>
-        <div className="event-step-content">
-        {selectedHistory.source_type === "case" && caseWorkspace && !caseWorkspaceLoading && !caseWorkspaceError ? <CaseNextActions key={selectedHistory.id} workspace={caseWorkspace} onNavigate={(target, relatedId) => {
-          if (target === "certificate_edit" || target === "certificate_promote") {
-            pendingLifecycleFocus.current = null;
-            if (relatedId) onNavigateCaseCertificate?.(relatedId);
-            return;
-          }
-          if (target === "capa" && relatedId) onSelectedRemediationCycleChange(relatedId);
-          pendingLifecycleFocus.current = { caseId: selectedHistory.id, target };
-          const tab = guidanceTab(target);
-          if (effectiveActiveTab === tab) {
-            pendingLifecycleFocus.current = null;
-            rootRef.current?.querySelector<HTMLElement>(GUIDANCE_SELECTORS[target])?.focus();
-          } else onTabChange(tab);
-        }} /> : null}
-        {selectedHistory.source_type === "case" && caseWorkspace && !caseWorkspaceLoading && !caseWorkspaceError && effectiveActiveTab !== "Kiểm tra" ? (
-          <div className="case-transition-navigation">
-            {(caseWorkspace.transition_actions ?? []).length > 0 ? <button type="button" className="secondary" onClick={() => { pendingLifecycleFocus.current = { caseId: selectedHistory.id, target: "lifecycle" }; onTabChange("Kiểm tra"); }}>Xem chuyển trạng thái hồ sơ</button> : null}
-            {effectiveActiveTab === "Khắc phục" && caseWorkspace.inspection.final_evaluation_readiness?.available ? <button type="button" className="secondary" onClick={() => { pendingLifecycleFocus.current = { caseId: selectedHistory.id, target: "final" }; onTabChange("Kiểm tra"); }}>Đến đánh giá cuối cùng</button> : null}
-          </div>
-        ) : null}
-        {selectedHistory.source_type === "case" && caseWorkspace && !caseWorkspaceLoading && !caseWorkspaceError ? (
-          <CaseApprovalCertificateHandoff workspace={caseWorkspace} activeTab={effectiveActiveTab} onNavigate={(tab) => {
-            pendingLifecycleFocus.current = { caseId: selectedHistory.id, target: tab === "Chứng nhận GxP" ? "certificate" : "approval" };
-            onTabChange(tab);
-          }} />
-        ) : null}
+        <div className="event-step-content" ref={stepContentRef}>
         {selectedHistory.source_type === "change_request" ? (
           changeRequestWorkspaceLoading ? (
             <EmptyState title="Đang tải workspace thay đổi" description="Đang lấy dữ liệu đọc theo yêu cầu thay đổi đã chọn từ authenticated API." />
@@ -785,6 +764,30 @@ export function EventWorkspace({
         ) : (
           <EmptyState title="Chưa có workspace hồ sơ" description="Backend chưa trả dữ liệu workspace cho lựa chọn case hiện tại." />
         )}
+        {selectedHistory.source_type === "case" && caseWorkspace && !caseWorkspaceLoading && !caseWorkspaceError ? <>
+          <CaseNextActions key={selectedHistory.id} workspace={caseWorkspace} onNavigate={(target, relatedId) => {
+            if (target === "certificate_edit" || target === "certificate_promote") {
+              pendingLifecycleFocus.current = null;
+              if (relatedId) onNavigateCaseCertificate?.(relatedId);
+              return;
+            }
+            if (target === "capa" && relatedId) onSelectedRemediationCycleChange(relatedId);
+            pendingLifecycleFocus.current = { caseId: selectedHistory.id, target };
+            const tab = guidanceTab(target);
+            if (effectiveActiveTab === tab) {
+              pendingLifecycleFocus.current = null;
+              rootRef.current?.querySelector<HTMLElement>(GUIDANCE_SELECTORS[target])?.focus();
+            } else onTabChange(tab);
+          }} />
+          {effectiveActiveTab !== "Kiểm tra" ? <div className="case-transition-navigation">
+            {(caseWorkspace.transition_actions ?? []).length > 0 ? <button type="button" className="secondary" onClick={() => { pendingLifecycleFocus.current = { caseId: selectedHistory.id, target: "lifecycle" }; onTabChange("Kiểm tra"); }}>Xem chuyển trạng thái hồ sơ</button> : null}
+            {effectiveActiveTab === "Khắc phục" && caseWorkspace.inspection.final_evaluation_readiness?.available ? <button type="button" className="secondary" onClick={() => { pendingLifecycleFocus.current = { caseId: selectedHistory.id, target: "final" }; onTabChange("Kiểm tra"); }}>Đến đánh giá cuối cùng</button> : null}
+          </div> : null}
+          <CaseApprovalCertificateHandoff workspace={caseWorkspace} activeTab={effectiveActiveTab} onNavigate={(tab) => {
+            pendingLifecycleFocus.current = { caseId: selectedHistory.id, target: tab === "Chứng nhận GxP" ? "certificate" : "approval" };
+            onTabChange(tab);
+          }} />
+        </> : null}
         </div>
         {selectedHistory.source_type === "case" && caseWorkspace ? (
           <div className="event-scope-context">

@@ -7,6 +7,7 @@ import { CaseDraftSession } from "./CaseDraftSession";
 
 const workspace = {
   case_summary: { id: "case-uuid", site_id: "site-uuid", production_line_id: "line-uuid" },
+  inspection: { final_evaluation: null, compliance_due_on: null, approval_submissions: [] },
   processing: {
     row_version: 9, assessed_on: "2026-09-01", assessor_name: "Dossier assessor",
     assessment_result: "Dossier result", notes: "Dossier draft owner",
@@ -37,12 +38,38 @@ describe("Processing timeline presentation and ownership", () => {
     expect(within(rows[2]).getByText("Raw server event")).toBeInTheDocument();
     expect(rows[3]).toHaveTextContent("custom_event");
     expect(screen.queryByText("Dossier result")).not.toBeInTheDocument();
-    expect(screen.queryByText("Đánh giá cuối")).not.toBeInTheDocument();
-    expect(screen.queryByText("Hạn kiểm tra tuân thủ")).not.toBeInTheDocument();
+    expect(screen.getByText("Đánh giá cuối")).toBeVisible();
+    expect(screen.getByText("Hạn kiểm tra tuân thủ")).toBeVisible();
     expect(container.querySelectorAll("textarea, .editable-detail-value")).toHaveLength(0);
     expect(screen.getByRole("textbox", { name: "Tìm mốc xử lý" })).toBeInTheDocument();
     expect(container.querySelectorAll("input")).toHaveLength(1);
     for (const key of ["F2", "Enter", "Escape"]) fireEvent.keyDown(rows[1], { key });
+    expect(save).not.toHaveBeenCalled();
+  });
+
+  it("shows the four original disposition fields before the timeline using the exact outcome and PCT/CT rounds", () => {
+    const save = vi.fn();
+    const value: CaseWorkspace = { ...workspace, inspection: { ...workspace.inspection,
+      outcome_result: "Kết quả kiểm tra ban đầu", final_evaluation: "Đạt sau khắc phục", compliance_due_on: "2026-09-22",
+      approval_submissions: [
+        { approval_submission_id: "p1", case_id: "case-uuid", stage: "PCT", round_no: 1, reference: "PCT-01", submitted_on: "2026-09-04", completed_on: "2026-09-05", row_version: 1, submitted_time: null, completed_time: null, pct_submission_id: null },
+        { approval_submission_id: "c1", case_id: "case-uuid", stage: "CT", round_no: 1, reference: "CT-01", submitted_on: null, completed_on: "2026-09-09", row_version: 1, submitted_time: null, completed_time: null, pct_submission_id: "p1" },
+        { approval_submission_id: "p2", case_id: "case-uuid", stage: "PCT", round_no: 2, reference: "PCT-02", submitted_on: "2026-09-06", completed_on: null, row_version: 1, submitted_time: null, completed_time: null, pct_submission_id: null },
+      ],
+    }};
+    const { container } = render(<CaseProcessingWorkspace caseWorkspace={value} onSave={save} view="timeline" />);
+    const form = screen.getByRole("region", { name: "Kết quả xử lý hồ sơ" });
+    expect(container.querySelector(".processing-timeline")?.firstElementChild).toBe(form);
+    const fields = [...form.querySelectorAll(".detail-field")];
+    expect(fields.map(field => field.querySelector(".detail-label")?.textContent)).toEqual(
+      ["Đánh giá cuối", "Hạn kiểm tra tuân thủ", "Số phiếu trình PCT & ngày", "Số phiếu trình CT & ngày"],
+    );
+    expect(fields[0]).toHaveTextContent("Đạt sau khắc phục");
+    expect(fields[1]).toHaveTextContent("22-09-2026");
+    expect(fields[2]).toHaveTextContent("Lần 1: PCT-01 · 04-09-2026 Lần 2: PCT-02 · 06-09-2026");
+    expect(fields[3]).toHaveTextContent("CT-01");
+    expect(form).not.toHaveTextContent(/09-09-2026|05-09-2026|Kết quả kiểm tra ban đầu|Dossier result/);
+    expect(within(form).queryByRole("button")).not.toBeInTheDocument();
     expect(save).not.toHaveBeenCalled();
   });
 

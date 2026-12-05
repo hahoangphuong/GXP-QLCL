@@ -11,14 +11,15 @@ from datetime import date, datetime
 import json
 from pathlib import Path
 
-from sqlalchemy import text
+from sqlalchemy import select, text
 from sqlalchemy.orm import Session
 
 from backend.app.domain.inspection_periods import InspectionPeriodSourceState, parse_legacy_inspection_periods
+from backend.app.db.models.phase1 import Case, LegacyIdMap, InspectionOutcome, InspectionPeriodSegment
 from backend.app.domain.phase2_import import normalize_row, parse_int
 from tools.backfill_inspection_outcome_periods import (
     CANONICAL_WORKBOOK_SHA256, CANONICAL_SNAPSHOT_SHA256,
-    _case_projection, load_audited_snapshot_json,
+    _case_record, load_audited_snapshot_json,
 )
 from tools.plan_inspection_case_lifecycle_reconciliation import (
     _resolve_case_identity, build_engine, require_rehearsal_database,
@@ -137,6 +138,36 @@ def plan_segments(legacy_rows, canonical_cases):
             "records": records}
 
 
+
+def _bulk_case_projection(session: Session):
+    """Four SELECTs instead of a per-Case N+1 loop on the small rehearsal VM."""
+    cases = list(session.scalars(select(Case).order_by(Case.id)))
+    mappings = list(session.scalars(select(LegacyIdMap).where(LegacyIdMap.target_table == "case")))
+    outcomes = list(session.scalars(select(InspectionOutcome)))
+    segments = list(session.scalars(
+        select(InspectionPeriodSegment).order_by(
+            InspectionPeriodSegment.inspection_outcome_id, InspectionPeriodSegment.ordinal)))
+    mappings_by_case = {}
+    for mapping in mappings:
+        mappings_by_case.setdefault(mapping.target_entity_id, []).append(mapping)
+    outcomes_by_case = {}
+    for outcome in outcomes:
+        outcomes_by_case.setdefault(outcome.case_id, []).append(outcome)
+    segments_by_outcome = {}
+    for segment in segments:
+        segments_by_outcome.setdefault(segment.inspection_outcome_id, []).append(segment)
+    result = []
+    for case in cases:
+        owned_outcomes = outcomes_by_case.get(case.id, [])
+        owned_segments = [
+            segment for outcome in owned_outcomes
+            for segment in segments_by_outcome.get(outcome.id, [])
+        ]
+        result.append(_case_record(
+            case, mappings_by_case.get(case.id, []), owned_outcomes, owned_segments))
+    return result
+
+
 def run_readonly(database_url, snapshot):
     require_rehearsal_database(database_url)
     engine = build_engine(database_url)
@@ -151,7 +182,7 @@ def run_readonly(database_url, snapshot):
                     raise RuntimeError("read-only transaction not established")
                 session = Session(bind=connection, autoflush=False)
                 try:
-                    result = plan_segments(snapshot["legacy_rows"], _case_projection(session))
+                    result = plan_segments(snapshot["legacy_rows"], _bulk_case_projection(session))
                 finally:
                     session.close()
                 result["source_snapshot_sha256"] = snapshot["file_integrity_sha256"]

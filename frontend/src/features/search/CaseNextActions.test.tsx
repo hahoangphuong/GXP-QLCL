@@ -5,6 +5,11 @@ import type { CaseWorkspace, LifecycleActionReadiness } from "../../types";
 import { CaseNextActions } from "./CaseNextActions";
 
 const action = (action_key: string, available: boolean, reason_code: string | null = null, label = action_key): LifecycleActionReadiness => ({ action_key, label, available, reason_code, required_permissions: [], expected_version: 1 });
+function openGuidance() {
+  const summary = screen.getByText(/^Thao tác hồ sơ ·/);
+  expect(summary.closest("details")).not.toHaveAttribute("open");
+  fireEvent.click(summary);
+}
 function workspace(): CaseWorkspace {
   return {
     case_summary: { id: "case-A", state: "inspection_completed", gxp_type: "GMP" },
@@ -22,6 +27,9 @@ describe("Case next-action guidance", () => {
     const navigate = vi.fn();
     render(<CaseNextActions workspace={workspace()} onNavigate={navigate} />);
     const panel = screen.getByRole("region", { name: "Bước xử lý tiếp theo" });
+    expect(navigate).not.toHaveBeenCalled();
+    openGuidance();
+    expect(within(panel).getByRole("heading", { name: "Kiểm tra thực tế" })).toBeVisible();
     fireEvent.click(within(panel).getByRole("button", { name: "Đến: Đánh giá khắc phục — lần 2" }));
     expect(navigate).toHaveBeenCalledWith("capa", "cycle-A");
     fireEvent.click(within(panel).getByRole("button", { name: "Đến: create_approval_pct" }));
@@ -32,7 +40,7 @@ describe("Case next-action guidance", () => {
     expect(navigate).toHaveBeenLastCalledWith("plan", undefined);
     fireEvent.click(within(panel).getByRole("button", { name: "Đến: Cập nhật kết quả kiểm tra" }));
     expect(navigate).toHaveBeenLastCalledWith("outcome", undefined);
-    fireEvent.click(within(panel).getByRole("button", { name: "Đến: Hoàn thiện chứng nhận GCN-A (certificate-A)" }));
+    fireEvent.click(within(panel).getByRole("button", { name: "Đến: Hoàn thiện chứng nhận GCN-A · GMP" }));
     expect(navigate).toHaveBeenLastCalledWith("certificate_edit", "certificate-A");
     expect(within(panel).queryByRole("button", { name: /Cấp GCN/ })).not.toBeInTheDocument();
     fireEvent.click(within(panel).getByText(/Chưa đủ điều kiện/));
@@ -51,10 +59,11 @@ describe("Case next-action guidance", () => {
     next.certificate_issue_readiness = { ...next.certificate_issue_readiness, reason_code: "terminal_case" };
     next.linked_gxp_certificates = [];
     const { rerender } = render(<CaseNextActions workspace={first} onNavigate={vi.fn()} />);
+    openGuidance();
     expect(screen.getByRole("button", { name: /Đánh giá khắc phục/ })).toBeInTheDocument();
     rerender(<CaseNextActions workspace={next} onNavigate={vi.fn()} />);
     expect(screen.queryByRole("button", { name: /Đánh giá khắc phục/ })).not.toBeInTheDocument();
-    expect(screen.getByText(/Backend chưa cung cấp thao tác sẵn sàng/)).toBeInTheDocument();
+    expect(screen.getByText(/Chưa có thao tác sẵn sàng/)).toBeInTheDocument();
   });
 
   it("does not invent readiness for a missing or mismatched certificate contract", () => {
@@ -63,9 +72,10 @@ describe("Case next-action guidance", () => {
     value.stage_edit_actions = undefined;
     value.remediation.actions = [action("unknown_future_action", true)];
     render(<CaseNextActions workspace={value} onNavigate={vi.fn()} />);
+    openGuidance();
     expect(screen.queryByRole("button", { name: /Cấp GCN/ })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /unknown_future_action/ })).not.toBeInTheDocument();
-    expect(screen.getByText(/Backend chưa cung cấp readiness riêng cho hồ sơ đăng ký/)).toBeInTheDocument();
+    expect(screen.getByText(/Chưa có thông tin điều kiện thao tác cho hồ sơ đăng ký/)).toBeInTheDocument();
   });
 
   it("keeps per-certificate readiness and navigation bound to the exact Certificate UUID", () => {
@@ -76,11 +86,13 @@ describe("Case next-action guidance", () => {
     ] as never;
     const navigate = vi.fn();
     render(<CaseNextActions workspace={value} onNavigate={navigate} />);
-    fireEvent.click(screen.getByRole("button", { name: "Đến: Xử lý hiện hành chứng nhận DUPLICATE (certificate-B)" }));
+    const panel = screen.getByRole("region", { name: "Bước xử lý tiếp theo" });
+    openGuidance();
+    fireEvent.click(screen.getByRole("button", { name: "Đến: Xử lý hiện hành chứng nhận DUPLICATE · GMP (bản ghi 2)" }));
     expect(navigate).toHaveBeenCalledExactlyOnceWith("certificate_promote", "certificate-B");
     fireEvent.click(screen.getByText(/Chưa đủ điều kiện/));
-    expect(screen.getByText(/certificate-A/)).toBeVisible();
-    expect(screen.getAllByText(/certificate-B/)).toHaveLength(2);
+    expect(screen.getByText(/DUPLICATE · GMP \(bản ghi 1\)/)).toBeVisible();
+    expect(panel).not.toHaveTextContent(/certificate-[AB]/);
   });
 
   it("shows canonical evidence without equating a closed Case with certificate issuance", () => {
@@ -90,5 +102,6 @@ describe("Case next-action guidance", () => {
     render(<CaseNextActions workspace={value} onNavigate={vi.fn()} />);
     expect(screen.getByText(/chưa có bản ghi chứng nhận liên kết/)).toBeInTheDocument();
     expect(screen.getByText(/Cần đối chiếu/)).toBeInTheDocument();
+    expect(screen.getByText(/Cần đối chiếu/).closest("details")).toBeNull();
   });
 });

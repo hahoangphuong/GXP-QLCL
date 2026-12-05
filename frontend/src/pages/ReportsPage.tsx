@@ -266,7 +266,7 @@ function FacilityReport({
           : current.error ? <p role="alert">{current.error}</p>
           : rows.length === 0 ? <p>Không có cơ sở phù hợp.</p>
           : (
-            <div className="table-scroll">
+            <div className="table-scroll report-reading-table" role="region" aria-label="Kết quả tra cứu cơ sở" tabIndex={0}>
               <table className="dense-table">
                 <thead><tr>
                   <th>Cơ sở</th><th>Công ty</th><th>GxP</th><th>Tỉnh/thành</th><th>Dây chuyền</th><th>GCN hiện hành</th><th>Hạn GCN</th>

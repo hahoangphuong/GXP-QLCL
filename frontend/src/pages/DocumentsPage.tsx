@@ -329,7 +329,7 @@ export function DocumentRegister({ access, kind }: { access: ApiAccess; kind: Sc
         <section className="panel">
           <h3>Danh mục tài liệu</h3>
           {items.length === 0 ? <p>Không có mục tài liệu phù hợp.</p> :
-            <div className="table-scroll"><table className="dense-table document-register-table">
+            <div className="table-scroll" role="region" aria-label="Bảng danh mục tài liệu" tabIndex={0}><table className="dense-table document-register-table">
               <thead><tr><th>Tài liệu</th><th>Nhóm</th><th>Trạng thái</th><th>Tệp hiện có</th><th>Ngày ban hành</th><th>Chi tiết</th><th>Hành động</th></tr></thead>
               <tbody>{items.map(item => <tr key={item.checklist_key}>
                 <td>{item.label}</td>

@@ -6,6 +6,7 @@ import type { ApiAccess } from "../../App";
 import { getCertificateReport, getChangeRequestReport, getGxpCertificateDetail, getGxpCertificateVersionHistory } from "../../lib/api";
 import { CanonicalRecordReport } from "./CanonicalRecordReport";
 import { ReportRecordDetail } from "./ReportRecordDetail";
+import { reportReturnLocation } from "./reportReturnLocation";
 
 vi.mock("../../lib/api", () => ({
   getCertificateReport: vi.fn(), getChangeRequestReport: vi.fn(),
@@ -34,6 +35,31 @@ beforeEach(() => {
 });
 
 describe("canonical record report workflow", () => {
+  it("keeps applied expiry filters and page through metadata navigation and browser history", async () => {
+    const origin = "/workflow?queue=expiring&gxp_type=GMP&expiry_days=30&number=GCN&q=facility&offset=100";
+    vi.mocked(getCertificateReport).mockResolvedValue({ items: [cert], total_count: 101, limit: 100, offset: 100 });
+    function Destination() {
+      const location = useLocation();
+      const navigate = useNavigate();
+      return <><output aria-label="Nguồn danh mục">{reportReturnLocation(location.state, "certificates")}</output>
+        <button onClick={() => navigate(-1)}>Back</button></>;
+    }
+    render(<MemoryRouter initialEntries={[origin]}><Routes>
+      <Route path="/workflow" element={<CanonicalRecordReport access={access} kind="certificates" urlState returnQueue="expiring" />} />
+      <Route path="/documents/certificates/:certificateId" element={<Destination />} />
+    </Routes></MemoryRouter>);
+    fireEvent.click(await screen.findByRole("link", { name: "Xem metadata" }));
+    expect(screen.getByLabelText("Nguồn danh mục")).toHaveTextContent(origin);
+    fireEvent.click(screen.getByRole("button", { name: "Back" }));
+    expect(await screen.findByText("Trang 2 / 2")).toBeInTheDocument();
+    expect(screen.getByLabelText("GCN hết hạn trong")).toHaveValue("30");
+    expect(screen.getByLabelText("Tìm kiếm")).toHaveValue("facility");
+    expect(getCertificateReport).toHaveBeenLastCalledWith(
+      expect.objectContaining({ gxp_type: "GMP", expiry_days: "30", number: "GCN", q: "facility", offset: 100 }),
+      access.auth, true, null,
+    );
+  });
+
   it.each(["GSP", "GDP"])("returns from %s detail to the applied report filters and page", async gxp => {
     const origin = `/reports?report=certificates&gxp_type=${gxp}&expiry_days=30&q=facility&offset=100`;
     vi.mocked(getCertificateReport).mockResolvedValue({

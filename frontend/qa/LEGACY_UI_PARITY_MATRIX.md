@@ -2420,3 +2420,74 @@ canonical endpoint path, all four error classes, and a deferred PCT1 → PCT2
 binary response that opens only PCT2. `EVIDENCE_MISSING`: authenticated Google
 OIDC browser verification, actual NAS/Word binary rendering, native screen
 reader output, and legacy VBA runtime behavior for this web-only round action.
+
+## Operator UX audit — 2026-12-05
+
+Baseline `b7eb9fd1b0fc2d31aed55f9680c061c46063b803`. The inventory covers all
+17 declarations in `App.tsx`, including public pages and aliases. Evidence
+is ranked as runtime screenshot, static VBA/UserForm evidence, web source,
+or web fixture. The baseline screenshot from the operator is web runtime
+evidence. Earlier MainForm screenshots show the Excel runtime. The workbook,
+add-in and source ZIP are present locally. The archive includes the MainForm,
+RecordForm and SelectFile form/resource pairs. The audit did not execute macros.
+In the extracted MainForm, `lbDsCoso_Change` refreshes the facility, company,
+history and both certificate lists, while `lbHist_Change` updates the event
+detail. `lbDsCoso_DblClick` selects worksheet rows or takes a planning path.
+The field handlers delegate to `DblClickTo`. These are static evidence of
+ownership and interaction, without establishing a web permission or write contract.
+
+| Route or component owner | Evidence and finding | Priority and disposition |
+| --- | --- | --- |
+| AppShell and protected route layout | Web source. Application sections are already separate from facility/event navigation. Keyboard users had to traverse the header on each entry. | Medium. Add a skip link that focuses main content without changing the URL or route. |
+| Overview (`/`), admin runtime status, privacy and terms | Overview and admin have web fixture coverage of the accessible route and source review of the read states. Privacy and terms are public, static web pages reviewed at source. These routes have no established MainForm equivalent. | Low. Keep the shared shell and page-specific ownership. |
+| `/search`, Master, GxP rail, action rail, history, General Information | Excel screenshots and MainForm demonstrate simultaneous list and detail. Web screenshot and fixture show action content extending under the facility tabs and master cells truncating long text. | High for the action overlap, medium for readability. Keep the master, two filters, GxP rail and history presentation. Contain action scrolling, put existing commands before secondary links, and offer keyboard-readable full name and scope for the selected row. |
+| `/search` EventWorkspace, Case workflows and scope | Excel runtime groups the six work stages and two scope views. Web fixture shows duplicated stage links, a guidance block displacing the selected stage, a placeholder certificate number with a visible UUID, and routine scope prose in red. | High for misleading readiness and unavailable workspace space. Keep the stage order and selected event. Show the status and discrepancy, and let the operator expand available actions, then blocked reasons. Use known certificate metadata as the label and preserve UUID routing. Scope text uses ordinary contrast, with its source and edit restrictions still visible. |
+| Facility GPs, Facility ĐĐK, Case GPs, Case ĐĐK and `/certificates/business-eligibility/:id` | Excel runtime confirms distinct facility certificate views and Case-stage views. Web source confirms distinct certificate/version contexts and edit readiness. Reissue and replacement ownership remain with the canonical certificate routes. | Keep split ownership. Maintain explicit edits and existing version links, validation and drafts. No evidence in this pass for changing issuance or renewal workflows. |
+| `/workflow` and `/reports`, certificate and change-request report detail | Web source and unit regression. The expiry queue filtered and paged in local state, so a certificate navigation round trip could lose the operator's queue state. | High. Own expiry queue filter, search and pagination in the URL, with the existing strict return validator extended to the matching queue. Use local, keyboard-focusable, named scrolling for report tables. |
+| `/documents` and its Case, Change Request, GxP and ĐĐK subroutes | RecordForm/SelectFile resources and existing parity entries are static evidence. Web source confirms distinct document owners and retained authorization. The register fixture exercises presentation; binary access is separate. | Medium. Add a named keyboard-accessible scrolling region. Keep canonical version and binding rules at the existing owners. |
+| `/cases` alias and `/cases/:caseId` resolver | Web source and existing navigation tests. Direct open relies on canonical selection and validated return context. | Keep the redirect and resolver contracts. No new inference from text, URL alone or worksheet IDs. |
+
+### Shared presentation decisions
+
+Keep top-level application routes, four facility tabs, six event stages and
+two scope tabs as separate navigation levels. Master row or history activation
+selects business context. A stage tab or an expandable section changes only
+presentation. The action rail uses existing command controls and the
+readiness contract; available and blocked actions are disclosed independently
+of always-visible lifecycle discrepancies. Explicit editors retain save,
+cancel, validation, concurrency, and draft ownership. Use existing localized
+status labels and existing empty/error/loading components. Table columns can
+scroll within their named region on narrow screens, and long text wraps where
+it is no longer confined to a dense master row.
+
+### Verification and remaining gaps
+
+- `FIXTURE_VERIFIED` for the shell and primary route captures, action rail
+  geometry, no horizontal page overflow in Search at 1366×768, 1920×1080
+  and 390×844, keyboard activation of the case action disclosure and a
+  stage shortcut, and zero write requests in the visual fixture.
+  The collapsed guidance measured 247 → 88, 178 → 88 and 375 → 134 CSS px,
+  respectively. The last primary action fits above the rail boundary in all
+  three captures; secondary links remain reachable through the rail.
+- **Frontend:** review operator readability of the Change Request and
+  report detail views with production-sized, sanitized samples, including
+  narrow tables and long document titles. This pass covered the routes
+  at source and the primary screens in a browser, with full form scenarios
+  covered to the extent of existing regression fixtures.
+- **Backend contract/evidence:** a Case may have certified state while its
+  projection explicitly reports an incomplete certificate record. Display
+  the discrepancy from the source projection. A diagnosis requires the
+  backend to reconcile authenticated Case and Certificate data before
+  deciding whether import data, workflow state or the projection is at fault.
+- **Legacy runtime `EVIDENCE_MISSING`:** exact RecordForm/SelectFile focus
+  sequences and dialog geometry across all file modes, edit-mode variants,
+  and historical shortcut behavior beyond the recorded screenshots. Web-only
+  report URLs, access messaging and admin status have no demonstrated legacy
+  equivalent.
+- **Business confirmation:** order of work when multiple backend-ready
+  actions coexist, whether a historical scope can be edited once taxonomy is
+  mapped, and relevance of the VBA-only worksheet/planning shortcuts.
+- **Operator UAT `EVIDENCE_MISSING`:** authenticated role matrix, durable
+  save and recovery with representative data, native screen reader output,
+  NAS/Word binary operation and production UAT. A synthetic browser result
+  does not verify these.

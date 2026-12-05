@@ -957,6 +957,26 @@ function NavigateOnInitialHistoryCommit({ to }: { to: string }) {
 }
 
 describe("App Slice A.4 search workspace", () => {
+  it("opens the full selected facility text without changing selection or requesting data and supports skip navigation", async () => {
+    apiMocks.getAppStatus.mockResolvedValue(buildStatus("header_stub", null));
+    const name = "Cơ sở " + "tên hợp lệ dài ".repeat(16);
+    const scope = "Thuốc không vô trùng. " + "Phạm vi sản xuất dài. ".repeat(25);
+    apiMocks.searchFacilities.mockResolvedValue({ items: [buildSearchResult({ facility_name: name, certificate_scope_summary: scope })], total_count: 1, offset: 0, limit: 100 });
+    apiMocks.getFacilityWorkspace.mockResolvedValue(buildWorkspace());
+    renderApp(["/search"]);
+    const rail = await screen.findByRole("complementary", { name: "Thao tác và thông tin cơ sở" });
+    const disclosure = await within(rail).findByText("Tên và phạm vi đầy đủ");
+    const reads = apiMocks.searchFacilities.mock.calls.length;
+    expect(disclosure.closest("details")).not.toHaveAttribute("open");
+    fireEvent.click(disclosure);
+    expect(within(rail).getByText(name.trim())).toBeVisible();
+    expect(within(rail).getByText(scope.trim())).toBeVisible();
+    expect(screen.getByRole("row", { name: /1.1A/ })).toHaveAttribute("aria-selected", "true");
+    expect(apiMocks.searchFacilities).toHaveBeenCalledTimes(reads);
+    fireEvent.click(screen.getByRole("link", { name: "Đến nội dung chính" }));
+    expect(screen.getByRole("main")).toHaveFocus();
+    await flushSearchUrlSync();
+  });
   it("opens Site profile correction for case.edit and updates the current Facility from canonical readback", async () => {
     apiMocks.getAppStatus.mockResolvedValue(buildStatus("header_stub", null));
     apiMocks.searchFacilities.mockResolvedValue({ items: [buildSearchResult()], total_count: 1, offset: 0, limit: 100 });
@@ -1032,6 +1052,7 @@ describe("App Slice A.4 search workspace", () => {
     renderApp(["/search?gxp_type=GMP&result_key=site-1%3AGMP%3AA&history_id=case-1&event_tab=Kh%E1%BA%AFc+ph%E1%BB%A5c"]);
     const guidance = await screen.findByRole("region", { name: "Bước xử lý tiếp theo" });
     const reads = apiMocks.getCaseWorkspace.mock.calls.length;
+    fireEvent.click(within(guidance).getByText(/^Thao tác hồ sơ ·/));
     fireEvent.click(within(guidance).getByRole("button", { name: "Đến: Chốt đánh giá cuối cùng" }));
     expect(await screen.findByRole("region", { name: "Khu vực đánh giá cuối cùng" })).toHaveFocus();
     expect(apiMocks.getCaseWorkspace).toHaveBeenCalledTimes(reads);
@@ -1045,6 +1066,7 @@ describe("App Slice A.4 search workspace", () => {
     apiMocks.getCaseWorkspace.mockResolvedValue({ ...buildCaseWorkspace(), stage_edit_actions: [{ action_key: "edit_inspection_plan", label: "Cập nhật kế hoạch kiểm tra", available: true, reason_code: null, required_permissions: ["inspection.edit"], expected_version: null }] });
     renderApp(["/search"]);
     const guidance = await screen.findByRole("region", { name: "Bước xử lý tiếp theo" });
+    fireEvent.click(within(guidance).getByText(/^Thao tác hồ sơ ·/));
     fireEvent.click(within(guidance).getByRole("button", { name: "Đến: Cập nhật kế hoạch kiểm tra" }));
     expect(await screen.findByRole("region", { name: "Khu vực kế hoạch kiểm tra" })).toHaveFocus();
     expect(apiMocks.upsertInspectionPlan).not.toHaveBeenCalled();

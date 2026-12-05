@@ -9,6 +9,14 @@ describe("canonical report return locations", () => {
     expect(reportReturnLocation({ reportReturn: origin }, "change_requests")).toBe(origin);
   });
 
+  it("accepts only the matching Certificate workflow queue and canonical query keys", () => {
+    const origin = "/workflow?queue=expiring&gxp_type=GMP&expiry_days=60&offset=100";
+    expect(reportReturnLocation({ reportReturn: origin }, "certificates")).toBe(origin);
+    expect(reportReturnLocation({ reportReturn: origin }, "change_requests")).toBeNull();
+    expect(reportReturnLocation({ reportReturn: origin + "&queue=change_requests" }, "certificates")).toBeNull();
+    expect(reportReturnLocation({ reportReturn: origin + "&site_id=foreign" }, "certificates")).toBeNull();
+  });
+
   it.each([
     "/reports?report=certificates&gxp_type=GMP&gxp_type=GLP",
     "/reports?report=certificates&expiry_days=45",

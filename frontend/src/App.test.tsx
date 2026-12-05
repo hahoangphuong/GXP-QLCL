@@ -1066,6 +1066,7 @@ describe("App Slice A.4 search workspace", () => {
     apiMocks.getCaseWorkspace.mockResolvedValue({ ...buildCaseWorkspace(), stage_edit_actions: [{ action_key: "edit_inspection_plan", label: "Cập nhật kế hoạch kiểm tra", available: true, reason_code: null, required_permissions: ["inspection.edit"], expected_version: null }] });
     renderApp(["/search"]);
     const guidance = await screen.findByRole("region", { name: "Bước xử lý tiếp theo" });
+    await flushSearchUrlSync();
     fireEvent.click(within(guidance).getByText(/^Thao tác hồ sơ ·/));
     fireEvent.click(within(guidance).getByRole("button", { name: "Đến: Cập nhật kế hoạch kiểm tra" }));
     expect(await screen.findByRole("region", { name: "Khu vực kế hoạch kiểm tra" })).toHaveFocus();
@@ -3815,9 +3816,9 @@ describe("App Slice A.4 search workspace", () => {
     expect(screen.getByRole("button", { name: "Sửa Kết quả kiểm tra" })).toBeInTheDocument();
     const stageViewport = container.querySelector<HTMLElement>(".event-step-content")!;
     stageViewport.scrollTop = 126;
-    fireEvent.click(screen.getByRole("button", { name: "Xử lý tiếp", exact: true }));
+    fireEvent.click(screen.getByRole("button", { name: "Xử lý tiếp" }));
+    expect(await screen.findByRole("region", { name: "Kết quả xử lý hồ sơ" })).toBeVisible();
     expect(stageViewport.scrollTop).toBe(0);
-    expect(screen.getByRole("region", { name: "Kết quả xử lý hồ sơ" })).toBeVisible();
     expect(apiMocks.upsertInspectionPlan).not.toHaveBeenCalled();
     expect(apiMocks.upsertInspectionOutcome).not.toHaveBeenCalled();
   });

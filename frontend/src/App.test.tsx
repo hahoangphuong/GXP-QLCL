@@ -1064,7 +1064,7 @@ describe("App Slice A.4 search workspace", () => {
     apiMocks.searchFacilities.mockResolvedValue({ items: [buildSearchResult()], total_count: 1, offset: 0, limit: 100 });
     apiMocks.getFacilityWorkspace.mockResolvedValue(buildWorkspace());
     apiMocks.getCaseWorkspace.mockResolvedValue({ ...buildCaseWorkspace(), stage_edit_actions: [{ action_key: "edit_inspection_plan", label: "Cập nhật kế hoạch kiểm tra", available: true, reason_code: null, required_permissions: ["inspection.edit"], expected_version: null }] });
-    renderApp(["/search"]);
+    renderApp(["/search?gxp_type=GMP&result_key=site-1%3AGMP%3AA&history_id=case-1&event_tab=H%E1%BB%93+s%C6%A1"]);
     const guidance = await screen.findByRole("region", { name: "Bước xử lý tiếp theo" });
     await flushSearchUrlSync();
     fireEvent.click(within(guidance).getByText(/^Thao tác hồ sơ ·/));

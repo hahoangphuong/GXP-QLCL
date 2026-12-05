@@ -9,6 +9,7 @@ import argparse
 from collections import Counter
 from datetime import date, datetime
 import json
+import os
 from pathlib import Path
 
 from sqlalchemy import select, text
@@ -207,7 +208,10 @@ def main():
         expected_workbook_sha256=args.expected_workbook_sha256,
         expected_snapshot_sha256=args.expected_snapshot_sha256)
     result = run_readonly(args.database_url, snapshot)
-    args.output.write_text(json.dumps(result, ensure_ascii=False, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    # Per-case dates are sensitive source evidence: create privately, never overwrite.
+    fd = os.open(args.output, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as destination:
+        destination.write(json.dumps(result, ensure_ascii=False, indent=2, sort_keys=True) + "\n")
     print(json.dumps({"summary": result["summary"], "output": str(args.output)}, sort_keys=True))
 
 

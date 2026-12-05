@@ -91,7 +91,24 @@ def plan_segments(legacy_rows, canonical_cases):
             for n, a, b in actual
         ]
         if actual:
-            rec["status"] = "ALREADY_MATCHES" if actual == expected else "CONFLICT_CANONICAL_SEGMENTS"
+            if actual != expected:
+                rec["status"] = "CONFLICT_CANONICAL_SEGMENTS"
+                continue
+            # Existing ordered segments only count as an idempotent match when
+            # their compatibility mirror and source-owned state also agree.
+            raw_start, raw_end = outcome.get("inspected_on"), outcome.get("inspected_to_on")
+            start, end = _date(raw_start), _date(raw_end)
+            if outcome.get("inspection_period_state") != "KNOWN":
+                rec["status"] = "BLOCKED_SEGMENT_STATE_DRIFT"
+            elif (raw_start is not None and start is None) or (raw_end is not None and end is None):
+                rec["status"] = "BLOCKED_INVALID_SCALAR_DATE"
+            elif len(expected) == 1:
+                rec["status"] = ("ALREADY_MATCHES"
+                    if start == expected[0][1] and end == expected[0][2]
+                    else "BLOCKED_SCALAR_SEGMENT_DRIFT")
+            else:
+                rec["status"] = ("ALREADY_MATCHES" if start is None and end is None
+                                  else "BLOCKED_SCALAR_SEGMENT_DRIFT")
             continue
         if outcome.get("inspection_period_state") not in (None, "KNOWN"):
             rec["status"] = "BLOCKED_SOURCE_OWNED_STATE"

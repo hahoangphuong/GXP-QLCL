@@ -2473,7 +2473,8 @@ it is no longer confined to a dense master row.
   a populated expiry queue at 390 CSS px, the first layout test reproduced
   a 744 px page caused by the grid track's automatic minimum. With a zero
   minimum on the track, the page measures 390 px and the 704 px table scrolls
-  within its 340 px region.
+  within its 340 px region. Below 600 px, supporting copy sits below section
+  headings so a long description does not squeeze the heading into a narrow column.
 - **Frontend:** review operator readability of the Change Request and
   report detail views with production-sized, sanitized samples, including
   narrow tables and long document titles. This pass covered the routes

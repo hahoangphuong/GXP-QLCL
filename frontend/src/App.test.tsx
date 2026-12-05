@@ -2187,7 +2187,7 @@ describe("App Slice A.4 search workspace", () => {
 
     renderApp(["/search?gxp_type=GMPbb"]);
 
-    expect(await screen.findByText("Nhà máy GMPbb")).toBeInTheDocument();
+    expect(await screen.findByRole("cell", { name: "Nhà máy GMPbb" })).toBeInTheDocument();
     expect(apiMocks.searchFacilities.mock.calls[0][0].gxp_type).toBe("GMPbb");
     expect(screen.getByRole("tab", { name: "GMPbb" })).toHaveAttribute("aria-selected", "true");
     expect(screen.queryByRole("columnheader", { name: "GxP" })).not.toBeInTheDocument();
@@ -6664,7 +6664,7 @@ describe("App Slice A.4 search workspace", () => {
 
     await waitFor(() => expect(apiMocks.getFacilityWorkspace.mock.calls.at(-1)?.[6]).toBe("p2"));
     await waitFor(() => expect(apiMocks.searchFacilities.mock.calls.map((call) => call[0].gxp_type)).toEqual([null, "GLP"]));
-    expect(await screen.findByText("Settled GLP target")).toBeInTheDocument();
+    expect(await screen.findByRole("cell", { name: "Settled GLP target" })).toBeInTheDocument();
     expect(screen.queryByText("Lookup-only GMP")).not.toBeInTheDocument();
     expect(screen.getByRole("tab", { name: "GLP" })).toHaveAttribute("aria-selected", "true");
   });

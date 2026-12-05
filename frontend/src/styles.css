@@ -503,6 +503,10 @@ tr:focus-visible {
   align-items: start;
 }
 
+@media (max-width: 600px) {
+  .section-title { flex-direction: column; }
+}
+
 .panel-heading-inline,
 .panel-actions,
 .panel-actions-tight {

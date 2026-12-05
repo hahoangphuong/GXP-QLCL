@@ -45,9 +45,11 @@ def test_multiple_visits_never_collapse_into_range():
 def test_existing_segments_noop_or_conflict():
     segment = [{"ordinal": 1, "started_on": date(2011, 10, 20),
                 "ended_on": date(2011, 10, 21)}]
-    assert _status(owner=_case(segments=segment, state="KNOWN")) == "ALREADY_MATCHES"
+    assert _status(owner=_case(segments=segment, start=date(2011, 10, 20),
+                               end=date(2011, 10, 21), state="KNOWN")) == "ALREADY_MATCHES"
     segment[0]["ended_on"] = date(2011, 10, 22)
-    assert _status(owner=_case(segments=segment, state="KNOWN")) == "CONFLICT_CANONICAL_SEGMENTS"
+    assert _status(owner=_case(segments=segment, start=date(2011, 10, 20),
+                               end=date(2011, 10, 21), state="KNOWN")) == "CONFLICT_CANONICAL_SEGMENTS"
 
 
 @pytest.mark.parametrize("value", ["", "???", "-", "Xét hồ sơ", "24-01/2018"])
@@ -80,3 +82,18 @@ def test_invalid_current_segments_fail_closed():
     current = [{"ordinal": 1, "started_on": date(2011, 10, 22),
                 "ended_on": date(2011, 10, 20)}]
     assert _status(owner=_case(segments=current)) == "BLOCKED_INVALID_CANONICAL_SEGMENT"
+
+def test_existing_segments_with_scalar_or_state_drift_are_never_noop():
+    segment = [{"ordinal": 1, "started_on": date(2011, 10, 20),
+                "ended_on": date(2011, 10, 21)}]
+    assert _status(owner=_case(segments=segment, state="KNOWN")) == "BLOCKED_SCALAR_SEGMENT_DRIFT"
+    assert _status(owner=_case(segments=segment, start=date(2011, 10, 20),
+                               end=date(2011, 10, 21))) == "BLOCKED_SEGMENT_STATE_DRIFT"
+    multiple = [{"ordinal": 1, "started_on": date(2011, 10, 20),
+                 "ended_on": date(2011, 10, 20)},
+                {"ordinal": 2, "started_on": date(2011, 10, 23),
+                 "ended_on": date(2011, 10, 24)}]
+    row = _source("20/10/2011; 23-24/10/2011")
+    assert _status(row, _case(segments=multiple, state="KNOWN")) == "ALREADY_MATCHES"
+    assert _status(row, _case(segments=multiple, state="KNOWN",
+                              start=date(2011, 10, 20))) == "BLOCKED_SCALAR_SEGMENT_DRIFT"

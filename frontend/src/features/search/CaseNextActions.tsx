@@ -1,10 +1,27 @@
-import { formatStatusLabel } from "../../lib/presentation";
+import { formatCompactDate, formatStatusLabel } from "../../lib/presentation";
 import type { CaseWorkspace, LifecycleActionReadiness } from "../../types";
 import { caseReadinessReason } from "./caseReadinessReason";
 
 export type CaseGuidanceTarget = "application" | "assessment" | "inspection" | "plan" | "team" | "period" | "outcome" | "capa" | "final" | "approval" | "certificate" | "certificate_edit" | "certificate_promote" | "lifecycle";
 
 type Guidance = { key: string; label: string; available: boolean; reason: string | null; target: CaseGuidanceTarget; relatedId?: string };
+
+const guidanceGroups: { label: string; targets: readonly CaseGuidanceTarget[] }[] = [
+  { label: "Hồ sơ đăng ký", targets: ["application", "assessment"] },
+  { label: "Kiểm tra thực tế", targets: ["inspection", "plan", "team", "period", "outcome", "final"] },
+  { label: "Báo cáo khắc phục", targets: ["capa"] },
+  { label: "Trình và chứng nhận", targets: ["approval", "certificate", "certificate_edit", "certificate_promote"] },
+  { label: "Trạng thái hồ sơ", targets: ["lifecycle"] },
+];
+
+function certificateLabel(certificate: CaseWorkspace["linked_gxp_certificates"][number]) {
+  const number = certificate.certificate_number?.trim();
+  return [
+    number && !/^\?+$/.test(number) ? number : "chưa có số GCN",
+    certificate.certificate_type,
+    certificate.issue_date ? `cấp ${formatCompactDate(certificate.issue_date)}` : null,
+  ].filter(Boolean).join(" · ");
+}
 
 /** Lists only backend-provided readiness. Navigation never performs a write. */
 export function CaseNextActions({ workspace, onNavigate }: {
@@ -37,8 +54,12 @@ export function CaseNextActions({ workspace, onNavigate }: {
   for (const action of workspace.inspection?.approval_actions ?? []) add(action, "approval");
   const issue = workspace.certificate_issue_readiness;
   if (issue?.action_key === "issue_certificate" && issue.certificate_type === workspace.case_summary.gxp_type) actions.push({ key: "certificate", label: issue.label, available: issue.available === true, reason: issue.reason_code, target: "certificate" });
-  for (const certificate of workspace.linked_gxp_certificates ?? []) {
-    const identity = `${certificate.certificate_number ?? "chưa có số GCN"} (${certificate.certificate_id})`;
+  const certificates = workspace.linked_gxp_certificates ?? [];
+  const labels = certificates.map(certificateLabel);
+  for (const [index, certificate] of certificates.entries()) {
+    const label = labels[index];
+    const occurrences = labels.filter(value => value === label).length;
+    const identity = occurrences > 1 ? `${label} (bản ghi ${labels.slice(0, index + 1).filter(value => value === label).length})` : label;
     for (const action of certificate.action_readiness ?? []) {
       if (action.action_key === "edit_latest_version") {
         actions.push({ key: `certificate-edit:${certificate.certificate_id}`, label: `Hoàn thiện chứng nhận ${identity}`, available: action.available === true, reason: action.reason_code, target: "certificate_edit", relatedId: certificate.certificate_id });
@@ -57,16 +78,25 @@ export function CaseNextActions({ workspace, onNavigate }: {
     .map(([, label]) => label);
   const evidence = workspace.business_evidence;
   const certificateRecordLabels = { none: "chưa có bản ghi chứng nhận liên kết", incomplete: "có bản ghi chứng nhận chưa đủ thông tin", recorded_not_current: "có bản ghi chứng nhận đầy đủ chưa hiện hành", current: "có bản ghi chứng nhận hiện hành" } as const;
-  const location: Record<CaseGuidanceTarget, string> = { application: "Hồ sơ đăng ký", assessment: "Thẩm định hồ sơ", inspection: "Kiểm tra thực tế", plan: "Kế hoạch kiểm tra", team: "Đoàn kiểm tra", period: "Các đợt kiểm tra", outcome: "Kết quả kiểm tra", capa: "Báo cáo khắc phục", final: "Đánh giá cuối trong Kiểm tra thực tế", approval: "Trình PCT / CT trong Kiểm tra thực tế", certificate: "Cấp chứng nhận GPs", certificate_edit: "Certificate workspace", certificate_promote: "Certificate workspace", lifecycle: "Chuyển trạng thái trong Kiểm tra thực tế" };
   return <section aria-label="Bước xử lý tiếp theo" className="case-next-actions">
     <div className="case-next-actions-heading"><strong>Bước xử lý tiếp theo</strong><span>Trạng thái hồ sơ: {formatStatusLabel(workspace.case_summary.state)}</span></div>
-    {evidence ? <div className="workspace-note">Dữ kiện hồ sơ: {evidence.final_evaluation_recorded ? "đã ghi nhận đánh giá cuối" : "chưa ghi nhận đánh giá cuối"}; {evidence.latest_capa_status ? `khắc phục gần nhất: ${formatStatusLabel(evidence.latest_capa_status)}; ` : ""}PCT hoàn tất: {evidence.completed_pct_count}; CT hoàn tất: {evidence.completed_ct_count}; {certificateRecordLabels[evidence.certificate_record_state] ?? "chưa xác định tình trạng bản ghi chứng nhận"}.
-      {evidence.certified_case_without_complete_certificate_record ? <strong> Cần đối chiếu: hồ sơ đã chuyển trạng thái nhưng chưa có bản ghi chứng nhận đầy đủ.</strong> : null}
-    </div> : <p className="workspace-note">Chưa có dữ kiện nghiệp vụ tổng hợp từ backend.</p>}
-    <p className="workspace-note">Backend báo điều kiện thao tác bên dưới. Chọn để đến khu vực xử lý; thao tác này không lưu hoặc chuyển trạng thái. Khóa chờ xác minh tại editor vẫn được áp dụng.</p>
-    {available.length ? <div className="case-next-actions-list">{available.map(item => <button className="secondary" key={item.key} onClick={() => onNavigate(item.target, item.relatedId)} type="button">Đến: {item.label}</button>)}</div> : <p className="workspace-note">Backend chưa cung cấp thao tác sẵn sàng trong hồ sơ này.</p>}
-    {blocked.length ? <details><summary>Chưa đủ điều kiện ({blocked.length})</summary><ul>{blocked.map(item => <li key={item.key}><strong>{item.label}:</strong> {item.reason ? caseReadinessReason(item.reason) : "Backend chưa cung cấp lý do."} Khu vực: {location[item.target]}.</li>)}</ul></details> : null}
-    {missingStages.length ? <p className="workspace-note">Backend chưa cung cấp readiness riêng cho {missingStages.join(", ")}.</p> : null}
-    <div className="case-next-actions-list"><button className="secondary" onClick={() => onNavigate("application")} type="button">Xem hồ sơ đăng ký và thẩm định</button><button className="secondary" onClick={() => onNavigate("inspection")} type="button">Xem kế hoạch và kết quả kiểm tra</button></div>
+    {evidence?.certified_case_without_complete_certificate_record
+      ? <p className="case-next-actions-warning">Cần đối chiếu: hồ sơ đã chuyển trạng thái nhưng chưa có bản ghi chứng nhận đầy đủ.</p> : null}
+    <details>
+      <summary>Thao tác hồ sơ · {available.length} sẵn sàng{blocked.length ? `, ${blocked.length} chưa đủ điều kiện` : ""}</summary>
+      {available.length ? <div className="case-next-actions-groups">{guidanceGroups.map(group => {
+        const items = available.filter(item => group.targets.includes(item.target));
+        return items.length > 0 ? <div key={group.label}>
+          <h4>{group.label}</h4>
+          <div className="case-next-actions-list">{items.map(item =>
+            <button className="secondary" key={item.key} onClick={() => onNavigate(item.target, item.relatedId)} type="button">Đến: {item.label}</button>)}</div>
+        </div> : null;
+      })}</div> : <p className="workspace-note">Chưa có thao tác sẵn sàng trong hồ sơ này.</p>}
+      {blocked.length ? <details><summary>Chưa đủ điều kiện ({blocked.length})</summary><ul>
+        {blocked.map(item => <li key={item.key}><strong>{item.label}:</strong> {item.reason ? caseReadinessReason(item.reason) : "Chưa có lý do."}</li>)}
+      </ul></details> : null}
+      {evidence ? <p className="workspace-note">Dữ kiện hồ sơ: {evidence.final_evaluation_recorded ? "đã ghi nhận đánh giá cuối" : "chưa ghi nhận đánh giá cuối"}; {evidence.latest_capa_status ? `khắc phục gần nhất: ${formatStatusLabel(evidence.latest_capa_status)}; ` : ""}PCT hoàn tất: {evidence.completed_pct_count}; CT hoàn tất: {evidence.completed_ct_count}; {certificateRecordLabels[evidence.certificate_record_state] ?? "chưa xác định tình trạng bản ghi chứng nhận"}.</p> : null}
+      {missingStages.length ? <p className="workspace-note">Chưa có thông tin điều kiện thao tác cho {missingStages.join(", ")}.</p> : null}
+    </details>
   </section>;
 }

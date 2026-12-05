@@ -6,12 +6,11 @@ export function reportReturnLocation(state: unknown, kind: "certificates" | "cha
   const value = state.reportReturn;
   if (typeof value !== "string" || value.length > 2048) return null;
   if (value.startsWith("/workflow?")) {
-    if (kind !== "change_requests") return null;
     return parseCanonicalRecordReportUrl(
       new URLSearchParams(value.slice("/workflow?".length)),
       kind,
       "90",
-      "change_requests",
+      kind === "certificates" ? "expiring" : "change_requests",
       { strictKeys: true },
     ).valid ? value : null;
   }

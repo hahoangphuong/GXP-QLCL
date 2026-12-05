@@ -1,4 +1,5 @@
 export type CanonicalRecordReportKind = "certificates" | "change_requests";
+export type CanonicalRecordQueue = "change_requests" | "expiring";
 export type CanonicalRecordReportFilters = {
   gxp_type: string;
   expiry_days: string;
@@ -19,7 +20,7 @@ export function parseCanonicalRecordReportUrl(
   params: URLSearchParams,
   kind: CanonicalRecordReportKind,
   expiryDefault: string,
-  returnQueue?: "change_requests",
+  returnQueue?: CanonicalRecordQueue,
   options?: { strictKeys?: boolean },
 ): { filters: CanonicalRecordReportFilters; offset: number; valid: boolean } {
   const names = kind === "certificates"
@@ -43,7 +44,7 @@ export function parseCanonicalRecordReportUrl(
   const rawOffset = params.get("offset") ?? "0";
   const offset = Number(rawOffset);
   const routeValid = returnQueue
-    ? kind === "change_requests" && params.getAll("queue").length === 1
+    ? returnQueue === (kind === "certificates" ? "expiring" : "change_requests") && params.getAll("queue").length === 1
       && params.get("queue") === returnQueue && !params.has("report")
     : params.getAll("report").length === 1 && params.get("report") === kind && !params.has("queue");
   const valid = unique && known && routeValid && /^(0|[1-9]\d*)$/.test(rawOffset)
@@ -60,7 +61,7 @@ export function canonicalRecordReportParams(
   kind: CanonicalRecordReportKind,
   filters: CanonicalRecordReportFilters,
   offset: number,
-  returnQueue?: "change_requests",
+  returnQueue?: CanonicalRecordQueue,
 ): URLSearchParams {
   const next = new URLSearchParams(returnQueue ? { queue: returnQueue } : { report: kind });
   if (kind === "certificates") {

@@ -42,6 +42,7 @@ describe("operator workflow landing", () => {
     expect(screen.getByTestId("record-queue-url-owner")).toHaveTextContent("true:change_requests");
     fireEvent.click(screen.getByRole("button", { name: "GCN sắp hết hạn" }));
     expect(screen.getByTestId("record-queue")).toHaveTextContent("certificates:false");
+    expect(screen.getByTestId("record-queue-url-owner")).toHaveTextContent("true:expiring");
     expect(screen.getByRole("link", { name: "Mở Báo cáo đầy đủ" })).toHaveAttribute("href", "/reports?report=certificates");
   });
 
@@ -50,6 +51,7 @@ describe("operator workflow landing", () => {
       <WorkflowPage access={access} statusError={null} /><HistoryControls />
     </MemoryRouter>);
     expect(screen.getByTestId("record-queue")).toHaveTextContent("certificates:false");
+    expect(screen.getByTestId("record-queue-url-owner")).toHaveTextContent("true:expiring");
     expect(screen.getByRole("button", { name: "GCN sắp hết hạn" })).toHaveAttribute("aria-pressed", "true");
     first.unmount();
     render(<MemoryRouter initialEntries={["/workflow?queue=change_requests"]}>

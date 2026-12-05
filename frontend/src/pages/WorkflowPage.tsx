@@ -9,8 +9,8 @@ export type Queue = "active" | "inspection" | "certificate_decision" | "change_r
 const QUEUES: { id: Queue; title: string; hint: string }[] = [
   { id: "active", title: "Hồ sơ đang xử lý", hint: "Tất cả Case chưa kết thúc; mở đúng hồ sơ để tiếp tục công việc" },
   { id: "inspection", title: "Chuẩn bị và đang kiểm tra", hint: "Các Case ở trạng thái lập kế hoạch, đã có quyết định hoặc đang kiểm tra" },
-  { id: "certificate_decision", title: "Chờ quyết định cấp GCN", hint: "Case đang awaiting_certificate_decision; không đồng nghĩa đã đủ điều kiện cấp giấy" },
-  { id: "change_requests", title: "Yêu cầu thay đổi đang mở", hint: "Các Change Request tiếp nhận hoặc đang xem xét, theo UUID của yêu cầu" },
+  { id: "certificate_decision", title: "Chờ quyết định cấp GCN", hint: "Hồ sơ chờ quyết định cấp giấy. Xem điều kiện cấp trong từng hồ sơ" },
+  { id: "change_requests", title: "Yêu cầu thay đổi đang mở", hint: "Các yêu cầu đã tiếp nhận hoặc đang xem xét" },
   { id: "expiring", title: "GCN sắp hết hạn", hint: "Các Certificate hiện hành có ngày hết hạn theo cửa sổ 30/60/90 ngày" },
 ];
 
@@ -33,7 +33,7 @@ export function WorkflowPage({ access, statusError }: { access: ApiAccess; statu
   function selectQueue(next: Queue) {
     setSearchParams(params => {
       const nextParams = new URLSearchParams(params);
-      for (const key of ["report", "gxp_type", "state", "case_state", "q", "opened_year", "offset", "expiry_days", "number"]) nextParams.delete(key);
+      for (const key of ["report", "gxp_type", "state", "case_state", "q", "opened_year", "certificate_decision_status", "offset", "expiry_days", "number"]) nextParams.delete(key);
       nextParams.set("queue", next);
       return nextParams;
     });
@@ -60,7 +60,7 @@ export function WorkflowPage({ access, statusError }: { access: ApiAccess; statu
       <p className="muted-copy">{selected.hint}. <Link className="text-link" to={QUEUE_REPORT[queue]}>Mở Báo cáo đầy đủ</Link></p>
     </section>
     {queue === "change_requests" ? <CanonicalRecordReport key={queue} access={access} kind="change_requests" showDocumentsLink urlState returnQueue="change_requests" /> :
-      queue === "expiring" ? <CanonicalRecordReport key={queue} access={access} kind="certificates" /> :
+      queue === "expiring" ? <CanonicalRecordReport key={queue} access={access} kind="certificates" urlState returnQueue="expiring" /> :
         <CaseReport key={queue} access={access} inspectionQueue={queue === "inspection"} showDocumentsLink returnQueue={queue} urlState
           initialState={queue === "certificate_decision" ? "awaiting_certificate_decision" : ""} />}
   </section>;

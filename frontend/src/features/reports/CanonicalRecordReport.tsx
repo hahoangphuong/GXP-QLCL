@@ -4,7 +4,7 @@ import type { ApiAccess } from "../../App";
 import { getCertificateReport, getChangeRequestReport } from "../../lib/api";
 import type { CertificateReportItem, CertificateReportPage, ChangeRequestReportItem, ChangeRequestReportPage } from "../../types";
 import { csvCell } from "./facilityReportExport";
-import { EMPTY_CANONICAL_RECORD_REPORT_FILTERS, canonicalRecordReportParams, parseCanonicalRecordReportUrl, type CanonicalRecordReportFilters, type CanonicalRecordReportKind } from "./canonicalRecordReportUrl";
+import { EMPTY_CANONICAL_RECORD_REPORT_FILTERS, canonicalRecordReportParams, parseCanonicalRecordReportUrl, type CanonicalRecordQueue, type CanonicalRecordReportFilters, type CanonicalRecordReportKind } from "./canonicalRecordReportUrl";
 
 type Page = CertificateReportPage | ChangeRequestReportPage;
 
@@ -56,7 +56,7 @@ function certificateLocation(item: CertificateReportItem): string {
   return `/search?${params}`;
 }
 
-export function CanonicalRecordReport({ access, kind, showDocumentsLink = false, initialCertificateExpiryDays = "90", urlState = false, returnQueue }: { access: ApiAccess; kind: CanonicalRecordReportKind; showDocumentsLink?: boolean; initialCertificateExpiryDays?: "90" | ""; urlState?: boolean; returnQueue?: "change_requests" }) {
+export function CanonicalRecordReport({ access, kind, showDocumentsLink = false, initialCertificateExpiryDays = "90", urlState = false, returnQueue }: { access: ApiAccess; kind: CanonicalRecordReportKind; showDocumentsLink?: boolean; initialCertificateExpiryDays?: "90" | ""; urlState?: boolean; returnQueue?: CanonicalRecordQueue }) {
   const [params, setParams] = useSearchParams();
   const query = params.toString();
   const parsed = useMemo(() => parseCanonicalRecordReportUrl(new URLSearchParams(query), kind, initialCertificateExpiryDays, returnQueue), [query, kind, initialCertificateExpiryDays, returnQueue]);
@@ -209,7 +209,7 @@ export function CanonicalRecordReport({ access, kind, showDocumentsLink = false,
         {current?.page && <span aria-live="polite">{total} {isCert ? "GCN" : "yêu cầu"}</span>}</div>
       {!current ? <p role="status">Đang tải dữ liệu...</p> : current.error ? <p role="alert">{current.error}</p>
         : rows.length === 0 ? <p>Không có kết quả phù hợp.</p>
-        : <div className="table-scroll"><table className="dense-table"><thead><tr>
+        : <div className="table-scroll report-reading-table" role="region" aria-label={isCert ? "Kết quả chứng nhận" : "Kết quả yêu cầu thay đổi"} tabIndex={0}><table className="dense-table"><thead><tr>
           <th>{isCert ? "Số GCN" : "Yêu cầu"}</th><th>Cơ sở</th><th>Công ty</th>
           {isCert ? <><th>GxP</th><th>Ngày cấp</th><th>Hạn GCN</th><th>Tình trạng GCN</th><th>Trạng thái version</th><th>Case phát hành</th><th>Tài liệu đăng ký</th></>
             : <><th>Nội dung/phạm vi</th><th>Ngày gửi</th><th>Trạng thái</th>{showDocumentsLink && <th>Tài liệu</th>}</>}

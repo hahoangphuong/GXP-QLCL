@@ -2832,11 +2832,7 @@ export function SearchPage({
       ) : null}
 
       <div className="search-detail-area">
-        <div className="search-context-actions">
-          {returnQueue && <Link className="text-link" target={reportReturn?.startsWith("/workflow?") ? "_blank" : undefined} rel={reportReturn?.startsWith("/workflow?") ? "noopener noreferrer" : undefined} to={reportReturn?.startsWith("/workflow?") && location.state?.caseReportCaseId === selectedHistoryId && new URLSearchParams(reportReturn.slice("/workflow?".length)).get("queue") === returnQueue ? reportReturn : `/workflow?queue=${returnQueue}`}>Quay lại hàng đợi</Link>}
-          {reportReturn && location.state?.caseReportCaseId === selectedHistoryId && selectedHistory?.source_type === "case" && <Link className="text-link" to={reportReturn} target="_blank" rel="noopener noreferrer">Mở lại báo cáo hồ sơ (tab mới)</Link>}
-          {certificateReportReturn && selectedFacilityTab === "Giấy chứng nhận GxP" && <Link className="text-link" to={certificateReportReturn} target="_blank" rel="noopener noreferrer">Mở lại báo cáo GCN (tab mới)</Link>}
-          {selectedHistory?.source_type === "case" && <Link className="text-link" target="_blank" rel="noopener noreferrer" to={`/documents/cases/${encodeURIComponent(selectedHistory.id)}`}>Mở danh mục tài liệu (tab mới)</Link>}
+        <aside aria-label="Thao tác và thông tin cơ sở" className="search-context-actions">
           <ActionCard
             actions={workspaceLoading || workspaceError || deepLinkError || !selectedResult
               || (workspace && workspace.history.length > 0 && !selectedHistory) ? undefined : workspace?.action_readiness}
@@ -2873,6 +2869,20 @@ export function SearchPage({
             }}
             selectedActionKey={selectedActionKey}
           />
+          <div className="search-context-links">
+            {returnQueue && <Link className="text-link" target={reportReturn?.startsWith("/workflow?") ? "_blank" : undefined} rel={reportReturn?.startsWith("/workflow?") ? "noopener noreferrer" : undefined} to={reportReturn?.startsWith("/workflow?") && location.state?.caseReportCaseId === selectedHistoryId && new URLSearchParams(reportReturn.slice("/workflow?".length)).get("queue") === returnQueue ? reportReturn : `/workflow?queue=${returnQueue}`}>Quay lại hàng đợi</Link>}
+            {reportReturn && location.state?.caseReportCaseId === selectedHistoryId && selectedHistory?.source_type === "case" && <Link className="text-link" to={reportReturn} target="_blank" rel="noopener noreferrer">Mở lại báo cáo hồ sơ (tab mới)</Link>}
+            {certificateReportReturn && selectedFacilityTab === "Giấy chứng nhận GxP" && <Link className="text-link" to={certificateReportReturn} target="_blank" rel="noopener noreferrer">{certificateReportReturn.startsWith("/workflow?") ? "Mở lại GCN sắp hết hạn (tab mới)" : "Mở lại báo cáo GCN (tab mới)"}</Link>}
+            {selectedHistory?.source_type === "case" && <Link className="text-link" target="_blank" rel="noopener noreferrer" to={`/documents/cases/${encodeURIComponent(selectedHistory.id)}`}>Mở danh mục tài liệu (tab mới)</Link>}
+          </div>
+          {selectedResult && selectedContext && !deepLinkError ? <details className="selected-facility-reading" key={selectedContext}>
+            <summary>Tên và phạm vi đầy đủ</summary>
+            <dl>
+              <dt>Tên cơ sở</dt><dd>{selectedResult.facility_name}</dd>
+              <dt>Phạm vi trong danh sách tra cứu</dt><dd>{selectedResult.certificate_scope_summary ?? "Chưa có"}</dd>
+            </dl>
+          </details> : null}
+        </aside>
           <InitialCaseCreationDialog
             open={selectedActionKey === "create_initial_case"}
             siteId={selectedResult?.site_id ?? null}
@@ -2904,7 +2914,6 @@ export function SearchPage({
             siteAction={workspace?.action_readiness.find((item) => item.action_key === "create_site") ?? null}
             useStubAuth={useStubAuth}
           />
-        </div>
         {!resultsLoading && resultsTotalCount === 0 ? (
           <EmptyState title="Không có kết quả" description="Không tìm thấy cơ sở phù hợp với bộ lọc hiện tại." />
         ) : null}

@@ -4,7 +4,7 @@ import { ContextualDocumentSection } from "./ContextualDocumentSection";
 export { ContextualDocumentSection } from "./ContextualDocumentSection";
 
 import { EmptyState } from "../../components/EmptyState";
-import { formatCompactDate, formatStatusLabel } from "../../lib/presentation";
+import { formatCompactDate } from "../../lib/presentation";
 import type {
   BusinessEligibilityDetail,
   CapaCycleAssessRequest,
@@ -697,7 +697,7 @@ export function EventWorkspace({
       </nav>
       <div className={selectedHistory.source_type === "case" && caseWorkspace ? "workspace-body event-workspace-body has-scope-context" : "workspace-body event-workspace-body"}>
         <div className="event-step-content">
-        {selectedHistory.source_type === "case" && caseWorkspace && !caseWorkspaceLoading && !caseWorkspaceError ? <CaseNextActions workspace={caseWorkspace} onNavigate={(target, relatedId) => {
+        {selectedHistory.source_type === "case" && caseWorkspace && !caseWorkspaceLoading && !caseWorkspaceError ? <CaseNextActions key={selectedHistory.id} workspace={caseWorkspace} onNavigate={(target, relatedId) => {
           if (target === "certificate_edit" || target === "certificate_promote") {
             pendingLifecycleFocus.current = null;
             if (relatedId) onNavigateCaseCertificate?.(relatedId);
@@ -713,7 +713,6 @@ export function EventWorkspace({
         }} /> : null}
         {selectedHistory.source_type === "case" && caseWorkspace && !caseWorkspaceLoading && !caseWorkspaceError && effectiveActiveTab !== "Kiểm tra" ? (
           <div className="case-transition-navigation">
-            <span>Trạng thái hồ sơ: {formatStatusLabel(caseWorkspace.case_summary.state)}</span>
             {(caseWorkspace.transition_actions ?? []).length > 0 ? <button type="button" className="secondary" onClick={() => { pendingLifecycleFocus.current = { caseId: selectedHistory.id, target: "lifecycle" }; onTabChange("Kiểm tra"); }}>Xem chuyển trạng thái hồ sơ</button> : null}
             {effectiveActiveTab === "Khắc phục" && caseWorkspace.inspection.final_evaluation_readiness?.available ? <button type="button" className="secondary" onClick={() => { pendingLifecycleFocus.current = { caseId: selectedHistory.id, target: "final" }; onTabChange("Kiểm tra"); }}>Đến đánh giá cuối cùng</button> : null}
           </div>

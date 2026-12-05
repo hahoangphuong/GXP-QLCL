@@ -459,9 +459,27 @@ tr:focus-visible {
 
 .page-section {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 0.55rem;
   min-height: 0;
   height: 100%;
+}
+
+.workspace-skip-link:not(:focus) {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  clip-path: inset(50%);
+  overflow: hidden;
+  white-space: nowrap;
+}
+.workspace-skip-link:focus {
+  position: fixed;
+  z-index: 100;
+  inset: .5rem auto auto .5rem;
+  background: var(--surface);
+  color: var(--text);
+  padding: .5rem .75rem;
 }
 
 .search-page {
@@ -483,6 +501,10 @@ tr:focus-visible {
   justify-content: space-between;
   gap: 0.55rem;
   align-items: start;
+}
+
+@media (max-width: 600px) {
+  .section-title { flex-direction: column; }
 }
 
 .panel-heading-inline,
@@ -858,6 +880,15 @@ tr:focus-visible {
 .document-register { grid-template-columns: minmax(0, 1fr); }
 .document-register > .panel { min-width: 0; }
 .document-register-table { min-width: 850px; }
+.report-reading-table > .dense-table { min-inline-size: 44rem; }
+:is(.report-reading-table .dense-table, .dense-table.document-register-table) :is(td, th) {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+:is(.report-reading-table, .document-register .table-scroll):focus-visible {
+  outline: 2px solid var(--accent-strong);
+  outline-offset: -2px;
+}
 
 .dense-table thead th {
   position: sticky;
@@ -1470,8 +1501,13 @@ tr:focus-visible {
 .case-transition-navigation { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; margin-bottom: 0.4rem; }
 .case-next-actions { min-width: 0; padding: 0.5rem; margin-bottom: 0.4rem; border: 1px solid #b7ccd2; background: #f3f8f9; }
 .case-next-actions-heading, .case-next-actions-list { display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem; }
-.case-next-actions-list { max-block-size: 7rem; overflow-y: auto; }
+.case-next-actions-list button { max-inline-size: 100%; white-space: normal; overflow-wrap: anywhere; }
 .case-next-actions-heading span { margin-left: auto; }
+.case-next-actions-groups { display: grid; gap: .6rem; margin-block: .5rem; }
+.case-next-actions-groups h4 { margin: 0 0 .3rem; font-size: .86rem; }
+.case-next-actions summary, .selected-facility-reading summary { cursor: pointer; }
+.case-next-actions-warning { margin: .25rem 0; font-size: .86rem; font-weight: 600; color: #734706; }
+.case-transition-navigation:empty, .search-context-links:empty { display: none; }
 .case-next-actions .workspace-note { margin: 0.3rem 0; font-size: 0.85rem; }
 .case-next-actions details ul { margin: 0.3rem 0; padding-left: 1.25rem; }
 
@@ -2408,7 +2444,8 @@ tr:focus-visible {
 .legacy-search-page .detail-value-slot { padding: 3px 5px; }
 .legacy-search-page .detail-grid :is(.detail-label, .detail-value-slot > strong) { color: #000; }
 .legacy-search-page .certificate-detail-grid .detail-value-slot { background: #c0ffff; }
-.legacy-search-page .evaluation-scope-summary { background: #fff; color: #c00000; }
+.legacy-search-page .evaluation-scope-summary { background: #fff; color: var(--text); }
+.legacy-search-page .scope-information-pane .evaluation-scope-summary { flex: none; overflow: visible; overflow-wrap: anywhere; }
 .legacy-search-page .evaluation-scope-workspace { display: flex; flex-direction: column; min-height: 0; }
 .legacy-scope-tabs { display: flex; flex-shrink: 0; overflow-x: auto; gap: 2px; }
 .legacy-scope-tabs button { white-space: nowrap; }
@@ -2501,7 +2538,15 @@ tr:focus-visible {
 .legacy-search-page .search-detail-area,
 .legacy-search-page .retained-facility-workspace:not([hidden]),
 .legacy-search-page .facility-workspace-panel { display: contents; }
-.legacy-search-page .search-context-actions { grid-area: actions; }
+.legacy-search-page .search-context-actions { grid-area: actions; min-width: 0; min-height: 0; overflow-wrap: anywhere; }
+.search-context-links { display: flex; flex-wrap: wrap; gap: .2rem .5rem; font-size: .8rem; margin-bottom: .25rem; }
+.selected-facility-reading { padding: .35rem; font-size: .82rem; }
+.selected-facility-reading dl { margin: .3rem 0 0; }
+.selected-facility-reading dt { font-weight: 700; }
+.selected-facility-reading dd { margin: 0 0 .45rem; white-space: pre-wrap; }
+@media (min-width: 1101px) {
+  .legacy-search-page .search-context-actions { overflow: auto; }
+}
 .legacy-search-page .facility-tabs { grid-area: tabs; margin: 0; }
 .legacy-search-page .facility-tab-body { grid-area: detail; margin: 0; }
 .legacy-search-page .facility-context-bar {

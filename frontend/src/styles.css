@@ -459,6 +459,7 @@ tr:focus-visible {
 
 .page-section {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 0.55rem;
   min-height: 0;
   height: 100%;

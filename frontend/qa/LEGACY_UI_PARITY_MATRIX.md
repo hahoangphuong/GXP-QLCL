@@ -2469,6 +2469,11 @@ it is no longer confined to a dense master row.
   The collapsed guidance measured 247 → 88, 178 → 88 and 375 → 134 CSS px,
   respectively. The last primary action fits above the rail boundary in all
   three captures; secondary links remain reachable through the rail.
+  The six case stages retained the selected history row on round trip. With
+  a populated expiry queue at 390 CSS px, the first layout test reproduced
+  a 744 px page caused by the grid track's automatic minimum. With a zero
+  minimum on the track, the page measures 390 px and the 704 px table scrolls
+  within its 340 px region.
 - **Frontend:** review operator readability of the Change Request and
   report detail views with production-sized, sanitized samples, including
   narrow tables and long document titles. This pass covered the routes

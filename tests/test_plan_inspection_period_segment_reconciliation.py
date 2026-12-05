@@ -97,3 +97,33 @@ def test_existing_segments_with_scalar_or_state_drift_are_never_noop():
     assert _status(row, _case(segments=multiple, state="KNOWN")) == "ALREADY_MATCHES"
     assert _status(row, _case(segments=multiple, state="KNOWN",
                               start=date(2011, 10, 20))) == "BLOCKED_SCALAR_SEGMENT_DRIFT"
+
+def test_bulk_projection_reads_four_owner_tables_without_n_plus_one():
+    from types import SimpleNamespace
+    from tools.plan_inspection_period_segment_reconciliation import _bulk_case_projection
+
+    class Session:
+        def __init__(self):
+            self.calls = 0
+            self.case = SimpleNamespace(id="case-41", legacy_inspection_id=41)
+            self.outcome = SimpleNamespace(id="outcome-41", case_id="case-41",
+                                           inspected_on=date(2011, 10, 20),
+                                           inspected_to_on=date(2011, 10, 21),
+                                           inspection_period_state="KNOWN")
+            self.visit = SimpleNamespace(inspection_outcome_id="outcome-41",
+                                         ordinal=1, started_on=date(2011, 10, 20),
+                                         ended_on=date(2011, 10, 21))
+
+        def scalars(self, query):
+            result = [[self.case], [], [self.outcome], [self.visit]][self.calls]
+            self.calls += 1
+            return result
+
+    session = Session()
+    result = _bulk_case_projection(session)
+    assert session.calls == 4
+    assert len(result) == 1
+    assert result[0]["legacy_inspection_id"] == 41
+    assert result[0]["outcomes"][0]["inspection_period_segments"] == [
+        {"ordinal": 1, "started_on": date(2011, 10, 20),
+         "ended_on": date(2011, 10, 21)}]

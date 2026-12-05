@@ -1,0 +1,82 @@
+"""Positive and negative source-ownership regression for the no-write period plan."""
+from datetime import date
+
+import pytest
+
+from tools.plan_inspection_period_segment_reconciliation import plan_segments
+
+
+def _source(value="20-21/10/2011", legacy_id=41):
+    return {"__source_ktra": {"ID": str(legacy_id), "Ngày K.tra": value,
+                              "Q. định": "01/QD", "B. bản": "22/10/2011"}}
+
+
+def _case(*, start=None, end=None, segments=None, state=None, legacy_id=41, outcomes=True):
+    outcome = {"id": "outcome-41", "inspected_on": start, "inspected_to_on": end,
+               "inspection_period_state": state, "inspection_period_segments": segments or []}
+    return {"id": "case-41", "legacy_inspection_id": legacy_id,
+            "legacy_lineage": [], "outcome": outcome if outcomes else {},
+            "outcomes": [outcome] if outcomes else []}
+
+
+def _status(row=None, owner=None):
+    return plan_segments([_source() if row is None else row],
+                         [_case() if owner is None else owner])["records"][0]["status"]
+
+
+def test_source_verified_range_and_existing_start_only():
+    assert _status(owner=_case(start=date(2011, 10, 20))) == "CANDIDATE_SINGLE_SOURCE_VERIFIED"
+    plan = plan_segments([_source()], [_case(start=date(2011, 10, 20),
+                                             end=date(2011, 10, 21))])
+    assert plan["database_mutated"] is False
+    assert plan["summary"]["segment_insert_candidates"] == 1
+    assert plan["records"][0]["source_visits"] == [
+        {"ordinal": 1, "started_on": "2011-10-20", "ended_on": "2011-10-21"}]
+
+
+def test_multiple_visits_never_collapse_into_range():
+    row = _source("20/10/2011; 23-24/10/2011")
+    plan = plan_segments([row], [_case()])
+    assert plan["records"][0]["status"] == "CANDIDATE_MULTI_SOURCE_VERIFIED"
+    assert len(plan["records"][0]["source_visits"]) == 2
+    assert _status(row, _case(start=date(2011, 10, 20))) == "BLOCKED_MULTI_WITH_SCALAR"
+
+
+def test_existing_segments_noop_or_conflict():
+    segment = [{"ordinal": 1, "started_on": date(2011, 10, 20),
+                "ended_on": date(2011, 10, 21)}]
+    assert _status(owner=_case(segments=segment, state="KNOWN")) == "ALREADY_MATCHES"
+    segment[0]["ended_on"] = date(2011, 10, 22)
+    assert _status(owner=_case(segments=segment, state="KNOWN")) == "CONFLICT_CANONICAL_SEGMENTS"
+
+
+@pytest.mark.parametrize("value", ["", "???", "-", "Xét hồ sơ", "24-01/2018"])
+def test_unknown_source_blocks_scalar_rescue(value):
+    assert _status(_source(value), _case(start=date(2011, 10, 20))) == "BLOCKED_SOURCE_UNRESOLVED"
+
+
+def test_no_decision_or_minutes_used_as_day():
+    assert _status(_source("")) == "BLOCKED_SOURCE_UNRESOLVED"
+
+
+def test_conflicting_scalar_does_not_qualify():
+    assert _status(owner=_case(start=date(2011, 10, 22))) == "CONFLICT_SCALAR_DATE"
+    assert _status(owner=_case(start=date(2011, 10, 20),
+                               end=date(2011, 10, 22))) == "CONFLICT_SCALAR_DATE"
+
+
+def test_owner_identity_cardinality_and_source_state_gates():
+    assert _status(owner=_case(outcomes=False)) == "BLOCKED_OUTCOME_CARDINALITY"
+    assert _status(owner=_case(state="UNRESOLVED")) == "BLOCKED_SOURCE_OWNED_STATE"
+    assert _status(owner=_case(legacy_id=99)) == "BLOCKED_CASE_IDENTITY"
+
+
+def test_duplicate_source_id_fails_closed():
+    with pytest.raises(ValueError, match="duplicate"):
+        plan_segments([_source(), _source()], [_case()])
+
+
+def test_invalid_current_segments_fail_closed():
+    current = [{"ordinal": 1, "started_on": date(2011, 10, 22),
+                "ended_on": date(2011, 10, 20)}]
+    assert _status(owner=_case(segments=current)) == "BLOCKED_INVALID_CANONICAL_SEGMENT"

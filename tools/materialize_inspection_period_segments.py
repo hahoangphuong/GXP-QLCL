@@ -122,19 +122,24 @@ def materialize_approved_periods(
             if existing:
                 raise PeriodMaterializationConflict("period rows appeared during admission")
             source_visits = current["source_visits"]
+            new_segments = []
             for visit in source_visits:
-                session.add(InspectionPeriodSegment(
+                segment = InspectionPeriodSegment(
                     inspection_outcome_id=outcome.id,
                     ordinal=visit["ordinal"],
                     started_on=date.fromisoformat(visit["started_on"]),
                     ended_on=date.fromisoformat(visit["ended_on"]),
-                ))
+                )
+                session.add(segment)
+                new_segments.append(segment)
             # Only one visit admits compatibility scalar projection.
             if len(source_visits) == 1:
                 outcome.inspected_on = date.fromisoformat(source_visits[0]["started_on"])
                 outcome.inspected_to_on = date.fromisoformat(source_visits[0]["ended_on"])
             outcome.inspection_period_state = "KNOWN"
-            session.flush()
+            # Explicitly scope the flush: the caller may hold unrelated dirty
+            # objects, and this helper does not own their transaction.
+            session.flush([outcome, *new_segments])
             completed["outcomes_updated"] += 1
             completed["visits_inserted"] += len(source_visits)
     return completed

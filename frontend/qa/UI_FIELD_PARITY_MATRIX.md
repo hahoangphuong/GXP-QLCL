@@ -66,7 +66,7 @@ Nguồn gốc R2, M 856/871/2610–2625/4217–4221; A. Web owner CaseInspection
 | Nhãn gốc hoặc ô được audit | Vị trí/nhóm | Control và hành vi đã thấy | DTO / binding tại owner trên | Trạng thái baseline | Xử lý |
 | --- | --- | --- | --- | --- | --- |
 | Quyết định kiểm tra & ngày | Trái, 1 | textbox / nháy đúp | plan_decision_reference; plan_decision_date | MISMAPPED | Cùng nhóm; giữ 2 editor và owner hiện hành |
-| Ngày kiểm tra | Trái, 2 | textbox / nháy đúp | inspection_period_segments; inspected_on/to_on cùng nguồn workbook | MISMAPPED | Khôi phục ngày đã lưu và từng đợt; editor riêng |
+| Ngày kiểm tra | Trái, 2 | textbox / nháy đúp | inspection_period_segments; cột cũ chỉ dùng đối chiếu nguồn | MISMAPPED | Hiện từng đợt được xác minh; hồ sơ chỉ có cột cũ cần backend hòa giải |
 | Ngày viết báo cáo | Trái, 3 | textbox / nháy đúp | minutes_recorded_on, cột 15 B. bản theo reconciliation | MATCH | Khôi phục nhãn gốc, tách giờ |
 | Thanh tra viên | Phải, 1 | textbox nhiều dòng / sửa | team_display_text và InspectionTeam | MATCH | Giữ |
 | Tiêu chuẩn áp dụng | Phải, 2 | textbox | case_summary.applicable_standard | MATCH | Giữ |

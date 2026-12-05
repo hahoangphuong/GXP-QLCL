@@ -2507,10 +2507,10 @@ The earlier operator UX audit is superseded for default field placement by
 [missing-field lineage](UI_MISSING_FIELDS_AUDIT.md).
 
 The selected stage precedes supplementary web workflow guidance. The
-inspection view shows actual dates from ordered visits or the same historical
-actual-date fields already returned for the selected Case. Planning dates,
-execution events, QĐKT and report dates cannot substitute for an absent actual
-date. Xử lý tiếp restores the four read fields from the outcome and the
+inspection view shows actual dates from ordered visits. Cases with only the
+old actual-date columns need backend reconciliation or projection of the
+canonical periods. Planning dates, execution events, QĐKT and report dates
+cannot substitute for an absent actual date. Xử lý tiếp restores the four read fields from the outcome and the
 separate PCT/CT rounds above the event timeline. Existing write owners,
 readiness and document authorization are retained.
 On a stage change the stage viewport starts at the new form. Scope and

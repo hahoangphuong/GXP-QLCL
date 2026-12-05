@@ -98,16 +98,11 @@ function formatInspectionRange(start: string, end: string | null) {
 
 function inspectionDateText(inspection: CaseWorkspace["inspection"]): string | null {
   const segments = inspection.inspection_period_segments ?? [];
-  if (segments.length) {
-    return segments.map(segment => {
-      const dates = formatInspectionRange(segment.started_on, segment.ended_on);
-      return segments.length === 1 ? dates : `Lần ${segment.ordinal}: ${dates}`;
-    }).join("\n");
-  }
-  // Older imports can have a single actual period in the outcome without
-  // detail rows. These dates come from the same workbook field as the periods.
-  if (inspection.inspection_period_state && inspection.inspection_period_state !== "KNOWN") return null;
-  return inspection.inspected_on ? formatInspectionRange(inspection.inspected_on, inspection.inspected_to_on) : null;
+  if (!segments.length) return null;
+  return segments.map(segment => {
+    const dates = formatInspectionRange(segment.started_on, segment.ended_on);
+    return segments.length === 1 ? dates : `Lần ${segment.ordinal}: ${dates}`;
+  }).join("\n");
 }
 
 function InspectionPeriodSection({ caseWorkspace, onSave }: { caseWorkspace: CaseWorkspace; onSave: (payload: InspectionPeriodSegmentsUpsertRequest) => Promise<void> }) {

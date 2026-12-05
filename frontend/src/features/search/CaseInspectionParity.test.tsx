@@ -45,8 +45,9 @@ describe("inspection presentation preserves canonical owners", () => {
   });
 
   it.each([
-    ["historical single date", "2026-07-01", null, null, [], "01-07-2026"],
-    ["historical range", "2026-07-01", "2026-07-03", "KNOWN", [], "01-07-2026 - 03-07-2026"],
+    ["historical single date without an authorized period", "2026-07-01", null, null, [], "Chưa có"],
+    ["historical range without an authorized period", "2026-07-01", "2026-07-03", "KNOWN", [], "Chưa có"],
+    ["historical visit with an authorized period", "2018-01-24", null, "KNOWN", [{ id: "imported-day", ordinal: 1, started_on: "2018-01-24", ended_on: "2018-01-24" }], "24-01-2018"],
     ["new single visit", null, null, "KNOWN", [{ id: "day", ordinal: 1, started_on: "2026-08-05", ended_on: "2026-08-05" }], "05-08-2026"],
     ["several visits", "2026-07-01", "2026-07-03", "KNOWN", [
       { id: "first", ordinal: 1, started_on: "2026-08-05", ended_on: "2026-08-05" },

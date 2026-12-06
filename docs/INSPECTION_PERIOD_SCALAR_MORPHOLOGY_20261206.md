@@ -667,3 +667,29 @@ This is a *dry-run qualification* on a minimized synthetic schema
 seeded from verified read-only rehearsal owner evidence, not a
 rehearsal migration approval. PR #754 and #752 remain Draft.
 No live database writes or migration occurred.
+
+
+## Batch XVIII — private, non-authorizing decision dossier (pending WSL QA)
+
+After the user confirmed exact SHA `f0347ef498e7554808f34f47252bb6249f259862`
+with **127 PASS offline, 2 PASS real PostgreSQL, 526/532 full cohort,
+526 idempotent owners and midway failure rollback verified**, a
+read-only human decision dossier generator was added:
+
+- `tools/build_inspection_period_decision_dossier.py`
+- `tests/test_inspection_period_decision_dossier.py`
+- `docs/INSPECTION_PERIOD_MIGRATION_DECISION_DOSSIER_20261206.md`
+
+The tool uses the existing canonical source snapshot + IAP read-only
+owner query and verifies the exact pinned source/owner/candidate/all
+plan digests and all 1,533-record counts before creating two private
+WSL files. It creates one deterministic manifest listing precisely
+526 `PENDING_HUMAN_APPROVAL` and 1,007 `DO_NOT_MIGRATE`, with all
+per-source owner/visit/observed scalar evidence, plus a count/hash-only
+aggregate receipt. It forbids overwriting an existing output, creating
+outputs in shared directories, and giving either artifact migration
+authorization. Source IDs, UUIDs and dates are never pushed to GitHub.
+
+This artifact is **pending one WSL focused QA run and a one-time IAP
+read-only manifest generation**. It is NOT a runner to write actual
+rehearsal rows, and does not allow merging PR #754/#752.

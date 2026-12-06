@@ -156,3 +156,55 @@ def test_year_cohort_cli_never_prints_private_sql_exception(monkeypatch, capsys)
         years.main()
     assert raised.value.code == 2
     assert "PRIVATE_CASE_UUID" not in capsys.readouterr().err
+
+
+def test_duration_bands_and_multi_visit_are_partitioned_without_envelope():
+    manifest, receipt, _, _, verified = fixture()
+    manifest["records"].append({
+        "legacy_inspection_id": 7, "case_id": "c7", "outcome_id": "o7",
+        "source_visits": [
+            {"ordinal": 1, "started_on": "2010-01-01", "ended_on": "2010-01-02"},
+            {"ordinal": 2, "started_on": "2010-02-01", "ended_on": "2010-02-03"},
+        ], "source_state": "KNOWN",
+        "planner_status": "BLOCKED_MULTI_WITH_SCALAR",
+        "decision": "DO_NOT_MIGRATE",
+        "scalar_conflict_morphology": None,
+        "observed_scalar_start": "2010-01-01",
+        "observed_scalar_end": "2010-02-03",
+        "observed_period_state": None,
+    })
+    manifest["records"].append({
+        "legacy_inspection_id": 8, "case_id": "c8", "outcome_id": "o8",
+        "source_visits": [{
+            "ordinal": 1, "started_on": "2010-01-01",
+            "ended_on": "2010-01-03",
+        }], "source_state": "KNOWN",
+        "planner_status": "CANDIDATE_SINGLE_SOURCE_VERIFIED",
+        "decision": "PENDING_HUMAN_APPROVAL",
+        "scalar_conflict_morphology": None,
+        "observed_scalar_start": "2010-01-01",
+        "observed_scalar_end": None,
+        "observed_period_state": None,
+    })
+    receipt["source_rows"] = 8
+    receipt["blocked_count"] = 5
+    receipt["private_manifest_canonical_sha256"] = _hash(manifest)
+    verified["trusted_manifest_sha256"] = _hash(manifest)
+    queue, summary = build_triage_queue(manifest, receipt, verified)
+    result = years.cohort_rates(manifest, receipt, queue, summary, verified)
+    assert result["source_partition"]["MULTI_VISIT"] == 1
+    assert result["known_single_nonzero_source_visits"] == 5
+    assert result["duration_cohorts"] == [
+        {
+            "elapsed_day_band": "ONE",
+            "known_single_nonzero_source_visits": 4,
+            "end_as_start": 2, "candidate": 1, "other_blocked": 1,
+            "end_as_start_rate_pct": 50.0,
+        }, {
+            "elapsed_day_band": "TWO_TO_THREE",
+            "known_single_nonzero_source_visits": 1,
+            "end_as_start": 0, "candidate": 1, "other_blocked": 0,
+            "end_as_start_rate_pct": 0.0,
+        },
+    ]
+    assert result["year_cohorts"][0]["known_single_nonzero_source_visits"] == 4

@@ -122,3 +122,24 @@ full `LegacyIdMap` owner-qualified release gate. Its output may not be
 used as an approved migration plan. Only a separately reviewed owner-bound
 plan followed by explicit manual approval, database backup and rollback
 procedure could qualify a future rehearsal write.
+
+
+## Batch III: operator triage (unverified code pending local QA)
+
+The audited population includes **120** `OTHER_START_END_NULL` dates,
+from −365 to +3,653 days relative to the source end (read-only WSL receipt,
+`7b79661366e3374bc1c7679cf70f1b4fe7ddbb51`, 50 tests PASS).
+The earlier detailed histogram also contains a 365-day/371-day shift and
+small 1–10-day offsets. These are descriptive relationships, not a temporal
+repair policy.
+
+`tools/audit_inspection_period_scalar_morphology.py` now partitions
+all 120 into non-overlapping absolute-delta bands, lists only legacy IDs
+for the >90-day outliers, and cross-tabs the persisted
+`inspection_period_state` (including NULL). Fail-closed counters assert
+all 120 are accounted for. Tests cover positive/negative offsets, very
+large offsets and state mismatch without authorizing any writes.
+
+Any future recovery of scalar-conflicting records requires separately
+proved source provenance and approved source-authoritative correction;
+these diagnostics are not executable materialization approvals.

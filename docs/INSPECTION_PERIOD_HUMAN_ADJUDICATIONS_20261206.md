@@ -92,3 +92,27 @@ dịch vụ đồng bộ. Chỉ báo cáo aggregate là được phép chia sẻ
   vẫn là 259 test ở Batch XXVIII.
 - PR #754 và #752 tiếp tục Draft; 1.007 hồ sơ vẫn bị chặn
   và 526 ứng viên vẫn chờ phê duyệt.
+
+
+## Batch XXIX — WSL QA và sửa regression quyền thư mục (06/12/2026)
+
+Lần chạy exact-HEAD `e0e9112cc4d6978c0608ed4fa56333d60d25429c`
+trên WSL trả về **288 PASS, 1 FAIL**. Test lỗi là
+`test_private_permissions_enforced`: giả định thư mục do pytest
+tạo mặc định không có quyền 0700. Trên WSL thực tế,
+`tmp_path` đã là private 0700 nên thử nghiệm
+`_private(file)` **không bị chặn**, đúng hành vi bảo mật
+của validator; lỗi chỉ nằm trong dữ liệu dựng của test.
+
+Bản sửa chủ động đặt `tmp_path.chmod(0o755)` để kiểm tra
+trường hợp thư mục không riêng tư, sau đó đặt lại 0700
+để kiểm tra đường hợp lệ. Thêm kiểm thử từ chối file 0640,
+symlink và file không tồn tại. Không đổi code production,
+không mở quyền dữ liệu hoặc thay đổi chuẩn bắt buộc
+0700/0600. Vì script QA dừng tại lỗi đầu tiên,
+**chưa tạo file `human-adjudications.json`**.
+
+Bản sửa cần được xác minh ở lượt focused QA tổng hợp
+trước khi khởi tạo file riêng tư. Không sửa database,
+không có reviewer conclusion tự động và không
+phê duyệt migration.

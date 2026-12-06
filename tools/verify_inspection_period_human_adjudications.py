@@ -14,7 +14,7 @@ import re
 import stat
 import sys
 
-from tools.build_inspection_period_decision_dossier import _hash
+from tools.build_inspection_period_decision_dossier import _hash, _exclusive_private_output
 from tools.verify_inspection_period_decision_dossier import DossierIntegrityError
 
 PINNED_PRIVATE_PACKETS_SHA256 = (
@@ -188,15 +188,50 @@ def run(packet_path, summary_path, decisions_path):
     return validate_decisions(packet, summary, decisions)
 
 
+
+def initialize_empty(packet_path, summary_path, output_path):
+    _private(packet_path)
+    _private(summary_path)
+    _guard(output_path.parent.resolve() == packet_path.parent.resolve()
+           and output_path.parent.resolve() == summary_path.parent.resolve()
+           and not output_path.exists() and not output_path.is_symlink(),
+           "INIT_PRIVATE_OUTPUT")
+    packets = json.loads(packet_path.read_text(encoding="utf-8"))
+    summary = json.loads(summary_path.read_text(encoding="utf-8"))
+    _guard(_hash(packets) == PINNED_PRIVATE_PACKETS_SHA256 and
+           summary.get("private_packets_sha256") == PINNED_PRIVATE_PACKETS_SHA256 and
+           packets.get("source_manifest_sha256") ==
+           summary.get("source_manifest_sha256") ==
+           PINNED_SOURCE_MANIFEST_SHA256 and
+           packets.get("source_snapshot_sha256") ==
+           summary.get("source_snapshot_sha256") ==
+           PINNED_SOURCE_SNAPSHOT_SHA256 and
+           packets.get("conflict_count") == 892,
+           "PINNED_SOURCE_DRIFT")
+    blank = {
+        "schema_version": "gxp-inspection-period-private-human-adjudications/v1",
+        "source_private_packets_sha256": PINNED_PRIVATE_PACKETS_SHA256,
+        "entries": [],
+    }
+    verified = validate_decisions(packets, summary, blank)
+    _exclusive_private_output(output_path, blank)
+    return verified
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--private-packets", required=True, type=Path)
     p.add_argument("--packet-summary", required=True, type=Path)
     p.add_argument("--human-decisions", required=True, type=Path)
+    p.add_argument("--initialize-empty", action="store_true",
+                   help="Create an empty private review register, never overwrite.")
     args = p.parse_args()
     try:
-        result = run(args.private_packets, args.packet_summary,
-                     args.human_decisions)
+        result = (initialize_empty(args.private_packets, args.packet_summary,
+                                   args.human_decisions)
+                  if args.initialize_empty else
+                  run(args.private_packets, args.packet_summary,
+                      args.human_decisions))
     except Exception as exc:
         if isinstance(exc, DossierIntegrityError) and str(exc).startswith("BLOCKED="):
             print(str(exc), file=sys.stderr)

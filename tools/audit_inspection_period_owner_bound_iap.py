@@ -160,14 +160,20 @@ def candidate_summary(source_rows, payload):
             status + ":" + state: count
             for (status, state), count in sorted(status_by_state.items())
         },
-        "candidate_single_ids": sorted(
+        "candidate_single_count": sum(
+            r["status"] == "CANDIDATE_SINGLE_SOURCE_VERIFIED" for r in candidates
+        ),
+        "candidate_multi_count": sum(
+            r["status"] == "CANDIDATE_MULTI_SOURCE_VERIFIED" for r in candidates
+        ),
+        "candidate_single_id_sample": sorted(
             r["legacy_inspection_id"] for r in candidates
             if r["status"] == "CANDIDATE_SINGLE_SOURCE_VERIFIED"
-        ),
-        "candidate_multi_ids": sorted(
+        )[:20],
+        "candidate_multi_id_sample": sorted(
             r["legacy_inspection_id"] for r in candidates
             if r["status"] == "CANDIDATE_MULTI_SOURCE_VERIFIED"
-        ),
+        )[:20],
         "write_authorized": False,
         "database_mutated": False,
     }

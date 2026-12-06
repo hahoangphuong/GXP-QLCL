@@ -9,8 +9,42 @@ from tools import verify_inspection_period_decision_dossier as verifier
 
 
 def _fixture(tmp_path):
-    from tests.test_inspection_period_decision_dossier import _small_fixture
-    sources, owners, baseline = _small_fixture()
+    sources = [
+        {"__source_ktra": {"ID": "41", "Ngày K.tra": "20-21/10/2011"}},
+        {"__source_ktra": {"ID": "42", "Ngày K.tra": "???"}},
+    ]
+    owners = {
+        "cases": [{"id": "c1", "legacy_inspection_id": 41},
+                  {"id": "c2", "legacy_inspection_id": 42}],
+        "mappings": [{
+            "entity_type": "CASE", "legacy_id": str(legacy),
+            "target_table": "case", "target_entity_id": case,
+        } for legacy, case in ((41, "c1"), (42, "c2"))],
+        "outcomes": [{
+            "id": outcome, "case_id": case, "inspected_on": None,
+            "inspected_to_on": None, "inspection_period_state": None,
+        } for case, outcome in (("c1", "o1"), ("c2", "o2"))],
+        "segments": [],
+    }
+    from tools.audit_inspection_period_owner_bound_iap import candidate_summary
+    summary = candidate_summary(sources, owners)
+    baseline = {
+        "schema_version": "gxp-period-rehearsal-readonly-baseline/v1",
+        "database_name": "gxp_legacy_rehearsal",
+        "source_snapshot_sha256": builder.CANONICAL_SNAPSHOT_SHA256,
+        "write_authorized": False,
+        "counts": {k: summary[k] for k in (
+            "source_rows", "canonical_case_rows", "legacy_id_map_case_rows",
+            "inspection_outcome_rows", "inspection_segment_rows",
+            "candidate_single_count", "candidate_multi_count",
+            "candidate_source_segment_count",
+        )},
+        "statuses": summary["statuses"],
+        "single_candidate_scalar_evidence": summary["single_candidate_scalar_evidence"],
+        "candidate_evidence_sha256": summary["candidate_evidence_sha256"],
+        "owner_evidence_sha256": summary["owner_evidence_sha256"],
+        "all_plan_evidence_sha256": summary["all_plan_evidence_sha256"],
+    }
     manifest, receipt = builder.build_review_dossier(
         sources, owners, baseline, builder.CANONICAL_SNAPSHOT_SHA256)
     directory = tmp_path / "private"

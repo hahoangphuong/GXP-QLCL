@@ -99,3 +99,43 @@ This bundle is **pending exact-HEAD WSL focused regression and one
 offline forensic generation**. Historical source, queue and manifest
 files remain unchanged on WSL; no IAP, database write, or migration
 authorization is permitted.
+
+
+## Batch XXI — WSL verification result (06/12/2026)
+
+Exact checked commit `c5a6480f9d2e61e40f6b79542f80cd77697c1453`:
+**172/172 focused tests PASS**, including the earlier failing
+manifest-hash negative test and the forged queue+summary regression.
+The full offline source-bound forensic report was successfully created
+at `/home/phuong/gxp-inspection-review.Q9haysrw/end-as-start-forensics.json`;
+QA receipt:
+`/home/phuong/gxp-qa-receipts/inspection-period/c5a6480f9d2e-focused-mEfDTOnj/receipt.json`.
+
+The report confirms manifest hash
+`0a9254b4716d3c6162f922a6ab59be21d087cddb383e053c278ebb856fdd3363`
+and triage queue hash
+`702d6cb32a0ab919fae48cfaf16f6b842c8692bceb80475523dc52d1de`
+as matching the pinned source lineage. It reports 1,007 blocked records,
+772 end-as-start and 120 other-start cases:
+
+- 772 source visits: **707** have elapsed start-to-end difference
+  **1 day**; **64** have **2 days**; **1** has **3 days**. The
+  percentages are 91.58%, 8.29%, and 0.13%, respectively. These
+  measure elapsed calendar days, *not* an asserted inclusive count
+  of working/inspection days.
+- All 772 occurred across source start years **2001–2026**. The largest
+  raw yearly counts are 2023=75, 2022=74, 2020=73; this is NOT a
+  rate comparison, because the per-year denominator has not been
+  calculated.
+- Among 120 other-start cases, scalar start is **after source end
+  for 114** and **before source start for 6** (none inside).
+  Absolute delta-from-end bands: 0–7 days=42, 8–31=52,
+  32–90=21, 91–365=3, over 365=2.
+
+**Interpretation gate:** This is verified date morphology only.
+Root cause is NOT confirmed, 0 cases were auto-resolved,
+`migration_authorized=false` and `database_mutated=false`.
+Historical importer version, prior post-import manual edits and older
+source snapshots must be independently investigated before any owner
+correction. Future comparisons should normalize by yearly source
+cohort counts; raw year peaks alone are not evidence of an incident.

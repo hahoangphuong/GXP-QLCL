@@ -65,3 +65,51 @@ Batch XXII mới ở commit trên nhánh
 Các số tỷ lệ theo năm/độ dài thực tế chưa được tính trên dữ liệu
 1.533 hồ sơ trong phiên này. Duy trì PR #754 và #752 ở Draft,
 không ghi `gxp_legacy_rehearsal`/`gxp_qlcl`, không migration.
+
+
+## WSL qualification on 06/12/2026 — VERIFIED
+
+At exact commit `3aad863a4eefeb2712ae51cce6156b248c5768f9`,
+focused offline regression passed **181/181 tests** and the private
+year/duration report was generated successfully:
+
+`/home/phuong/gxp-inspection-review.Q9haysrw/year-cohort-rates.json`
+
+QA receipt:
+`/home/phuong/gxp-qa-receipts/inspection-period/3aad863a4eef-focused-RC18tNH1/receipt.json`.
+
+Manifest SHA-256:
+`0a9254b4716d3c6162f922a6ab59be21d087cddb383e053c278ebb856fdd3363`.
+Queue SHA-256:
+`702d6cb32a0ab919fae48cfaf16f6b842c8692bceb0d9bec80475523dc52d1de`.
+
+Full 1,533-row partition: **935 known one-visit nonzero-duration**,
+477 zero-duration, 12 multi-visit, 109 no known visit. Among the
+935 defined-denominator cases, **772 (82.57%)** are end-as-start.
+
+| Elapsed calendar days | End-as-start / denominator | Rate |
+|---|---:|---:|
+| 1 day | 707 / 862 | 82.02% |
+| 2–3 days | 65 / 72 | 90.28% |
+| 4–7 days | 0 / 1 | 0.00% |
+
+Noteworthy **source visit start years**, not importer execution years:
+
+| Source start year | End-as-start / denominator | Rate |
+|---|---:|---:|
+| 2020 | 73 / 83 | 87.95% |
+| 2021 | 57 / 66 | 86.36% |
+| 2022 | 74 / 75 | 98.67% |
+| 2023 | 75 / 78 | 96.15% |
+| 2024 | 63 / 72 | 87.50% |
+| 2025 | 54 / 75 | 72.00% |
+| 2026 | 19 / 40 | 47.50% |
+
+These are **correlations by source visit year only**. The counts do
+not demonstrate when, by whom, or with which software release those
+scalar fields were written. The 2025–2026 rate decrease is not
+attributable to a migration or code fix without write provenance.
+
+`root_cause_confirmed=false`, `migration_authorized=false`,
+`database_mutated=false`. No SQL was run against rehearsal or
+production during the offline report. PR #754/#752 remain Draft.

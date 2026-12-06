@@ -166,3 +166,29 @@ def test_no_remote_or_database_calls_in_printer():
                    "INSERT INTO", "UPDATE inspection", "DELETE FROM",
                    "--apply"):
         assert marker not in body
+
+
+def test_prepared_worklist_cannot_be_rendered_after_manual_entries(monkeypatch):
+    packet,summary,register = fixture(monkeypatch)
+    prepared = batch.build_batch(packet,register,"OTHER_START",2)
+    prepared["completed_entries"] = [{"legacy_inspection_id":1}]
+    with pytest.raises(DossierIntegrityError,match="PRINT_NO_AUTO_ADJUDICATION"):
+        printer.verify_prepared(prepared,packet,register)
+
+
+def test_safe_renderer_does_not_modify_source_or_register(monkeypatch,tmp_path):
+    packet,summary,register = fixture(monkeypatch)
+    prepared = batch.build_batch(packet,register,"OTHER_START",3)
+    tmp_path.chmod(0o700)
+    sources = [tmp_path / n for n in
+               ("packet.json","summary.json","register.json","batch.json")]
+    for path, obj in zip(sources, (packet,summary,register,prepared)):
+        path.write_text(json.dumps(obj))
+        path.chmod(0o600)
+    before = [p.read_bytes() for p in sources]
+    monkeypatch.setattr(printer,"run",lambda *a: {})
+    out = tmp_path / "private-human.md"
+    printer.render_files(*sources,out)
+    assert [p.read_bytes() for p in sources] == before
+    assert out.stat().st_mode & 0o777 == 0o600
+    assert "reviewer_reference" not in out.read_text()

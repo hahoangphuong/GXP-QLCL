@@ -293,6 +293,36 @@ def candidate_summary(source_rows, payload):
     }
 
 
+def verify_rehearsal_baseline(summary, baseline):
+    """Compare every pinned read-only receipt; no migration permission."""
+    if not isinstance(baseline, dict) or baseline.get("schema_version") != (
+        "gxp-period-rehearsal-readonly-baseline/v1"
+    ):
+        raise ValueError("unsupported rehearsal baseline schema")
+    if baseline.get("database_name") != "gxp_legacy_rehearsal":
+        raise ValueError("baseline target is not rehearsal")
+    if baseline.get("write_authorized") is not False:
+        raise ValueError("a read-only baseline cannot authorize a write")
+    if baseline.get("source_snapshot_sha256") != CANONICAL_SNAPSHOT_SHA256:
+        raise ValueError("baseline source snapshot differs from audited source")
+    if summary.get("snapshot_sha256") != CANONICAL_SNAPSHOT_SHA256:
+        raise RuntimeError("BLOCKED=SOURCE_SNAPSHOT_DRIFT")
+    for field in (
+        "candidate_evidence_sha256", "owner_evidence_sha256",
+        "all_plan_evidence_sha256",
+    ):
+        verify_expected_evidence_digest(summary, baseline.get(field), field)
+    for field, expected in baseline.get("counts", {}).items():
+        if type(expected) is not int or summary.get(field) != expected:
+            raise RuntimeError("BLOCKED=BASELINE_COUNT_DRIFT:" + field)
+    for field in ("statuses", "single_candidate_scalar_evidence"):
+        if summary.get(field) != baseline.get(field):
+            raise RuntimeError("BLOCKED=BASELINE_STATUS_DRIFT:" + field)
+    if summary.get("write_authorized") is not False or summary.get("database_mutated") is not False:
+        raise RuntimeError("BLOCKED=BASELINE_READONLY_INVARIANT")
+    return True
+
+
 def fetch_owner_tables_via_iap():
     cmd = [
         "gcloud", "compute", "ssh", "gxp-web-prod",
@@ -313,6 +343,10 @@ def fetch_owner_tables_via_iap():
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--snapshot", type=Path, required=True)
+    parser.add_argument(
+        "--expect-baseline-file", type=Path,
+        help="Read-only pinned rehearsal receipt; compare all SHA256 and counts.",
+    )
     parser.add_argument(
         "--expect-candidate-evidence-sha256",
         help="Optional exact known candidate digest; fail closed on drift.",
@@ -342,6 +376,10 @@ def main():
             verify_expected_evidence_digest(summary, digest, field)
     summary["verified_evidence_digests"] = [
         field for digest, field in expected if digest is not None]
+    if args.expect_baseline_file is not None:
+        baseline = json.loads(args.expect_baseline_file.read_text(encoding="utf-8"))
+        verify_rehearsal_baseline(summary, baseline)
+        summary["rehearsal_baseline_check"] = "MATCHED"
     print(json.dumps(summary, sort_keys=True, ensure_ascii=False, indent=2))
 
 

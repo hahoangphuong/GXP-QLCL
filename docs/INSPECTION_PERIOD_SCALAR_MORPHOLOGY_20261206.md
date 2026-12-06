@@ -338,3 +338,20 @@ None of the new PostgreSQL integration code has yet been run on WSL.
 Do not use the user's rehearsal Cloud VM to host this test, do not
 run it against `gxp_legacy_rehearsal` or `gxp_qlcl`, and do not
 treat passing integration tests as authorization to migrate.
+
+
+### Batch IX safety qualification refinements
+
+The disposable PostgreSQL fixture now includes the `ProductionLine` table
+because `Case.production_line_id` has a foreign-key dependency, and
+explicitly ends read transactions before opening write transactions.
+The QA runner has an explicit `postgres` mode (separate from
+`focused`) with a local/test DB URL guard. An offline focused test
+also exercises the guard to reject `gxp_legacy_rehearsal`, `gxp_qlcl`,
+remote hosts, and SQLite URLs.
+
+These changes remain **unverified by WSL runtime** until the user runs
+the next exact-HEAD QA. The user may run `focused` without PostgreSQL;
+the opt-in `postgres` mode requires an existing local disposable
+`gxp_qlcl_test` database. Do not create or replace any DB on
+`gxp-web-prod` to make the test work.

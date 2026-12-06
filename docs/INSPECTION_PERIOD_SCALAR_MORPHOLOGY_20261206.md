@@ -427,3 +427,25 @@ locked `LegacyIdMap(entity_type=CASE, target_table=case)` row. The
 source-bound writer must create one segment inside the synthetic
 transaction, and caller rollback must leave zero segments. This remains
 opt-in and unverified until local test PostgreSQL is available.
+
+
+## Batch XII — resolve 91-test offline regression failure (pending WSL rerun)
+
+User ran focused QA at `5a170cd0f2a56429ae8b523e6dccded8d4970710`:
+**90 PASS, 1 FAIL**, aborting before optional PostgreSQL integration.
+The failed test `test_same_candidate_status_with_changed_scalar_fails_closed`
+injected a changed planner projection, but its mock SQLAlchemy
+`Session.scalar(... FOR UPDATE)` returned unchanged NULL/NULL scalar
+values. The new real writer intentionally reads and validates the
+**fresh locked Outcome**, not the possibly stale preliminary projection,
+so it rightly did not raise.
+
+The test now alters the *locked* Outcome scalar as well, which must
+cause `PeriodMaterializationConflict` before staging writes. A second,
+positive test explicitly retains a stale preliminary projection but
+unchanged locked scalar evidence, and asserts that the writer may still
+proceed. This distinguishes genuine persisted drift from stale
+identity-map reads and prevents both false passes and false blocks.
+
+No real PostgreSQL transaction qualification is claimed yet. No DB
+writes, rehearsal migration, or PR merge is authorized.

@@ -86,3 +86,37 @@ def test_session_close_without_external_commit_does_not_attest_seed():
             conn.rollback()
     finally:
         engine.dispose()
+
+
+def test_postgres_server_identity_uses_plain_loopback_addresses():
+    from importlib.util import module_from_spec, spec_from_file_location
+    from pathlib import Path
+    module_path = Path(__file__).with_name("test_inspection_period_disposable_postgres.py")
+    spec = spec_from_file_location("_pg_identity_guard", module_path)
+    module = module_from_spec(spec)
+    spec.loader.exec_module(module)
+    assert module._require_actual_loopback_server(
+        "gxp_qlcl_test", "127.0.0.1") is None
+    assert module._require_actual_loopback_server(
+        "gxp_qlcl_test", "::1") is None
+
+
+@pytest.mark.parametrize("database, address", [
+    ("gxp_qlcl", "127.0.0.1"),
+    ("gxp_legacy_rehearsal", "127.0.0.1"),
+    ("gxp_qlcl_test", "127.0.0.2"),
+    ("gxp_qlcl_test", "192.168.1.5"),
+    ("gxp_qlcl_test", "::ffff:127.0.0.1"),
+    ("gxp_qlcl_test", None),
+    ("gxp_qlcl_test", "invalid"),
+    ("gxp_qlcl_test", "127.0.0.1/32"),
+])
+def test_postgres_server_identity_fails_closed(database, address):
+    from importlib.util import module_from_spec, spec_from_file_location
+    from pathlib import Path
+    module_path = Path(__file__).with_name("test_inspection_period_disposable_postgres.py")
+    spec = spec_from_file_location("_pg_identity_guard", module_path)
+    module = module_from_spec(spec)
+    spec.loader.exec_module(module)
+    with pytest.raises(RuntimeError, match="POSTGRES_SERVER_NOT_LOCAL_DISPOSABLE"):
+        module._require_actual_loopback_server(database, address)

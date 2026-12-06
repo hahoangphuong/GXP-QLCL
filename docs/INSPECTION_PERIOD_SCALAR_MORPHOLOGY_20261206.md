@@ -511,3 +511,33 @@ must be re-run on the WSL temporary server for actual proof.
 
 No rehearsal or production writes or migrations occurred. The
 pinned 526-Case / 532-segment rehearsal baseline remains unchanged.
+
+
+## Batch XV — first successful disposable PostgreSQL qualification
+
+User-provided WSL execution on exact source commit
+`4aa73d18b3f6df35d6ce2e3bd1461a69c78ee4c6`,
+using Ubuntu 24.04.4 and PostgreSQL 16.15, reported:
+
+- Focused backend regression: **104 passed, 0 failed**.
+- PostgreSQL integration: **2 passed, 0 failed** on
+  `gxp_qlcl_test` created in a fresh ephemeral loopback-only
+  PostgreSQL cluster.
+- PostgreSQL fixture executed, including commit, rollback,
+  injected second-owner failure, idempotent rerun, a disallowed
+  conflicting owner, and a `LegacyIdMap`-only owner.
+- Launcher reported `POSTGRES_QUALIFICATION=COMPLETE` and
+  `TEMP_CLUSTER_REMOVED_ON_EXIT`.
+- User log reported `REHEARSAL_WRITES=NONE` and
+  `MIGRATION_PERFORMED=NO`.
+
+The confirmed test receipts are stored locally on the user's WSL at:
+`/home/phuong/gxp-qa-receipts/inspection-period/4aa73d18b3f6-focused-xrdfSXSZ/receipt.json`
+and
+`/home/phuong/gxp-qa-receipts/inspection-period/4aa73d18b3f6-postgres-5dRLJYSm/receipt.json`.
+
+**Qualification boundary:** these are synthetic, isolated database
+integration tests, not transactional evidence for all 526 real
+candidates or approval to write rehearsal. The existing pinned
+read-only owner/candidate/all-plan hashes remain the data baseline.
+PR #754 and #752 remain Draft. No merge or migration is authorized.

@@ -31,6 +31,9 @@ class _Session:
         self.outcome = SimpleNamespace(id="outcome-41", case_id="case-41",
                                        inspected_on=None, inspected_to_on=None,
                                        inspection_period_state=None)
+        self.mapping = SimpleNamespace(
+            legacy_id="41", target_table="case", target_entity_id="case-41")
+        self.existing_segments = []
         self.no_autoflush = nullcontext()
         self.added = []
         self.flush_calls = []
@@ -41,10 +44,15 @@ class _Session:
         if not hasattr(self, "_selected_case"):
             self._selected_case = True
             return self.case
+        if self.case.legacy_inspection_id is None and not hasattr(
+            self, "_selected_mapping"
+        ):
+            self._selected_mapping = True
+            return self.mapping
         return self.outcome
 
     def scalars(self, query):
-        return []
+        return self.existing_segments
 
     def add(self, item):
         self.added.append(item)
@@ -102,6 +110,12 @@ def test_rerun_after_exact_source_materialization_does_not_write(monkeypatch):
                     state="KNOWN", segments=[{"ordinal": 1, "started_on": date(2011, 10, 20),
                                               "ended_on": date(2011, 10, 21)}])
     session = _Session()
+    session.outcome.inspected_on = date(2011, 10, 20)
+    session.outcome.inspected_to_on = date(2011, 10, 21)
+    session.outcome.inspection_period_state = "KNOWN"
+    session.existing_segments = [SimpleNamespace(
+        ordinal=1, started_on=date(2011, 10, 20),
+        ended_on=date(2011, 10, 21))]
     monkeypatch.setattr(writer, "_locked_case_projection", lambda session, legacy_id: [already])
     report = writer.materialize_approved_periods(session, audited_legacy_rows=[source],
                    approved_legacy_ids={41}, expected_plan=plan)
@@ -209,3 +223,82 @@ def test_missing_approved_scalar_evidence_fails_closed(monkeypatch):
             approved_legacy_ids={41}, expected_plan=approved)
     assert not session.flush_calls
     assert session.commit_calls == 0
+
+
+def test_legacy_map_only_owner_can_stage_under_locked_mapping(monkeypatch):
+    source = _source()
+    mapped = _case()
+    mapped["legacy_inspection_id"] = None
+    mapped["legacy_lineage"] = [{
+        "entity_type": "case", "legacy_id": "41",
+        "target_table": "case", "target_entity_id": "case-41",
+    }]
+    plan = _approved(source, mapped)
+    assert plan["records"][0]["status"] == "CANDIDATE_SINGLE_SOURCE_VERIFIED"
+    session = _Session()
+    session.case.legacy_inspection_id = None
+    monkeypatch.setattr(writer, "_locked_case_projection",
+                        lambda session, legacy_id: [mapped])
+    result = writer.materialize_approved_periods(
+        session, audited_legacy_rows=[source], approved_legacy_ids={41},
+        expected_plan=plan)
+    assert result["visits_inserted"] == 1
+    assert session.commit_calls == 0
+
+
+def test_legacy_map_only_owner_rejects_missing_locked_mapping(monkeypatch):
+    source = _source()
+    mapped = _case()
+    mapped["legacy_inspection_id"] = None
+    mapped["legacy_lineage"] = [{
+        "entity_type": "case", "legacy_id": "41",
+        "target_table": "case", "target_entity_id": "case-41",
+    }]
+    session = _Session()
+    session.case.legacy_inspection_id = None
+    session.mapping = None
+    monkeypatch.setattr(writer, "_locked_case_projection",
+                        lambda session, legacy_id: [mapped])
+    with pytest.raises(writer.PeriodMaterializationConflict, match="lineage"):
+        writer.materialize_approved_periods(
+            session, audited_legacy_rows=[source], approved_legacy_ids={41},
+            expected_plan=_approved(source, mapped))
+    assert not session.flush_calls
+
+
+def test_cached_planner_scalar_must_match_fresh_locked_row(monkeypatch):
+    source = _source()
+    session = _Session()
+    session.outcome.inspected_on = date(2011, 10, 20)
+    monkeypatch.setattr(writer, "_locked_case_projection",
+                        lambda session, legacy_id: [_case()])
+    with pytest.raises(writer.PeriodMaterializationConflict,
+                       match="scalar evidence drifted"):
+        writer.materialize_approved_periods(
+            session, audited_legacy_rows=[source], approved_legacy_ids={41},
+            expected_plan=_approved(source))
+    assert not session.added
+    assert not session.flush_calls
+
+
+def test_idempotent_status_must_recheck_fresh_locked_segments(monkeypatch):
+    source = _source()
+    existing = _case(
+        start=date(2011, 10, 20), end=date(2011, 10, 21), state="KNOWN",
+        segments=[{"ordinal": 1, "started_on": date(2011, 10, 20),
+                   "ended_on": date(2011, 10, 21)}])
+    session = _Session()
+    session.outcome.inspected_on = date(2011, 10, 20)
+    session.outcome.inspected_to_on = date(2011, 10, 21)
+    session.outcome.inspection_period_state = "KNOWN"
+    session.existing_segments = [SimpleNamespace(
+        ordinal=1, started_on=date(2011, 10, 20),
+        ended_on=date(2011, 10, 22))]
+    monkeypatch.setattr(writer, "_locked_case_projection",
+                        lambda session, legacy_id: [existing])
+    with pytest.raises(writer.PeriodMaterializationConflict,
+                       match="already materialized state drifted"):
+        writer.materialize_approved_periods(
+            session, audited_legacy_rows=[source], approved_legacy_ids={41},
+            expected_plan=_approved(source))
+    assert not session.flush_calls

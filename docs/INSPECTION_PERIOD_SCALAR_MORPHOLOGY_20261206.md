@@ -541,3 +541,45 @@ integration tests, not transactional evidence for all 526 real
 candidates or approval to write rehearsal. The existing pinned
 read-only owner/candidate/all-plan hashes remain the data baseline.
 PR #754 and #752 remain Draft. No merge or migration is authorized.
+
+
+## Batch XVI — full 526-candidate shadow ROLLBACK rehearsal (pending WSL qualification)
+
+After the user confirmed **104/104 offline PASS** and **2/2 real PostgreSQL
+integration PASS** at `4aa73d18b3f6df35d6ce2e3bd1461a69c78ee4c6`,
+a new optional shadow-replay path was added:
+
+- `tools/shadow_replay_inspection_periods.py` reads the exact audited
+  source snapshot and performs the existing **IAP READ ONLY** owner query
+  against `gxp_legacy_rehearsal`. It never connects to that remote DB
+  with SQLAlchemy or a write-capable role.
+- Before opening any disposable write connection, it recomputes all
+  **three pinned evidence hashes, source SHA256, counts and statuses**
+  with `verify_rehearsal_baseline`. Any drift blocks the entire test.
+- It creates an isolated schema in the existing **ephemeral WSL
+  PostgreSQL gxp_qlcl_test** cluster. It copies *only* the 526
+  eligible Case identities, Outcome scalar evidence, and associated
+  CASE LegacyIdMap identities; one dummy Site/Company satisfies FKs.
+  This synthetic wrapper is NOT a clone of the full canonical DB.
+- It calls the **actual guarded** `materialize_approved_periods`
+  implementation once for the exact 526 approved candidate IDs,
+  verifies 532 source-ordered rows, scalar mirrors, and source-owned
+  state, and then **unconditionally ROLLBACKs** the entire transaction.
+- It verifies the rollback left zero segment rows and restored every
+  seeded Outcome scalar/state, drops the isolated schema, and the
+  parent launcher stops/deletes its temporary PostgreSQL cluster.
+- Only aggregate counters are printed; no business source text,
+  dates, or UUIDs appear in reports.
+
+The new mode requires both
+`GXP_QA_DISPOSABLE_POSTGRES=YES_DISPOSABLE_ONLY` (set by the
+ephemeral launcher) and
+`GXP_QA_SHADOW_REPLAY=YES_EXPLICIT_SHADOW_ONLY`, plus an explicit
+`GXP_QA_SHADOW_SNAPSHOT=/mnt/d/GXP-QLCL/.local-audit/inspection_case_lifecycle_legacy_snapshot.json`.
+The same launcher still runs its previously qualified 2 synthetic
+PostgreSQL tests before starting shadow replay. No writing to
+`gxp_legacy_rehearsal`, `gxp_qlcl`, or VM-hosted databases is allowed.
+
+This batch is **not yet WSL tested**. Full shadow replay is a dry-run
+qualification, not approval to migrate rehearsal. PR #754 and #752
+remain Draft.

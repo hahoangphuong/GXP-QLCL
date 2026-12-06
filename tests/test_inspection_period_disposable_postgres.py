@@ -107,7 +107,11 @@ def _seed(conn):
                 case_id=case.id, inspected_on=start, inspected_to_on=end,
                 inspection_period_state=None,
             ))
-        session.commit()
+        session.flush()
+    # Session is bound to a caller-owned Connection. Session.commit() does
+    # not guarantee committing the outer Connection transaction in SQLAlchemy
+    # join_transaction_mode; explicitly commit the synthetic fixture once.
+    conn.commit()
     return [_source(ident, dates) for ident, _, _, dates in cases]
 
 

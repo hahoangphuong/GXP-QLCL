@@ -42,6 +42,7 @@ def test_genuine_receipt_not_root_cause_approval():
     ("readable", "COUNTS"),
     ("date", "PARTITION"),
     ("total", "DATE_TOTAL"),
+    ("overcount", "PARTITION"),
     ("rehearsal", "REHEARSAL_TOTAL"),
     ("secret", "EVIDENCE_FLAGS"),
     ("flags", "EVIDENCE_FLAGS"),
@@ -63,6 +64,8 @@ def test_input_drift_fails_closed(change, code):
         # but deliberately less than the required exact row count.
         # An overcount is rejected earlier by the PARTITION guard.
         data["alternate_start_days"]["2026-09-09"] = 0
+    elif change == "overcount":
+        data["alternate_start_days"]["2026-09-09"] = 2
     elif change == "rehearsal":
         data["alternate_rehearsal_start_days"] = {}
     elif change == "secret":

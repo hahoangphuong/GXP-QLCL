@@ -355,3 +355,28 @@ the next exact-HEAD QA. The user may run `focused` without PostgreSQL;
 the opt-in `postgres` mode requires an existing local disposable
 `gxp_qlcl_test` database. Do not create or replace any DB on
 `gxp-web-prod` to make the test work.
+
+
+## Batch X — offline 83-pass; disposable PostgreSQL not yet provisioned
+
+WSL reported on `0a98f96305eaee8a864949ca15d5e7442f29ed8e`:
+**83 PASS, 0 FAIL** for focused offline QA; PostgreSQL integration
+`NOT_RUN` because the local disposable test DB was not configured.
+No rehearsal writes, no migration.
+
+Further review of the opt-in PostgreSQL fixture uncovered a
+transaction-ownership defect in fixture seeding: SQLAlchemy's Session
+bound to an externally owned Connection must not be relied upon to
+commit that Connection. The fixture now flushes its synthetic rows and
+explicitly commits its Connection only after seeding, so each
+subsequent rollback test has a real durable synthetic baseline.
+
+The fixture also checks PostgreSQL's own current database name and
+loopback server endpoint BEFORE any schema creation. This deliberately
+rejects forwarded or non-loopback endpoints even if the DATABASE_URL
+host text says localhost; a local Docker bridge with a non-loopback
+server endpoint may be refused. These changes are **not yet WSL tested**.
+
+The disposable DB fixture is isolated from the authoritative
+rehearsal: explicit opt-in, exact `gxp_qlcl_test` name, random test
+schema, cleanup, no production or rehearsal migration.

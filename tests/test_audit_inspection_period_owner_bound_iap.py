@@ -208,3 +208,57 @@ def test_candidate_fingerprint_detects_owner_id_change():
     after = audit.candidate_summary(source, changed)
     assert before["candidate_single_count"] == after["candidate_single_count"] == 1
     assert before["candidate_evidence_sha256"] != after["candidate_evidence_sha256"]
+
+
+def test_complete_evidence_detects_blocked_scalar_change_without_candidate_drift():
+    base = _owner(start="2011-10-21")
+    changed = _owner(start="2011-11-10")
+    source = [_source(41, "20-21/10/2011")]
+    first = audit.candidate_summary(source, base)
+    second = audit.candidate_summary(source, changed)
+    assert first["statuses"] == second["statuses"] == {"CONFLICT_SCALAR_DATE": 1}
+    assert first["candidate_evidence_sha256"] == second["candidate_evidence_sha256"]
+    assert first["owner_evidence_sha256"] != second["owner_evidence_sha256"]
+    assert first["all_plan_evidence_sha256"] != second["all_plan_evidence_sha256"]
+    assert first["write_authorized"] is False
+
+
+def test_complete_evidence_detects_map_retarget_without_candidate_count_drift():
+    base = _owner()
+    after = _owner()
+    after["mappings"][0]["legacy_id"] = "different-legacy-key"
+    first = audit.candidate_summary([_source(41, "20-21/10/2011")], base)
+    second = audit.candidate_summary([_source(41, "20-21/10/2011")], after)
+    assert first["candidate_single_count"] == second["candidate_single_count"] == 1
+    assert first["candidate_evidence_sha256"] == second["candidate_evidence_sha256"]
+    assert first["owner_evidence_sha256"] != second["owner_evidence_sha256"]
+
+
+def test_complete_evidence_is_order_invariant_for_owner_tables():
+    source = [_source(41, "20-21/10/2011"), _source(42, "20-21/10/2011")]
+    cases = [_owner()["cases"][0], {"id": "case-42", "legacy_inspection_id": 42}]
+    outcomes = [_owner()["outcomes"][0], {
+        "id": "outcome-42", "case_id": "case-42",
+        "inspected_on": "2011-10-20", "inspected_to_on": None,
+        "inspection_period_state": None}]
+    payload = {"cases": cases, "outcomes": outcomes, "mappings": [], "segments": []}
+    reversed_payload = {**payload,
+        "cases": list(reversed(cases)), "outcomes": list(reversed(outcomes))}
+    first = audit.candidate_summary(source, payload)
+    second = audit.candidate_summary(list(reversed(source)), reversed_payload)
+    for name in ("candidate_evidence_sha256", "owner_evidence_sha256",
+                 "all_plan_evidence_sha256"):
+        assert first[name] == second[name]
+    assert first["complete_evidence_schema"] == "gxp-period-complete-evidence/v1"
+
+
+def test_expected_candidate_digest_fail_closed_for_drift_and_malformed_value():
+    report = audit.candidate_summary([_source(41, "20-21/10/2011")], _owner())
+    digest = report["candidate_evidence_sha256"]
+    assert audit.verify_expected_candidate_digest(report, digest) is True
+    assert audit.verify_expected_candidate_digest(report, digest.upper()) is True
+    with pytest.raises(RuntimeError, match="CANDIDATE_EVIDENCE_DRIFT"):
+        audit.verify_expected_candidate_digest(report, "0" * 64)
+    for invalid in ("not-a-digest", "x" * 64, ""):
+        with pytest.raises(ValueError, match="digest"):
+            audit.verify_expected_candidate_digest(report, invalid)

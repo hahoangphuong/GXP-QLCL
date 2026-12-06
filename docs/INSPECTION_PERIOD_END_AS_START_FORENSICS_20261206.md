@@ -1,0 +1,70 @@
+# Điều tra 772 trường hợp scalar start = source end
+
+**Trạng thái:** phân tích nguyên nhân, chưa kết luận root cause và chưa
+đề xuất sửa tự động bất kỳ bản ghi nào.
+
+## Bằng chứng đã xác minh
+
+Ở WSL, commit `536c78de7e2dc042864d6844aef97e7c03b4f6d2`
+đạt **158/158 offline PASS** và tạo queue `1.007` hồ sơ bị chặn,
+với source dossier integrity `VERIFIED`. Nhóm xung đột scalar ngày
+gồm `892` hồ sơ; morphology `SCALAR_START_EQUALS_SOURCE_END=772`
+và `SCALAR_START_DIFFERENT_END_NULL=120`.
+
+Queue SHA-256:
+`702d6cb32a0ab919fae48cfaf16f6b842c8692bceb0d9bec80475523dc52d1de`.
+Hồ sơ riêng tư tại
+`/home/phuong/gxp-inspection-review.Q9haysrw`.
+
+## Đối chiếu đường import hiện tại
+
+Đã đọc `backend/app/domain/phase2_import.py` trên nhánh QA:
+đối với `db.ktra`, mã chuẩn hóa `inspected_at` qua
+`parse_legacy_inspection_periods`. Chỉ khi đúng một visit, biến
+`inspection_period` gồm
+`(inspection_segments[0].started_on, inspection_segments[0].ended_on)`.
+Mã dựng `InspectionOutcome` sử dụng
+`inspected_on=inspection_period[0]` và
+`inspected_to_on=inspection_period[1]`; với multi-visit/unresolved,
+hai scalar không được tự suy diễn thành khoảng bao trùm.
+`InspectionEvent.INSPECTION_EXECUTED` cũng được tạo từ
+`inspection_period[0]` đối với single-visit.
+
+**Suy luận có giới hạn:** nhóm 772 không phù hợp với kết quả kỳ vọng
+nếu chạy *đúng logic importer hiện tại* từ cùng nguồn cho single-visit.
+Chưa có bằng chứng xác định thời điểm tạo bản ghi, phiên bản mã đã chạy,
+các cập nhật tiếp theo, thao tác nhập tay, hoặc dị biệt snapshot lúc import.
+Không được gọi đó là lỗi importer cũ đã chứng minh.
+
+## Gói phân tích offline tiếp theo
+
+`tools/analyze_inspection_period_end_as_start.py` chỉ đọc manifest
+và queue đã khóa SHA-256, chạy lại verifier, không kết nối IAP/PostgreSQL.
+Đối với 772 trường hợp, báo cáo phân bố theo năm bắt đầu theo nguồn,
+độ dài đợt kiểm tra (ngày lịch), và các nhóm thời lượng. Với 120
+trường hợp còn lại, báo cáo vị trí scalar với khoảng nguồn và chênh
+lệch tới source end. Nó kiểm tra lại chính xác quan hệ ngày của
+từng bản ghi (không chỉ tin taxonomy), tổng nhóm và dấu vân tay.
+
+**Lưu ý:** báo cáo này chưa chạy trên WSL ở commit mới; chưa biết
+phân bố thực tế theo năm hoặc thời lượng. Không suy đoán giá trị.
+
+## Câu hỏi nghiệp vụ phải xác minh bằng chứng
+
+1. Mẫu 772 tập trung ở năm hoặc giai đoạn import nào? So sánh với
+   toàn bộ corpus để tránh suy luận sai từ riêng tỷ lệ xung đột.
+2. Các hồ sơ 772 có đợt kiểm tra 2–3 ngày hay kéo dài hơn?
+   Nếu cùng dạng, đây là dấu vết cần điều tra, không chứng minh
+   logic `end_as_start` đã được cố ý sử dụng.
+3. Tìm commit/deployment/ETL đã thực sự nhập hoặc thay `inspected_on`
+   ở thời điểm tạo Case. Đối chiếu job logs, audit event, backup và
+   nguồn Excel cũ trước khi quy trách nhiệm.
+4. Đối chiếu mẫu chứng từ có ngày bắt đầu/kết thúc độc lập: kế hoạch
+   kiểm tra, quyết định, biên bản, báo cáo; không tự lấy ngày ký làm
+   ngày kiểm tra.
+5. Nếu chứng cứ quyết định rằng owner dữ liệu có lỗi, sửa ở **owner
+   layer** theo quy trình phê duyệt riêng, lập baseline mới và QA lại;
+   không dùng morphology hoặc thống kê để tự mở migration.
+
+Toàn bộ 772/120/6/109 vẫn `DO_NOT_MIGRATE`.
+PR #754 và #752 vẫn Draft; không ghi rehearsal/production.

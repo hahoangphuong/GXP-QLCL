@@ -269,3 +269,61 @@ the original three roots, with none started on 09/09/2026;
 the historical import execution SHA is still unknown. The
 revised test batch must pass exact-head WSL QA before running
 the new bounded VM read-only discovery. No migration authorized.
+
+
+## Batch XXVII — verified 240 PASS, no alternate artifact roots (06/12/2026)
+
+The exact-HEAD WSL run at
+`af520af9fefe011626dc5cae31a3d9a54e2a17bd`
+completed **240/240 focused offline tests PASS**. The
+independent, bounded read-only IAP search under `/opt/gxp`
+and `/var/lib/gxp` visited **1,410 directories** with
+`search_truncated=false`. It found **0 additional
+`legacy-production` artifact roots**, **0 additional
+`report.json` files** and **0 additional rehearsal reports**.
+Therefore the known inventory remains exactly 17 readable
+reports at the original three roots, with start dates
+25/08–02/09/2026 and **no 09/09/2026 report within the
+examined scope**. No DB writes or migration.
+
+### Direct historical importer expression at owner creation date
+
+Source was rechecked at three **09/09/2026** commits:
+`61410361e44d`, `4160bbfcacb2` and
+`66bf1dfab0fe`. Each has **both** the
+`InspectionOutcome` constructor assignment and the
+`expected_fields` comparison:
+
+```python
+"inspected_on": (
+    parse_date(row.get("bbkt_reference", ""))
+    or parse_date(row.get("inspected_at", ""))
+),
+"inspected_to_on": None,
+```
+
+Thus the bbkt-first expression was present on the
+**actual owner creation day (09/09)**, not merely on
+21–24/08. In the independent pinned source/owner audit,
+the expression reproduces all **892/892** observed scalar
+date conflicts, including 772/772 end-as-start and
+120/120 other-start. This is strong, triangulated
+**code-and-data compatibility** for a historical
+import-time contamination explanation.
+
+However, the source commit actually executing on
+09/09, original snapshot SHA at execution, and any
+post-import changes to date fields remain **unconfirmed**.
+A matching expression cannot itself prove execution.
+The fixed `phase2_import_completed` payload on that
+date contains no SHA, and the receipts searched so far
+do not cover the 09/09 run. The defensible next
+milestone is source-bound business adjudication of
+the periods or independent original execution logs,
+**not unbounded filesystem searches**.
+
+`historical_importer_commit_confirmed=false`,
+`scalar_write_root_cause_confirmed=false`,
+`migration_authorized=false`, `database_mutated=false`.
+All 1,007 blocked cases remain blocked and 526
+candidates remain unapproved. PR #754/#752 are Draft.

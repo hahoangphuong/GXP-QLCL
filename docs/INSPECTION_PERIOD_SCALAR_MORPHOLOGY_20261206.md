@@ -601,3 +601,34 @@ The existing source snapshot stays on WSL; it is not committed or
 uploaded to GitHub. The read-only IAP owner payload stays in memory.
 The disposable schema contains only eligible canonical owner IDs,
 dates, and visit rows, and is destroyed after unconditional rollback.
+
+
+## Batch XVII — 526-case full shadow verified; idempotency and midway failure added
+
+User WSL receipt at `1311232ecfffd3f1496e6e1e8c2722f48890a2a0`:
+
+- Focused regression: **126 PASS / 0 FAIL**.
+- Real ephemeral PostgreSQL 16.15: **2 PASS / 0 FAIL**.
+- Full source-bound shadow: baseline **MATCHED**, exactly **1,533**
+  source rows; **526** source-eligible Case owners; **532** materialized
+  segments checked individually; disposable shadow **ROLLBACK VERIFIED**.
+- No rehearsal or production DB writes, no migration, and temporary
+  PostgreSQL cluster was removed by the launcher.
+
+The next qualification hardening adds TWO validations to the same
+disposable shadow run, without adding any real DB write path:
+
+1. **Full cohort idempotency**: invoke the actual owner-layer writer
+   a SECOND time inside the same uncommitted synthetic transaction
+   using the originally reviewed plan. Exactly 526 cases must be
+   `already_materialized`, with **0 new segments and 0 new Outcome
+   updates**; the 532 visits must remain identical.
+2. **Midway failure rollback**: after rolling back the first full
+   candidate pass, begin another disposable transaction and inject a
+   known error when the median candidate ID is reached. Some
+   synthetic segments must already be staged; rollback must restore
+   every original Outcome scalar and leave **0** segments.
+
+These two extensions are **pending exact-HEAD WSL verification**.
+Neither extends approval to write rehearsal. PR #754 and #752
+remain Draft.

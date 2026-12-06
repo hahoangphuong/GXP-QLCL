@@ -109,3 +109,29 @@ def test_read_only_iap_command_contract_and_fail_closed(monkeypatch):
     monkeypatch.setattr(audit.subprocess, "run", bad_run)
     with pytest.raises(RuntimeError, match="READ ONLY"):
         audit.fetch_owner_tables_via_iap()
+
+
+def test_owner_bound_multiple_visits_with_null_scalars_remain_separate():
+    payload = _owner(start=None, end=None)
+    result = audit.candidate_summary(
+        [_source(41, "20/10/2011; 23-24/10/2011")], payload)
+    assert result["statuses"] == {"CANDIDATE_MULTI_SOURCE_VERIFIED": 1}
+    assert result["candidate_multi_count"] == 1
+    assert result["candidate_multi_id_sample"] == [41]
+    assert result["candidate_single_count"] == 0
+    assert result["write_authorized"] is False
+
+
+def test_owner_bound_conflicting_state_and_outcome_cardinality_are_blocked():
+    payload = _owner(state="PENDING_INPUT")
+    result = audit.candidate_summary([_source(41, "20-21/10/2011")], payload)
+    assert result["statuses"] == {"BLOCKED_SOURCE_OWNED_STATE": 1}
+    assert result["candidate_single_count"] == 0
+
+    payload = _owner()
+    payload["outcomes"].append({
+        **payload["outcomes"][0], "id": "second-outcome-41",
+    })
+    result = audit.candidate_summary([_source(41, "20-21/10/2011")], payload)
+    assert result["statuses"] == {"BLOCKED_OUTCOME_CARDINALITY": 1}
+    assert result["candidate_single_count"] == 0

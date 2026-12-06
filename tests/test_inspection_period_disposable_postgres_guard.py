@@ -39,3 +39,50 @@ def test_disposable_pg_accepts_only_exact_local_test_url(monkeypatch):
     url = "postgresql+psycopg://user:pass@localhost:5432/gxp_qlcl_test"
     monkeypatch.setenv("DATABASE_URL", url)
     assert _require_disposable_local_url() == url
+
+
+def test_sqlalchemy_external_connection_seed_commit_before_session_close():
+    # Offline SQLite only verifies SQLAlchemy transaction ownership, not
+    # PostgreSQL integration. The database test remains separately opt-in.
+    from sqlalchemy import create_engine, text
+    from sqlalchemy.orm import Session
+
+    engine = create_engine("sqlite+pysqlite:///:memory:")
+    try:
+        with engine.connect() as conn:
+            conn.execute(text("CREATE TABLE disposable_seed (value INTEGER)"))
+            conn.commit()
+            with Session(bind=conn) as session:
+                session.execute(text(
+                    "INSERT INTO disposable_seed (value) VALUES (41)"
+                ))
+                session.flush()
+                conn.commit()
+            assert conn.execute(text(
+                "SELECT value FROM disposable_seed"
+            )).scalar_one() == 41
+            conn.rollback()
+    finally:
+        engine.dispose()
+
+
+def test_session_close_without_external_commit_does_not_attest_seed():
+    from sqlalchemy import create_engine, text
+    from sqlalchemy.orm import Session
+
+    engine = create_engine("sqlite+pysqlite:///:memory:")
+    try:
+        with engine.connect() as conn:
+            conn.execute(text("CREATE TABLE disposable_seed (value INTEGER)"))
+            conn.commit()
+            with Session(bind=conn) as session:
+                session.execute(text(
+                    "INSERT INTO disposable_seed (value) VALUES (42)"
+                ))
+                session.flush()
+            assert conn.execute(text(
+                "SELECT count(*) FROM disposable_seed"
+            )).scalar_one() == 0
+            conn.rollback()
+    finally:
+        engine.dispose()

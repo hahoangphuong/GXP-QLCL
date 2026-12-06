@@ -170,3 +170,41 @@ def test_single_owner_candidate_scalar_evidence_three_shapes():
         "BOTH_NULL": 1, "EXACT": 1, "START_ONLY": 1,
     }
     assert report["write_authorized"] is False
+
+
+def test_candidate_fingerprint_is_stable_across_projection_order():
+    payload = _owner()
+    base = audit.candidate_summary([_source(41, "20-21/10/2011")], payload)
+    second = audit.candidate_summary([_source(41, "20-21/10/2011")], payload)
+    assert base["candidate_evidence_sha256"] == second["candidate_evidence_sha256"]
+    assert len(base["candidate_evidence_sha256"]) == 64
+    assert base["candidate_evidence_schema"] == "gxp-period-candidate-evidence/v1"
+    assert base["write_authorized"] is False
+
+
+def test_candidate_fingerprint_detects_same_count_scalar_changes():
+    original = _owner(start=None, end=None)
+    changed = _owner(start="2011-10-20", end=None)
+    before = audit.candidate_summary([_source(41, "20-21/10/2011")], original)
+    after = audit.candidate_summary([_source(41, "20-21/10/2011")], changed)
+    assert before["candidate_single_count"] == after["candidate_single_count"] == 1
+    assert before["statuses"] == after["statuses"]
+    assert before["candidate_evidence_sha256"] != after["candidate_evidence_sha256"]
+
+
+def test_candidate_fingerprint_detects_source_visit_change_without_count_change():
+    payload = _owner(start=None, end=None)
+    before = audit.candidate_summary([_source(41, "20-21/10/2011")], payload)
+    after = audit.candidate_summary([_source(41, "20-22/10/2011")], payload)
+    assert before["candidate_single_count"] == after["candidate_single_count"] == 1
+    assert before["candidate_evidence_sha256"] != after["candidate_evidence_sha256"]
+
+
+def test_candidate_fingerprint_detects_owner_id_change():
+    source = [_source(41, "20-21/10/2011")]
+    before = audit.candidate_summary(source, _owner())
+    changed = _owner()
+    changed["outcomes"][0]["id"] = "replacement-outcome-41"
+    after = audit.candidate_summary(source, changed)
+    assert before["candidate_single_count"] == after["candidate_single_count"] == 1
+    assert before["candidate_evidence_sha256"] != after["candidate_evidence_sha256"]

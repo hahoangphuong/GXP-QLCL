@@ -17,6 +17,16 @@ import sys
 from tools.build_inspection_period_decision_dossier import _hash
 from tools.verify_inspection_period_decision_dossier import DossierIntegrityError
 
+PINNED_PRIVATE_PACKETS_SHA256 = (
+    "16fb59ebf77951032e532ca44adc45559c4b90872192e1d7817427005ab860c0"
+)
+PINNED_SOURCE_MANIFEST_SHA256 = (
+    "0a9254b4716d3c6162f922a6ab59be21d087cddb383e053c278ebb856fdd3363"
+)
+PINNED_SOURCE_SNAPSHOT_SHA256 = (
+    "234498b1f74d811ef0fb6f39a71af42919cdd440cad9e53d82c287d526588666"
+)
+
 DECISIONS = frozenset({"SOURCE_PERIOD_SUPPORTED", "CANONICAL_SCALAR_SUPPORTED",
                        "CONTRADICTORY_EVIDENCE", "INSUFFICIENT_EVIDENCE"})
 TYPES = frozenset({"INSPECTION_DECISION", "INSPECTION_MINUTES",
@@ -166,6 +176,15 @@ def run(packet_path, summary_path, decisions_path):
     packet = json.loads(packet_path.read_text(encoding="utf-8"))
     summary = json.loads(summary_path.read_text(encoding="utf-8"))
     decisions = json.loads(decisions_path.read_text(encoding="utf-8"))
+    _guard(_hash(packet) == PINNED_PRIVATE_PACKETS_SHA256
+           and packet.get("source_manifest_sha256") ==
+           summary.get("source_manifest_sha256") ==
+           PINNED_SOURCE_MANIFEST_SHA256
+           and packet.get("source_snapshot_sha256") ==
+           summary.get("source_snapshot_sha256") ==
+           PINNED_SOURCE_SNAPSHOT_SHA256
+           and packet.get("conflict_count") == 892,
+           "PINNED_SOURCE_DRIFT")
     return validate_decisions(packet, summary, decisions)
 
 

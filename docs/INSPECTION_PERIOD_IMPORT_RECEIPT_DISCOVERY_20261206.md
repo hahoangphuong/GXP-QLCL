@@ -75,3 +75,24 @@ blocked cases stay blocked.
 - Batch XXV is pending one combined focused local WSL regression
   and one IAP read-only discovery.
 - PR #754 (backend) and #752 (frontend) remain Draft.
+
+
+### Directly verified historical code availability
+
+The import report format is **not only present in December code**.
+Reading `tools/import_legacy_production.py` at Git commits
+`61410361e44d`, `66bf1dfab0fe`, and
+`4160bbfcacb2` (all from 09/09/2026) confirms the exact
+fields `deployment_git_sha`, `snapshot_sha256`,
+`started_at_utc`, `completed_at_utc` and
+the `report.json` file writer existed on the **actual owner
+creation day**. Thus a qualifying September run of that CLI
+could have left useful metadata, *if report retention and
+artifact-root paths match*. This does NOT prove that CLI ran
+or that any report was retained.
+
+The artifact path owner `backend/app/project_paths.py` permits
+a `GXP_ARTIFACTS_ROOT` override. The report discovery intentionally
+does NOT load `/etc/gxp/runtime.env` or follow arbitrary roots.
+A no-report result leaves an explicit unresolved alternate-root
+possibility rather than declaring import provenance absent.

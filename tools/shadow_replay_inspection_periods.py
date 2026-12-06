@@ -10,6 +10,7 @@ from __future__ import annotations
 import argparse
 from collections import Counter
 from datetime import date
+from ipaddress import ip_address
 import json
 import os
 from pathlib import Path
@@ -34,9 +35,33 @@ from tools.backfill_inspection_outcome_periods import (
 )
 from tools.materialize_inspection_period_segments import materialize_approved_periods
 from tools.plan_inspection_period_segment_reconciliation import plan_segments
-from tests.test_inspection_period_disposable_postgres import (
-    _require_disposable_local_url, _require_actual_loopback_server,
-)
+from sqlalchemy.engine import make_url
+
+
+def _require_disposable_local_url():
+    if os.getenv("GXP_QA_DISPOSABLE_POSTGRES") != "YES_DISPOSABLE_ONLY":
+        raise RuntimeError("BLOCKED=DISPOSABLE_POSTGRES_REQUIRED")
+    raw = os.getenv("DATABASE_URL", "")
+    if not raw:
+        raise RuntimeError("BLOCKED=DISPOSABLE_DATABASE_URL_MISSING")
+    parsed = make_url(raw)
+    if (not parsed.drivername.startswith("postgresql")
+            or parsed.database != "gxp_qlcl_test"
+            or parsed.host not in {"127.0.0.1", "localhost"}):
+        raise RuntimeError("BLOCKED=NOT_LOCAL_DISPOSABLE_POSTGRES")
+    return raw
+
+
+def _require_actual_loopback_server(db_name, address):
+    if db_name != "gxp_qlcl_test" or address is None:
+        raise RuntimeError("BLOCKED=POSTGRES_SERVER_NOT_LOCAL_DISPOSABLE")
+    try:
+        parsed = ip_address(address)
+    except ValueError as exc:
+        raise RuntimeError("BLOCKED=POSTGRES_SERVER_NOT_LOCAL_DISPOSABLE") from exc
+    if parsed not in {ip_address("127.0.0.1"), ip_address("::1")}:
+        raise RuntimeError("BLOCKED=POSTGRES_SERVER_NOT_LOCAL_DISPOSABLE")
+
 
 _ELIGIBLE = {
     "CANDIDATE_SINGLE_SOURCE_VERIFIED", "CANDIDATE_MULTI_SOURCE_VERIFIED",

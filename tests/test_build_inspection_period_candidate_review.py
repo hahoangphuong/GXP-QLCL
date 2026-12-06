@@ -200,3 +200,55 @@ def test_no_sql_or_network_write_code():
     for token in ("subprocess.run(", "create_engine(", "Session(", "gcloud",
                   "INSERT INTO", "DELETE FROM", "UPDATE inspection"):
         assert token not in s
+
+
+@pytest.mark.parametrize("change,gate", [
+    ("duplicate_owner","OWNER_IDENTITY"),
+    ("duplicate_outcome","OWNER_IDENTITY"),
+    ("missing_case","OWNER_IDENTITY"),
+    ("promotion","CANDIDATE_STATE"),
+    ("current_visit","CANDIDATE_STATE"),
+    ("ordinal","ORDINAL"),
+    ("invalid_date","DATE"),
+    ("visit_overlap","VISIT_OVERLAP"),
+])
+def test_independent_row_constraints_even_if_untrusted_digests_are_resigned(
+        monkeypatch, change, gate):
+    manifest,receipt,verified = fixture(monkeypatch)
+    rows=manifest["records"]
+    if change=="duplicate_owner":
+        rows[1]["case_id"]=rows[0]["case_id"]
+    elif change=="duplicate_outcome":
+        rows[1]["outcome_id"]=rows[0]["outcome_id"]
+    elif change=="missing_case":
+        rows[0]["case_id"]=None
+    elif change=="promotion":
+        rows[0]["decision"]="APPROVED"
+    elif change=="current_visit":
+        rows[0]["current_visits"]=[{"ordinal":1}]
+    elif change=="ordinal":
+        rows[0]["source_visits"][0]["ordinal"]=2
+    elif change=="invalid_date":
+        rows[0]["source_visits"][0]["started_on"]="2020-99-99"
+    elif change=="visit_overlap":
+        rows[2]["source_visits"][1]["started_on"]="2020-01-11"
+    # This models an attacker replacing ALL self-reported local digests,
+    # to show the per-record owner gates are independent of fingerprints.
+    candidate=[r for r in rows if r["planner_status"] in review.STATUSES]
+    manifest_sha=_hash(manifest)
+    cohort_sha=_hash(candidate)
+    receipt["private_manifest_canonical_sha256"]=manifest_sha
+    receipt["candidate_cohort_sha256"]=cohort_sha
+    monkeypatch.setattr(review,"PINNED_MANIFEST_SHA",manifest_sha)
+    monkeypatch.setattr(review,"PINNED_COHORT_SHA",cohort_sha)
+    with pytest.raises(DossierIntegrityError, match=gate):
+        review.project_candidates(manifest,receipt,verified)
+
+
+def test_candidate_review_is_never_a_migration_or_database_module():
+    from inspect import getsource
+    source=getsource(review)
+    for forbidden in ("--apply","--approve","subprocess.run(",
+                      "create_engine(", "Session(", "gcloud",
+                      "INSERT INTO","UPDATE inspection","DELETE FROM"):
+        assert forbidden not in source

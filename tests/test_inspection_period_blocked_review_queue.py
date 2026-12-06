@@ -135,3 +135,47 @@ def test_triage_cli_redacts_sensitive_errors(monkeypatch, capsys):
         triage.main()
     assert err.value.code == 2
     assert secret not in capsys.readouterr().err
+
+
+def test_triage_end_to_end_writes_only_new_private_files(monkeypatch, tmp_path):
+    manifest, receipt, verified = _inputs()
+    input_dir = tmp_path / "source"
+    output_dir = tmp_path / "review"
+    input_dir.mkdir(mode=0o700)
+    output_dir.mkdir(mode=0o700)
+    input_dir.chmod(0o700)
+    output_dir.chmod(0o700)
+    m = input_dir / "manifest.json"
+    r = input_dir / "receipt.json"
+    for path, data in ((m, manifest), (r, receipt)):
+        triage._exclusive_private_output(path, data)
+    monkeypatch.setattr(triage, "verify_private_dossier",
+                        lambda *args: verified)
+    output = output_dir / "blocked-review-queue.json"
+    summary_path = output_dir / "blocked-review-summary.json"
+    result = triage.create_triage_queue(
+        m, r, tmp_path / "pinned-baseline.json", output, summary_path)
+    private = json.loads(output.read_text(encoding="utf-8"))
+    stored_summary = json.loads(summary_path.read_text(encoding="utf-8"))
+    assert result == stored_summary
+    assert private["blocked_count"] == 3
+    assert len(private["entries"]) == 3
+    assert result["private_triage_sha256"] == _hash(private)
+    assert (output.stat().st_mode & 0o777) == 0o600
+    assert (summary_path.stat().st_mode & 0o777) == 0o600
+    with pytest.raises(DossierIntegrityError, match="TRIAGE_OUTPUT_NOT_PRIVATE_NEW"):
+        triage.create_triage_queue(
+            m, r, tmp_path / "pinned-baseline.json", output, summary_path)
+    assert json.loads(output.read_text(encoding="utf-8")) == private
+
+
+def test_all_source_candidates_stay_out_of_review_queue():
+    manifest, receipt, verified = _inputs()
+    private, summary = triage.build_triage_queue(manifest, receipt, verified)
+    included = {record["legacy_inspection_id"] for record in private["entries"]}
+    assert included.isdisjoint({
+        record["legacy_inspection_id"] for record in manifest["records"]
+        if record["decision"] == "PENDING_HUMAN_APPROVAL"
+    })
+    assert summary["reviewed_count"] == 0
+    assert private["reviewed_count"] == 0

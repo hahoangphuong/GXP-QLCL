@@ -341,3 +341,34 @@ Xem `docs/INSPECTION_PERIOD_HUMAN_ADJUDICATIONS_20261206.md`.
 Không thay đổi trạng thái của 1.007 hồ sơ bị chặn hoặc
 526 ứng viên. Batch XXIX cần kiểm thử trên WSL
 trước khi sử dụng.
+
+
+## Batch XXXII — candidate business review readiness, separately from blocked conflicts
+
+Batch XXXI was verified on the operator WSL with **334/334 offline
+tests PASS**, and 15 private worksheets for all 892 scalar conflicts.
+There are still **0** human adjudications for those blocked cases.
+
+The 526 source/owner-verified candidate Cases (520 single visit,
+6 two-visit cases; **532 source segments**) form a **separate**
+decision track. New offline
+`tools/build_inspection_period_candidate_review.py`
+consumes only the independently verified original private manifest,
+aggregate receipt and frozen rehearsal baseline. Its two non-overwriting,
+0600 private outputs contain individual source visit evidence
+and aggregate counts/digests for the 526 candidates.
+
+No candidate is approved by this tool. It explicitly sets
+`approved_count=0`, `business_approval_verified=false`,
+`migration_authorized=false`; all candidates remain
+`PENDING_HUMAN_APPROVAL`. It prevents any source-state,
+visit-geometry or owner-identity inconsistency from being
+used to infer a ready-to-write plan; the 1,007 previously
+blocked rows are not included.
+
+See `docs/INSPECTION_PERIOD_CANDIDATE_REVIEW_20261206.md`.
+**Batch XXXII is not yet qualified on WSL.** Its correct
+release criterion is a complete 526/532 and fixed digest
+projection, plus combined focused regressions. This does
+not replace a formal approval by an authorized reviewer,
+or permit merge, deployment, backfill or database writes.

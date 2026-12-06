@@ -259,3 +259,31 @@ def test_real_postgres_rollback_atomicity_and_idempotency(disposable_connection,
             )
     txn.rollback()
     assert _inspect(conn) == final
+
+
+def test_real_postgres_lineage_only_case_owner(disposable_connection):
+    from sqlalchemy import update
+
+    conn = disposable_connection
+    sources = _seed(conn)
+    # A real historical Case may be linked only through LegacyIdMap.
+    # Keep its mapping unchanged while clearing the nullable direct key.
+    with conn.begin():
+        conn.execute(update(Case).where(Case.legacy_inspection_id == 41)
+                     .values(legacy_inspection_id=None))
+    preview = plan_segments(sources, _owner_projection(conn))
+    conn.rollback()
+    eligible = {item["legacy_inspection_id"]: item for item in preview["records"]}
+    assert eligible[41]["status"] == "CANDIDATE_SINGLE_SOURCE_VERIFIED"
+
+    txn = conn.begin()
+    with Session(bind=conn, autoflush=False) as session:
+        staged = materialize_approved_periods(
+            session, audited_legacy_rows=sources,
+            approved_legacy_ids={41}, expected_plan=preview,
+        )
+        assert staged["visits_inserted"] == 1
+        assert staged["outcomes_updated"] == 1
+    txn.rollback()
+    assert _inspect(conn)["visits"] == []
+    conn.rollback()

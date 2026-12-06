@@ -124,16 +124,15 @@ def analyze(source_rows, database_rows):
         if len(examples[status]) < 10:
             examples[status].append(ident)
         if status in {"END_AS_START", "OTHER_START_END_NULL"}:
-            other_start_relative["MISSING"] += int(start is None)
             for field in ("submitted_at", "assessed_at"):
                 date_field = _source_date(row.get(field))
                 if date_field is not None and start == date_field:
                     other_source_dates[status + ":MATCH_" + field.upper()] += 1
             if status == "OTHER_START_END_NULL":
-                delta = (start - parsed.segments[0].ended_on).days if start else 0
+                delta = (start - parsed.segments[0].ended_on).days
                 other_start_relative[
                     "AFTER_SOURCE_END" if delta > 0 else
-                    "BEFORE_SOURCE_START" if start and start < parsed.segments[0].started_on
+                    "BEFORE_SOURCE_START" if start < parsed.segments[0].started_on
                     else "INSIDE_SOURCE_RANGE"
                 ] += 1
     return {

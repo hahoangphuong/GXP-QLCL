@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Offline exact-HEAD evidence for historical inspection-period backend.
-# Focused mode makes NO network calls and writes NO database.\n# Postgres mode is opt-in and writes only to an isolated disposable local test schema.
+# Focused mode makes NO network calls and writes NO database.
+# Postgres mode is opt-in and writes only to an isolated disposable local test schema.
 set -Eeuo pipefail
 umask 077
 export PYTHONDONTWRITEBYTECODE=1

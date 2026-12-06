@@ -285,3 +285,12 @@ def test_old_batch_survives_extended_paging_implementation(monkeypatch):
     historical["completed_entries"] = [one_entry(p["cases"][0])]
     out = batch.validate_batch_for_commit(historical,p,r)
     assert len(out["entries"]) == 1
+
+
+def test_offset_inside_global_bound_but_outside_selected_group_is_blocked(monkeypatch):
+    p,s,r = fixtures()
+    pinned(monkeypatch,p)
+    with pytest.raises(DossierIntegrityError,match="BATCH_OFFSET_OUT_OF_RANGE"):
+        batch.build_batch(p,r,"OTHER_START",2,offset=4)
+    with pytest.raises(DossierIntegrityError,match="BATCH_OFFSET_OUT_OF_RANGE"):
+        batch.build_batch(p,r,"END_AS_START",2,offset=4)

@@ -632,3 +632,38 @@ disposable shadow run, without adding any real DB write path:
 These two extensions are **pending exact-HEAD WSL verification**.
 Neither extends approval to write rehearsal. PR #754 and #752
 remain Draft.
+
+
+## Batch XVII — verified WSL full-cohort idempotency and atomic failure
+
+User-provided exact-HEAD qualification on
+`f0347ef498e7554808f34f47252bb6249f259862`
+reported **127/127 focused offline PASS** and **2/2 PostgreSQL 16.15
+integration PASS** on a newly created, loopback-only, disposable WSL
+cluster. Full source-bound shadow reported:
+
+```json
+{
+  "baseline_check": "MATCHED",
+  "source_rows": 1533,
+  "candidates_verified": 526,
+  "segments_verified": 532,
+  "idempotent_candidates_verified": 526,
+  "disposable_shadow_rollback": "VERIFIED",
+  "midway_failure_rollback": "VERIFIED",
+  "migration_authorized": false,
+  "real_rehearsal_database_mutated": false
+}
+```
+
+The ephemeral test runner reported
+`POSTGRES_QUALIFICATION=COMPLETE; TEMP_CLUSTER_REMOVED_ON_EXIT`.
+Local WSL test receipts:
+`/home/phuong/gxp-qa-receipts/inspection-period/f0347ef498e7-focused-wulYhfFz/receipt.json`
+and
+`/home/phuong/gxp-qa-receipts/inspection-period/f0347ef498e7-postgres-xtMGbJ7e/receipt.json`.
+
+This is a *dry-run qualification* on a minimized synthetic schema
+seeded from verified read-only rehearsal owner evidence, not a
+rehearsal migration approval. PR #754 and #752 remain Draft.
+No live database writes or migration occurred.

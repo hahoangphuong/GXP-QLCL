@@ -75,3 +75,34 @@ nhóm ít hồ sơ nguy hiểm hơn hoặc đủ chứng cứ hơn.
   `--apply`, `--approve` hoặc SQL nào.
 - PR #754/#752 vẫn Draft. Không ghi rehearsal/production hay cấp
   phép migration dựa vào queue.
+
+
+## Batch XIX — Kết quả WSL thực tế đã xác nhận
+
+Lượt chạy chính xác trên commit `536c78de7e2dc042864d6844aef97e7c03b4f6d2`:
+
+- **158/158** focused regression PASS.
+- Tạo queue riêng tư thành công tại
+  `/home/phuong/gxp-inspection-review.Q9haysrw/blocked-review-queue.json`,
+  cùng tệp tổng hợp `blocked-review-summary.json`.
+- **1.007** hồ sơ bị chặn, `reviewed_count=0`,
+  `migration_authorized=false`, `source_dossier_integrity=VERIFIED`.
+- Nhóm: `MULTI_SCALAR_CONFLICT=6`,
+  `SCALAR_SOURCE_CONFLICT=892`, `SOURCE_DATE_UNRESOLVED=109`.
+- Trong 892 hồ sơ `SCALAR_SOURCE_CONFLICT`:
+  `SCALAR_START_EQUALS_SOURCE_END=772` (86,55%),
+  `SCALAR_START_DIFFERENT_END_NULL=120` (13,45%).
+- Queue digest:
+  `702d6cb32a0ab919fae48cfaf16f6b842c8692bceb0d9bec80475523dc52d1de`.
+- Source manifest digest:
+  `0a9254b4716d3c6162f922a6ab59be21d087cddb383e053c278ebb856fdd3363`.
+- QA receipt ở WSL:
+  `/home/phuong/gxp-qa-receipts/inspection-period/536c78de7e2d-focused-slyd2u1M/receipt.json`.
+
+**Hướng nghiên cứu nghiệp vụ tiếp theo:** cần xác minh bằng chứng
+nguồn của nhóm 772 trường hợp `scalar start == source end`, tìm
+nguyên nhân lặp lại ở owner/import lịch sử và loại trừ ngoại lệ.
+Tỷ lệ lớn **không** có nghĩa dữ liệu scalar tự động sai hoặc đã
+đủ chứng cứ để sửa; toàn bộ 772 vẫn `DO_NOT_MIGRATE`.
+Nhóm 120 hồ sơ khác ngày và 6 hồ sơ multi/scalar vẫn phải được
+đánh giá riêng. Không có giao dịch ghi DB nào được cấp phép.

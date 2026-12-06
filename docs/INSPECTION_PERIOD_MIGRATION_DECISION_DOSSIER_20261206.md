@@ -257,3 +257,33 @@ attributing causation. See
 `docs/INSPECTION_PERIOD_HISTORIC_IMPORT_EXPRESSION_20261206.md`.
 **New audit is pending WSL testing.** Never infer approval from
 the expression match; 1,007 rows remain DO_NOT_MIGRATE.
+
+
+## Batch XXIV — historical execution provenance, pending WSL qualification
+
+Confirmed offline at exact commit
+`281a89ee5fb414802c2e22fb2ea86a92fc8614c8`:
+**189/189** PASS and **892/892 conflicting scalar dates**
+compatible with the old importer expression. All 772
+end-as-start cases have `bbkt_reference` parsed exactly as
+the source visit end. This is **expression compatibility**, not
+proof of actual importer version/execution, source-at-write
+snapshot, post-import mutation or business-authoritative
+inspection dates.
+
+A direct comparison of GitHub revisions dated 21/08/2026,
+24/08/2026 and 15/10/2026 confirmed the early
+`parse_date(bbkt_reference) or parse_date(inspected_at)`
+versus the newer one-visit start/end importer contract.
+No migration authorization follows.
+
+Added a deliberately restricted read-only IAP audit tool
+`tools/audit_inspection_period_import_provenance_iap.py`
+and standalone offline security/partition regression, described
+in `docs/INSPECTION_PERIOD_IMPORT_PROVENANCE_READONLY_20261206.md`.
+It retrieves only aggregate UTC-day timestamps of creation
+and modification of owners and grouped audit action counts,
+gated against 1,496/1,496/1,496/0 owner population baseline.
+Whether an actual import execution can be independently
+attributed is still UNKNOWN. New code not yet WSL-tested;
+PRs #754/#752 remain Draft and 1,007 blocked cases unchanged.

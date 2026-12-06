@@ -233,7 +233,7 @@ An absent receipt or truncated walk must remain UNKNOWN;
 `historical_importer_commit_confirmed=false`,
 `migration_authorized=false`, `database_mutated=false`.
 
-Batch XXVII adds 12 focused offline regression tests
+Batch XXVII adds 13 focused offline regression tests
 for malformed aggregates, spoofed fields, private metadata,
 scope limits and redacted remote failures. It is **pending WSL
 exact-head offline qualification and read-only execution**.

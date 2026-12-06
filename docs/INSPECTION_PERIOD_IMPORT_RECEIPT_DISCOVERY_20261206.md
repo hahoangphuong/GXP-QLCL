@@ -96,3 +96,50 @@ a `GXP_ARTIFACTS_ROOT` override. The report discovery intentionally
 does NOT load `/etc/gxp/runtime.env` or follow arbitrary roots.
 A no-report result leaves an explicit unresolved alternate-root
 possibility rather than declaring import provenance absent.
+
+
+## Batch XXV — verified read-only discovery (06/12/2026)
+
+WSL exact-head `a1ca91f5850429c74e6616ca590bb74d5c85068b`
+ran **222/222 offline tests PASS**, one Python SyntaxWarning
+for unnecessary regex escape. The IAP read-only discovery
+found `report_files_found=17` across three allowlisted roots;
+the returned `rehearsal_reports` list contains **9** entries,
+from 26/08/2026 to 02/09/2026 UTC. None of those nine
+rehearsal receipts has a 09/09/2026 start timestamp.
+
+The 9 rehearsal records divide into 6 `pass` and 3 `failed`
+results. All 6 `pass` entries have **empty** deployment
+Git SHA. One failed 26/08 run reports SHA
+`204b07a0bf2ffe58d7b910e369f6fa1ffd306451`;
+a failed execution cannot be used as the committed
+execution identity for the current rehearsal Case/Outcome rows.
+All 9 filtered rehearsal receipts use snapshot SHA-256
+`b3bde05963e4e4d14d5b244e7c62b0f810f1cbbe206750574def6a366bdf7296`.
+
+**Root-cause gate:** the owner creation day 09/09/2026 and
+its `phase2_import_completed` database audit event remain
+confirmed independently from the previous 209-PASS read-only
+run; none of the discovered allowlisted reports independently
+links that creation event to a Git SHA or snapshot-at-write
+digest. The receipt search is **not exhaustive**: the
+orchestrator permits `--report-root` and
+`GXP_ARTIFACTS_ROOT` overrides. Do not infer from
+the missing 09/09 report that the importer did not execute
+or that the data is not traceable elsewhere.
+
+Source-only regex warning fix in
+`tools/discover_inspection_historic_import_receipts_iap.py`
+changes the safe metadata validator pattern from an
+unnecessary escape to `[a-zA-Z0-9_-]{1,50}`.
+This is not a behavior or database change. The fix has
+not yet been re-run on WSL, and the latest verified
+regression remains the **222 PASS** result above.
+
+**Next evidence:** inspect the field-limited metadata
+of the 09/09 `phase2_import_completed` event, especially
+whether it carries a source digest/commit marker. Separately
+review known retention/override root names, without reading
+runtime secrets or asserting absence outside allowlisted
+paths. No database write, migration, PR merge or owner
+adjudication is authorized.

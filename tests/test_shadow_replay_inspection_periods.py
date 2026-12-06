@@ -99,3 +99,34 @@ def test_shadow_postwrite_checks_dates_and_state_and_segment_order():
     ):
         with pytest.raises(RuntimeError, match="SHADOW_SEGMENT_OR_SCALAR_MISMATCH"):
             shadow._assert_shadow_rows(Conn(altered), [record])
+
+
+@pytest.mark.parametrize("original_start, original_end", [
+    (None, None),
+    ("2011-10-20", None),
+    ("2011-10-20", "2011-10-21"),
+])
+def test_shadow_single_visit_mirrors_exact_source_regardless_of_prior_scalar(
+        original_start, original_end):
+    record = {
+        "case_id": "case-1",
+        "source_visits": [{
+            "ordinal": 1, "started_on": "2011-10-20",
+            "ended_on": "2011-10-21",
+        }],
+        "observed_scalar_start": original_start,
+        "observed_scalar_end": original_end,
+    }
+    ok = [("case-1", date(2011, 10, 20), date(2011, 10, 21),
+           "KNOWN", 1, date(2011, 10, 20), date(2011, 10, 21))]
+    class Conn:
+        def __init__(self, rows):
+            self.rows = rows
+        def execute(self, query):
+            return self.rows
+    assert shadow._assert_shadow_rows(Conn(ok), [record]) == 1
+    with pytest.raises(RuntimeError, match="SHADOW_SEGMENT_OR_SCALAR_MISMATCH"):
+        shadow._assert_shadow_rows(Conn([
+            ("case-1", date(2011, 10, 20), None,
+             "KNOWN", 1, date(2011, 10, 20), date(2011, 10, 21))
+        ]), [record])

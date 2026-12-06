@@ -47,7 +47,8 @@ def fixture_rows():
     }
     receipt = {"blocked_count": 3, "private_manifest_canonical_sha256": "a" * 64}
     verified = {"private_dossier_integrity": "VERIFIED",
-                "baseline_check": "MATCHED"}
+                "baseline_check": "MATCHED",
+                "trusted_manifest_sha256": "a" * 64}
     return queue, summary, receipt, verified
 
 
@@ -156,6 +157,19 @@ def test_forensic_end_to_end_private_report_no_overwrite(monkeypatch, tmp_path):
         _exclusive_private_output(path, payload)
         inputs.append(path)
     monkeypatch.setattr(forensic, "verify_private_dossier", lambda *a: verified)
+    # The fixture bypasses the independent dossier verifier, so provide the
+    # equivalent derived queue function without weakening production logic.
+    monkeypatch.setattr(forensic, "build_triage_queue",
+                        lambda *args: (queue, summary))
+    manifest_path = source_dir / "manifest.json"
+    _exclusive_private_output(manifest_path, {"dummy": "owner"})
+    receipt["private_manifest_canonical_sha256"] = _hash({"dummy": "owner"})
+    queue["source_manifest_sha256"] = receipt["private_manifest_canonical_sha256"]
+    summary["source_manifest_sha256"] = receipt["private_manifest_canonical_sha256"]
+    summary["private_triage_sha256"] = _hash(queue)
+    inputs[0].write_text(__import__("json").dumps(queue), encoding="utf-8")
+    inputs[1].write_text(__import__("json").dumps(summary), encoding="utf-8")
+    inputs[2].write_text(__import__("json").dumps(receipt), encoding="utf-8")
     destination = output_dir / "report.json"
     result = forensic.create_forensic_report(
         source_dir / "manifest.json", inputs[2],

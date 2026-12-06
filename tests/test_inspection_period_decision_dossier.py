@@ -206,3 +206,37 @@ def test_review_output_rejects_world_readable_folder_before_any_iap(
             tmp_path / "no_source", tmp_path / "no_baseline",
             open_dir / "private.json", open_dir / "receipt.json")
     assert not list(open_dir.iterdir())
+
+
+def test_local_end_to_end_generates_two_private_deterministic_artifacts(
+        monkeypatch, tmp_path):
+    sources, owners, baseline = _small_fixture()
+    private_dir = tmp_path / "review"
+    private_dir.mkdir(mode=0o700)
+    private_dir.chmod(0o700)
+    baseline_file = tmp_path / "baseline.json"
+    baseline_file.write_text(json.dumps(baseline), encoding="utf-8")
+    monkeypatch.setattr(dossier, "load_audited_snapshot_json",
+                        lambda *args, **kwargs: {
+                            "legacy_rows": sources,
+                            "file_integrity_sha256": dossier.CANONICAL_SNAPSHOT_SHA256,
+                        })
+    monkeypatch.setattr(dossier, "fetch_owner_tables_via_iap",
+                        lambda: pytest.fail("unexpected IAP use in injected test"))
+    p = private_dir / "private.json"
+    receipt_file = private_dir / "receipt.json"
+    receipt = dossier.generate_review_dossier(
+        tmp_path / "snapshot", baseline_file, p, receipt_file, owners=owners)
+    private = json.loads(p.read_text(encoding="utf-8"))
+    saved_receipt = json.loads(receipt_file.read_text(encoding="utf-8"))
+    assert saved_receipt == receipt
+    assert private["candidate_count"] == 1
+    assert private["blocked_count"] == 1
+    assert private["records"][0]["source_visits"][0]["started_on"] == "2011-10-20"
+    assert receipt["private_manifest_canonical_sha256"] == dossier._hash(private)
+    assert (p.stat().st_mode & 0o777) == 0o600
+    assert (receipt_file.stat().st_mode & 0o777) == 0o600
+    with pytest.raises(RuntimeError, match="REVIEW_OUTPUT_EXISTS"):
+        dossier.generate_review_dossier(
+            tmp_path / "snapshot", baseline_file, p, receipt_file, owners=owners)
+    assert json.loads(p.read_text(encoding="utf-8")) == private

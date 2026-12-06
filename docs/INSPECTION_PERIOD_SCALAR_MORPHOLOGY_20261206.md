@@ -213,3 +213,30 @@ claiming success.
 
 No rehearsal mutation, no authorization to run the writer, no
 additional push workflows, no PR #754 merge.
+
+
+## Batch VI — 65-pass owner projection confirmed; evidence digest pending QA
+
+Observed on rehearsal using IAP READ ONLY at
+`03316e34b48e41c7dc44bee2a2fd8854c427b049`:
+- **65/65 tests PASS**.
+- **520 single-visit candidates = 269 EXACT + 250 START_ONLY + 1 BOTH_NULL**.
+- **6 multi-visit candidates**, preserving **12 independent segments**.
+- Total **526 candidate Cases, 532 candidate segments**.
+- 1,496 Cases, 1,496 Case LegacyIdMap rows, 1,496 Outcomes, zero segments.
+- 892 scalar conflicts, 6 blocked multi-visits with scalar, 109 unknown source
+  rows all remain blocked.
+
+`tools/audit_inspection_period_owner_bound_iap.py` now computes a
+canonical SHA-256 of *all* 526 candidate records' source visits,
+Case ID, Outcome ID, scalar dates and source-owned state, in stable
+legacy-ID order. This makes a scalar/owner/source drift detectable even
+when the candidate counts remain unchanged. The output has schema
+`gxp-period-candidate-evidence/v1`. The value is a drift detector,
+not an authorization token or proof of transactional consistency
+between independent audit runs.
+
+A future separate and explicitly approved migration must still
+revalidate exact locked owner evidence, independently verify database
+backup and rollback capability, and cannot act on this digest alone.
+This change and its regression tests await a new WSL QA result.

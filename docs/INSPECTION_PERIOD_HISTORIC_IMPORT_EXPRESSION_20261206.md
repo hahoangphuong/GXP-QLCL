@@ -63,3 +63,42 @@ Next evidence after running the report: establish the actual import
 run SHA, invocation arguments and original snapshot from deployment
 receipts; compare audit/event history if present, without inferring
 write provenance merely from the current database contents.
+
+
+## Batch XXIII — verified WSL results, 06/12/2026
+
+The operator's exact-HEAD execution at
+`281a89ee5fb414802c2e22fb2ea86a92fc8614c8` completed
+**189/189 offline regression PASS** and generated
+`/home/phuong/gxp-inspection-review.Q9haysrw/historic-import-expression.json`.
+QA receipt:
+`/home/phuong/gxp-qa-receipts/inspection-period/281a89ee5fb4-focused-fmqjuOeU/receipt.json`.
+
+Compared with the immutable, previously verified 1,533-row
+source and owner manifest:
+
+| Category | Rows | Historical expression match | Additional evidence |
+|---|---:|---:|---|
+| END_AS_START | 772 | **772** | **All 772** have parseable `bbkt_reference` date equal to source visit end |
+| OTHER_START | 120 | **120** | The old expression reproduces their observed scalar start |
+| CANDIDATE | 526 | **448** | 78 old expressions evaluate to NULL |
+| OTHER_BLOCKED | 115 | **6** | 108 old expressions evaluate to NULL, and 1 observed scalar is NULL |
+
+This is strong **expression compatibility evidence**: all 892 scalar
+conflict records fall into the old expression's matching group.
+It is **not historical execution provenance**. It does not
+establish the original import SHA, date of execution, workbook
+version at execution, subsequent updates, or independently confirm
+that `bbkt_reference` is the authoritative inspection-end field.
+Do not automatically overwrite data, reclassify blocked records,
+or approve migration from this match alone.
+
+Source snapshot SHA-256:
+`234498b1f74d811ef0fb6f39a71af42919cdd440cad9e53d82c287d526588666`.
+Owner manifest SHA-256:
+`0a9254b4716d3c6162f922a6ab59be21d087cddb383e053c278ebb856fdd3363`.
+
+Next evidence priority: import invocation/deployment provenance and
+rehearsal audit history, then an explicit business decision about
+whether to correct canonical owner dates. This verified run performed
+no DB writes and granted no migration authorization.

@@ -1,0 +1,94 @@
+# Batch XXIX — ghi nhận và kiểm tra kết luận nghiệp vụ (offline)
+
+**Trạng thái:** Chỉ xây dựng sổ ghi nhận, không phê duyệt và không sửa dữ liệu.
+
+## Baseline đã xác minh
+
+- Commit nguồn đã chạy trên WSL: `96be2353757e418275074a7fe724ac530dfadbe6`.
+- **259/259 regression PASS**; đã tạo đúng **892** phiếu riêng tư.
+- `END_AS_START = 772`, `OTHER_START = 120`.
+- Biểu thức lịch sử khớp `892/892` scalar, nhưng đây không phải bằng chứng ngày kiểm tra nghiệp vụ.
+- Digest phiếu riêng tư:
+  `16fb59ebf77951032e532ca44adc45559c4b90872192e1d7817427005ab860c0`.
+- Chưa có trường hợp nào được rà soát: `reviewed_count = 0`.
+- Không ghi rehearsal/production và không cấp quyền migration.
+
+## Phạm vi triển khai
+
+`tools/verify_inspection_period_human_adjudications.py` tạo một sổ
+quyết định riêng tư **rỗng** (`--initialize-empty`), không ghi đè
+file cũ. File có quyền 0600 trong thư mục WSL 0700. Công cụ
+xác minh các kết luận được nhập sau đó bằng `--human-decisions`,
+chỉ trả số lượng và SHA-256; không xuất ID/UUID, reviewer,
+nội dung chứng cứ hoặc ngày kiểm tra ra stdout.
+
+Nguồn phiếu chính xác được khóa theo ba digest đã được WSL
+xác minh: private packets SHA-256, source manifest SHA-256,
+source snapshot SHA-256. Tự sửa nguồn rồi tính lại checksum
+không vượt qua được CLI gate.
+
+Mỗi entry là một **kết luận của người rà soát**, tách khỏi
+`InspectionOutcome`. Có 4 mã kết luận:
+
+| Mã | Ý nghĩa |
+|---|---|
+| `SOURCE_PERIOD_SUPPORTED` | Chứng cứ nghiệp vụ được người rà soát ghi nhận là hỗ trợ khoảng ngày theo nguồn |
+| `CANONICAL_SCALAR_SUPPORTED` | Chứng cứ nghiệp vụ được ghi nhận là hỗ trợ ngày bắt đầu scalar hiện tại |
+| `CONTRADICTORY_EVIDENCE` | Tài liệu mâu thuẫn, chưa thể chốt ngày |
+| `INSUFFICIENT_EVIDENCE` | Chưa đủ tài liệu xác nhận |
+
+Kết luận cần `legacy_inspection_id`, đúng `case_id` và
+`outcome_id`, `reviewer_reference`, `reviewed_on`,
+`rationale`, và danh sách `evidence`. Chứng cứ mỗi mục
+chứa `type`, `reference`, `location`, `observed_on`.
+Đối với hai loại kết luận hỗ trợ ngày, phải có khoảng
+`confirmed_started_on`/`confirmed_ended_on` hợp lệ,
+ít nhất hai **loại** chứng cứ, gồm ít nhất một chứng cứ
+`INSPECTION_MINUTES` hoặc `VISIT_RECORD`.
+Các trường hợp mâu thuẫn/thiếu bằng chứng không được tự điền
+ngày xác nhận.
+
+Đây là **kiểm tra cấu trúc và tương thích chứng cứ do người
+rà soát khai báo**, không xác thực tính chân thực của tài liệu
+hay thẩm quyền người rà soát. Các dấu hiệu
+`external_business_approval_confirmed=false`,
+`source_owner_requalification_required=true`,
+`migration_authorized=false` luôn được bảo toàn.
+
+## Sử dụng trên WSL
+
+Từ detached exact-HEAD checkout của branch QA, sau khi
+focused regression PASS:
+
+```bash
+OUT="$HOME/gxp-inspection-review.Q9haysrw"
+python -B -m tools.verify_inspection_period_human_adjudications \
+  --private-packets "$OUT/scalar-decision-packets.json" \
+  --packet-summary "$OUT/scalar-decision-summary.json" \
+  --human-decisions "$OUT/human-adjudications.json" \
+  --initialize-empty
+```
+
+Lệnh trên chỉ tạo file `human-adjudications.json` rỗng,
+không tự nhập kết luận cho bất cứ hồ sơ nào.
+Sau khi người có thẩm quyền tự ghi nhận kết luận tại file
+riêng tư, có thể bỏ `--initialize-empty` để xác minh lại.
+
+Không upload phiếu và sổ riêng tư vào GitHub, chat hay
+dịch vụ đồng bộ. Chỉ báo cáo aggregate là được phép chia sẻ.
+
+## Gate và giới hạn
+
+- Không có kết nối database, network, VM, IAP hoặc SQL.
+- Không thay đổi hay cập nhật hồ sơ `Case`, `Outcome`,
+  `InspectionPeriodSegment`, manifest hoặc phiếu gốc.
+- Không có `--apply`, không migration, không tự chuyển
+  `DO_NOT_MIGRATE` thành ứng viên.
+- Một kết luận `SOURCE_PERIOD_SUPPORTED` hay
+  `CANONICAL_SCALAR_SUPPORTED` **không phải phê duyệt sửa**.
+  Cần quyết định nghiệp vụ độc lập, requalification tại owner
+  và các gate migration khác nếu dự kiến thay đổi hệ thống.
+- **Batch XXIX chưa chạy WSL QA**. Baseline PASS mới nhất
+  vẫn là 259 test ở Batch XXVIII.
+- PR #754 và #752 tiếp tục Draft; 1.007 hồ sơ vẫn bị chặn
+  và 526 ứng viên vẫn chờ phê duyệt.

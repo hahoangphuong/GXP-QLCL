@@ -152,6 +152,7 @@ def test_real_postgres_rollback_atomicity_and_idempotency(disposable_connection,
     conn = disposable_connection
     sources = _seed(conn)
     initial = _inspect(conn)
+    conn.rollback()
     assert len(initial["visits"]) == 0
     assert initial["scalars"][-1] == (date(2011, 10, 21), None, None)
 
@@ -172,10 +173,36 @@ def test_real_postgres_rollback_atomicity_and_idempotency(disposable_connection,
         assert result["visits_inserted"] == 3
         assert result["outcomes_updated"] == 2
         assert result["already_materialized"] == 0
-        conn.flush if False else None  # no DDL or autonomous commits
     assert len(_inspect(conn)["visits"]) == 3
     txn.rollback()
     assert _inspect(conn) == initial
+    conn.rollback()
+
+    # If the second owner fails AFTER the first one was staged, the caller
+    # rollback must atomically undo that first owner's updates and segment.
+    from tools import materialize_inspection_period_segments as writer
+    original_locked = writer._locked_case_projection
+    seen = []
+    def fail_second(session, legacy_id):
+        seen.append(legacy_id)
+        if legacy_id == 42:
+            raise PeriodMaterializationConflict("injected second-owner failure")
+        return original_locked(session, legacy_id)
+    txn = conn.begin()
+    with monkeypatch.context() as patch:
+        patch.setattr(writer, "_locked_case_projection", fail_second)
+        with Session(bind=conn, autoflush=False) as session:
+            with pytest.raises(PeriodMaterializationConflict,
+                               match="injected second-owner failure"):
+                materialize_approved_periods(
+                    session, audited_legacy_rows=sources,
+                    approved_legacy_ids={41, 42}, expected_plan=plan,
+                )
+    assert seen == [41, 42]
+    assert len(_inspect(conn)["visits"]) == 1
+    txn.rollback()
+    assert _inspect(conn) == initial
+    conn.rollback()
 
     # Repeat with commit IN DISPOSABLE SCHEMA ONLY, then assert idempotency.
     txn = conn.begin()
@@ -186,6 +213,7 @@ def test_real_postgres_rollback_atomicity_and_idempotency(disposable_connection,
         )
     txn.commit()
     final = _inspect(conn)
+    conn.rollback()
     assert len(final["visits"]) == 3
     assert final["scalars"] == [
         (date(2011, 10, 20), date(2011, 10, 21), "KNOWN"),
@@ -202,6 +230,8 @@ def test_real_postgres_rollback_atomicity_and_idempotency(disposable_connection,
         assert second["visits_inserted"] == 0
     txn.rollback()
     assert _inspect(conn) == final
+    conn.rollback()
+    conn.rollback()
 
     # Conflict ID 43 can never be admitted using the source-approved plan.
     txn = conn.begin()

@@ -1,0 +1,207 @@
+"""Source/owner-bound rehearsal period plan via read-only IAP and the canonical planner.
+
+No database credentials, no snapshot upload and no writes. The output is a
+summary only: private source visits and canonical UUIDs remain in memory.
+This is a *candidate* audit, not migration approval or a transactional proof
+of suitability at a later write time.
+"""
+from __future__ import annotations
+
+import argparse
+from collections import Counter
+import json
+from pathlib import Path
+import subprocess
+
+from tools.backfill_inspection_outcome_periods import (
+    CANONICAL_SNAPSHOT_SHA256,
+    CANONICAL_WORKBOOK_SHA256,
+    load_audited_snapshot_json,
+)
+from tools.plan_inspection_period_segment_reconciliation import plan_segments
+
+SQL = """
+BEGIN TRANSACTION READ ONLY;
+SET LOCAL statement_timeout = '30s';
+SELECT CASE WHEN current_database() = 'gxp_legacy_rehearsal'
+  AND current_setting('transaction_read_only') = 'on'
+THEN 'READ_ONLY_CONFIRMED' ELSE 'BLOCKED' END;
+SELECT json_build_object(
+  'cases', (
+    SELECT coalesce(json_agg(json_build_object(
+      'id', c.id::text, 'legacy_inspection_id', c.legacy_inspection_id
+    ) ORDER BY c.id::text), '[]'::json) FROM "case" c
+  ),
+  'mappings', (
+    SELECT coalesce(json_agg(json_build_object(
+      'entity_type', m.entity_type::text, 'legacy_id', m.legacy_id,
+      'target_table', m.target_table, 'target_entity_id', m.target_entity_id
+    ) ORDER BY m.id::text), '[]'::json)
+    FROM legacy_id_map m WHERE m.target_table = 'case'
+  ),
+  'outcomes', (
+    SELECT coalesce(json_agg(json_build_object(
+      'id', o.id::text, 'case_id', o.case_id,
+      'inspected_on', to_char(o.inspected_on, 'YYYY-MM-DD'),
+      'inspected_to_on', to_char(o.inspected_to_on, 'YYYY-MM-DD'),
+      'inspection_period_state', o.inspection_period_state
+    ) ORDER BY o.id::text), '[]'::json)
+    FROM inspection_outcome o
+  ),
+  'segments', (
+    SELECT coalesce(json_agg(json_build_object(
+      'inspection_outcome_id', s.inspection_outcome_id,
+      'ordinal', s.ordinal,
+      'started_on', to_char(s.started_on, 'YYYY-MM-DD'),
+      'ended_on', to_char(s.ended_on, 'YYYY-MM-DD')
+    ) ORDER BY s.inspection_outcome_id, s.ordinal), '[]'::json)
+    FROM inspection_period_segment s
+  )
+)::text;
+ROLLBACK;
+"""
+
+
+def owner_projection(payload):
+    if not isinstance(payload, dict) or set(payload) != {
+        "cases", "mappings", "outcomes", "segments",
+    }:
+        raise ValueError("incorrect owner projection shape")
+    for name in payload:
+        if not isinstance(payload[name], list):
+            raise ValueError("invalid projection table: " + name)
+
+    by_case = {}
+    for case in payload["cases"]:
+        key = str(case["id"])
+        if key in by_case:
+            raise ValueError("duplicate canonical Case")
+        by_case[key] = {
+            "id": key,
+            "legacy_inspection_id": case["legacy_inspection_id"],
+            "legacy_lineage": [],
+            "outcomes": [],
+        }
+    orphan_mappings = 0
+    for row in payload["mappings"]:
+        owner = by_case.get(str(row["target_entity_id"]))
+        if owner is None:
+            orphan_mappings += 1
+            continue
+        owner["legacy_lineage"].append(row)
+
+    outcomes = {}
+    orphan_outcomes = 0
+    for row in payload["outcomes"]:
+        key = str(row["id"])
+        if key in outcomes:
+            raise ValueError("duplicate Outcome UUID")
+        owner = by_case.get(str(row["case_id"]))
+        if owner is None:
+            orphan_outcomes += 1
+            continue
+        outcome = {
+            "id": key,
+            "inspected_on": row["inspected_on"],
+            "inspected_to_on": row["inspected_to_on"],
+            "inspection_period_state": row["inspection_period_state"],
+            "inspection_period_segments": [],
+        }
+        owner["outcomes"].append(outcome)
+        outcomes[key] = outcome
+    orphan_segments = 0
+    for row in payload["segments"]:
+        outcome = outcomes.get(str(row["inspection_outcome_id"]))
+        if outcome is None:
+            orphan_segments += 1
+            continue
+        outcome["inspection_period_segments"].append({
+            "ordinal": row["ordinal"],
+            "started_on": row["started_on"],
+            "ended_on": row["ended_on"],
+        })
+    for outcome in outcomes.values():
+        outcome["inspection_period_segments"].sort(key=lambda x: x["ordinal"])
+    if orphan_mappings or orphan_outcomes or orphan_segments:
+        raise ValueError(
+            "orphan Case/Outcome/Segment links; owner projection is unsafe"
+        )
+    return list(by_case.values())
+
+
+def candidate_summary(source_rows, payload):
+    canonical = owner_projection(payload)
+    plan = plan_segments(source_rows, canonical)
+    if plan.get("database_mutated") is not False:
+        raise ValueError("plan unexpectedly mutated database")
+    status = Counter(r["status"] for r in plan["records"])
+    state = Counter(r["source_state"] for r in plan["records"])
+    candidate_names = {
+        "CANDIDATE_SINGLE_SOURCE_VERIFIED",
+        "CANDIDATE_MULTI_SOURCE_VERIFIED",
+    }
+    candidates = [r for r in plan["records"] if r["status"] in candidate_names]
+    status_by_state = Counter(
+        (r["status"], r["source_state"]) for r in plan["records"]
+    )
+    if sum(status.values()) != len(source_rows):
+        raise ValueError("planner row count mismatch")
+    if len(candidates) != plan["summary"]["segment_insert_candidates"]:
+        raise ValueError("planner candidate count mismatch")
+    return {
+        "source_rows": len(source_rows),
+        "canonical_case_rows": len(canonical),
+        "legacy_id_map_case_rows": len(payload["mappings"]),
+        "inspection_outcome_rows": len(payload["outcomes"]),
+        "inspection_segment_rows": len(payload["segments"]),
+        "statuses": dict(sorted(status.items())),
+        "source_states": dict(sorted(state.items())),
+        "status_by_source_state": {
+            status + ":" + state: count
+            for (status, state), count in sorted(status_by_state.items())
+        },
+        "candidate_single_ids": sorted(
+            r["legacy_inspection_id"] for r in candidates
+            if r["status"] == "CANDIDATE_SINGLE_SOURCE_VERIFIED"
+        ),
+        "candidate_multi_ids": sorted(
+            r["legacy_inspection_id"] for r in candidates
+            if r["status"] == "CANDIDATE_MULTI_SOURCE_VERIFIED"
+        ),
+        "write_authorized": False,
+        "database_mutated": False,
+    }
+
+
+def fetch_owner_tables_via_iap():
+    cmd = [
+        "gcloud", "compute", "ssh", "gxp-web-prod",
+        "--project=gxp-qlcl-vm", "--zone=asia-southeast1-a",
+        "--tunnel-through-iap", "--quiet",
+        "--command=sudo -n -u postgres psql -X -q -t -A -v ON_ERROR_STOP=1 -d gxp_legacy_rehearsal",
+    ]
+    result = subprocess.run(cmd, input=SQL, text=True,
+                            capture_output=True, timeout=180, check=False)
+    if result.returncode != 0:
+        raise RuntimeError("IAP SELECT failed: " + result.stderr[-700:])
+    lines = [line.strip() for line in result.stdout.splitlines() if line.strip()]
+    if len(lines) != 2 or lines[0] != "READ_ONLY_CONFIRMED":
+        raise RuntimeError("READ ONLY transaction was not verified")
+    return json.loads(lines[1])
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--snapshot", type=Path, required=True)
+    args = parser.parse_args()
+    snapshot = load_audited_snapshot_json(
+        args.snapshot, expected_workbook_sha256=CANONICAL_WORKBOOK_SHA256,
+        expected_snapshot_sha256=CANONICAL_SNAPSHOT_SHA256,
+    )
+    summary = candidate_summary(snapshot["legacy_rows"], fetch_owner_tables_via_iap())
+    summary["snapshot_sha256"] = snapshot["file_integrity_sha256"]
+    print(json.dumps(summary, sort_keys=True, ensure_ascii=False, indent=2))
+
+
+if __name__ == "__main__":
+    main()

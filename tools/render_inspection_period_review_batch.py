@@ -7,8 +7,8 @@ from __future__ import annotations
 
 import argparse
 from datetime import date
-from html import escape
 import json
+import os
 from pathlib import Path
 import sys
 
@@ -18,7 +18,6 @@ from tools.manage_inspection_period_review_batch import (
     _read, build_batch,
 )
 from tools.verify_inspection_period_decision_dossier import DossierIntegrityError
-from tools.build_inspection_period_decision_dossier import _exclusive_private_output
 
 BATCH_FIELDS = {
     "schema_version", "source_private_packets_sha256",
@@ -132,7 +131,15 @@ def render_files(packet_path, summary_path, register_path, batch_path, output_pa
         _read(packet_path), _read(register_path), _read(batch_path))
     rows = verify_prepared(prepared, packet, register)
     markdown = render_markdown(prepared, rows)
-    _exclusive_private_output(output_path, markdown)
+    fd = os.open(str(output_path), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as stream:
+            stream.write(markdown)
+            stream.flush()
+            os.fsync(stream.fileno())
+    except BaseException:
+        output_path.unlink(missing_ok=True)
+        raise
     return {
         "schema_version": "gxp-inspection-period-private-print-receipt/v1",
         "review_group": prepared["review_group"],

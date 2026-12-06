@@ -135,3 +135,34 @@ def test_forensic_cli_never_exposes_private_parameters(monkeypatch, capsys):
         forensic.main()
     assert exc.value.code == 2
     assert "PRIVATE_DATE_2011" not in capsys.readouterr().err
+
+
+def test_forensic_end_to_end_private_report_no_overwrite(monkeypatch, tmp_path):
+    import json
+    from tools.build_inspection_period_decision_dossier import _exclusive_private_output
+    queue, summary, receipt, verified = fixture_rows()
+    source_dir = tmp_path / "source"
+    output_dir = tmp_path / "private"
+    source_dir.mkdir(mode=0o700)
+    output_dir.mkdir(mode=0o700)
+    source_dir.chmod(0o700)
+    output_dir.chmod(0o700)
+    inputs = []
+    for name, payload in (
+        ("queue.json", queue), ("queue-summary.json", summary),
+        ("receipt.json", receipt),
+    ):
+        path = source_dir / name
+        _exclusive_private_output(path, payload)
+        inputs.append(path)
+    monkeypatch.setattr(forensic, "verify_private_dossier", lambda *a: verified)
+    destination = output_dir / "report.json"
+    result = forensic.create_forensic_report(
+        source_dir / "manifest.json", inputs[2],
+        source_dir / "baseline.json", inputs[0], inputs[1], destination)
+    assert result == json.loads(destination.read_text(encoding="utf-8"))
+    assert (destination.stat().st_mode & 0o777) == 0o600
+    with pytest.raises(DossierIntegrityError, match="FORENSIC_OUTPUT_NOT_PRIVATE_NEW"):
+        forensic.create_forensic_report(
+            source_dir / "manifest.json", inputs[2],
+            source_dir / "baseline.json", inputs[0], inputs[1], destination)

@@ -95,3 +95,36 @@ def test_date_parse_and_read_only_query_guards(monkeypatch):
     monkeypatch.setattr(audit.subprocess, "run", unsafe_run)
     with pytest.raises(RuntimeError, match="read-only"):
         fetch_rehearsal_rows()
+
+
+def test_120_case_calendar_diagnostics_are_descriptive_not_repairs():
+    # 13: scalar 25 Mar, actual visit 11-12 Mar, delta +13.
+    # 32: scalar 12 Sep, actual visit 17-18 Aug, delta +25.
+    # A deliberately negative example establishes before-source classification.
+    result = analyze([
+        _source(13, "11-12/03/2016"),
+        _source(32, "17-18/08/2016"),
+        _source(44, "20-21/11/2016"),
+    ], [
+        _db(13, "2016-03-25"),
+        _db(32, "2016-09-12"),
+        _db(44, "2016-11-10"),
+    ])
+    assert result["status_counts"] == {"OTHER_START_END_NULL": 3}
+    assert result["other_scalar_relation"] == {
+        "AFTER_SOURCE_END": 2, "BEFORE_SOURCE_START": 1
+    }
+    assert result["other_scalar_delta_days_from_source_end"] == {
+        "-11": 1, "13": 1, "25": 1
+    }
+    assert result["other_scalar_calendar_relationships"]["SAME_END_YEAR"] == 3
+    assert result["write_eligibility_assessed"] is False
+    assert result["database_mutated"] is False
+
+
+def test_calendar_swap_is_only_diagnostic_and_never_repair():
+    result = analyze([_source(7, "05-06/04/2016")],
+                     [_db(7, "2016-06-04")])
+    assert result["status_counts"] == {"OTHER_START_END_NULL": 1}
+    assert result["other_scalar_calendar_relationships"]["POSSIBLE_DAY_MONTH_SWAP"] == 1
+    assert result["write_eligibility_assessed"] is False

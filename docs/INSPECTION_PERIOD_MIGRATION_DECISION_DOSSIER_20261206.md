@@ -315,3 +315,29 @@ New source changes remain pending WSL regression.
 No inference of actual import SHA is permitted from the source
 code audit, existence of a report, an audit event or a timestamp
 alone. No automatic migration, owner correction or approval.
+
+
+## Batch XXIX — độc lập ghi nhận quyết định nghiệp vụ (chưa qua WSL)
+
+Sau Batch XXVIII có **259 PASS** và 892 phiếu riêng tư
+(digest `16fb59ebf77951032e532ca44adc45559c4b90872192e1d7817427005ab860c0`),
+đã bổ sung công cụ `verify_inspection_period_human_adjudications.py`.
+Nó có thể khởi tạo sổ quyết định **rỗng** ngoài repo trong
+thư mục WSL 0700/file 0600 và xác minh những entry thủ công
+được bổ sung sau đó. CLI khóa toàn bộ tập 892 phiếu bằng
+digest WSL được xác minh, soát ID Case/Outcome, ngày,
+mã kết luận, metadata người rà soát, ít nhất hai loại
+tài liệu khi kết luận hỗ trợ một khoảng ngày và vị trí
+tham chiếu chứng cứ.
+
+Kiểm tra này chỉ xác minh **cấu trúc và khai báo**;
+không chứng minh tài liệu là thật hoặc người rà soát
+có thẩm quyền. Nó luôn báo chưa xác nhận phê duyệt
+ngoài hệ thống, yêu cầu requalification owner,
+`migration_authorized=false` và `database_mutated=false`.
+Không có lệnh apply hoặc kết nối DB.
+
+Xem `docs/INSPECTION_PERIOD_HUMAN_ADJUDICATIONS_20261206.md`.
+Không thay đổi trạng thái của 1.007 hồ sơ bị chặn hoặc
+526 ứng viên. Batch XXIX cần kiểm thử trên WSL
+trước khi sử dụng.

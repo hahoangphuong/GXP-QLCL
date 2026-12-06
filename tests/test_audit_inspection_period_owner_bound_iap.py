@@ -60,8 +60,6 @@ def test_missing_source_known_blocks_and_unknown_source_blocks():
         _owner(legacy_id=41),
     )
     assert result["statuses"] == {
-        "BLOCKED_CASE_IDENTITY": 1 if False else 0,
-    } if False else {
         "CANDIDATE_SINGLE_SOURCE_VERIFIED": 1,
         "BLOCKED_SOURCE_UNRESOLVED": 1,
     }

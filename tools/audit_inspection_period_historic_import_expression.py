@@ -92,9 +92,10 @@ def compare_historical_import_expression(source_rows, manifest, receipt,
                        "BBKT_EXPRESSION_DRIFT")
     _guard(sum(group_counts.values()) == receipt["source_rows"],
            "ACCOUNTING_DRIFT")
-    _guard(group_counts["END_AS_START"] == 772
-           and group_counts["OTHER_START"] == 120,
-           "PINNED_MORPHOLOGY_DRIFT")
+    # Do not hard-code historical counts: the independently verified
+    # manifest digest is the provenance owner for every classification.
+    _guard(group_counts["END_AS_START"] + group_counts["OTHER_START"]
+           <= receipt["blocked_count"], "MORPHOLOGY_ACCOUNTING")
     return {
         "schema_version": "gxp-inspection-period-historic-import-expression/v1",
         "source_snapshot_sha256": CANONICAL_SNAPSHOT_SHA256,

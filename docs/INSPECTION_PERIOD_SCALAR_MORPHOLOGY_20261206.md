@@ -143,3 +143,31 @@ large offsets and state mismatch without authorizing any writes.
 Any future recovery of scalar-conflicting records requires separately
 proved source provenance and approved source-authoritative correction;
 these diagnostics are not executable materialization approvals.
+
+
+## Batch IV: source owner confirmation, pending local QA
+
+Latest observed actual IAP read-only audit at `648ee0f54620881247b2fe7b43d6d9f7c6f78f13`:
+**52/52 PASS** on WSL; `inspection_period_state = NULL` on **all
+1,496** rehearsal InspectionOutcomes. This is an unclassified legacy
+source-state, not permission to infer KNOWN in a runtime GET.
+
+`OTHER_START_END_NULL=120`: delta bands 42 (1–7 d), 52 (8–31 d),
+21 (32–90 d), 3 (91–365 d), 2 (>365 d). Notable outliers:
+91–365 days: legacy IDs **685, 744, 1263**;
+>365 days: **216, 850**. These five must stay blocked pending
+source-specific inspection. Unmatched source-only IDs are all source MISSING.
+
+The new `tools/audit_inspection_period_owner_bound_iap.py` executes
+four owner-table projections (`case`, `legacy_id_map`,
+`inspection_outcome`, `inspection_period_segment`) in **one explicit
+PostgreSQL READ ONLY transaction through IAP**. It then invokes the
+same `plan_segments` planner that governs future guarded migration.
+The resulting statuses distinguish owner/lineage conflicts, cardinality,
+non-date source, segment conflicts and scalar conflicts.
+
+Owner reconciliation **has not yet been run on rehearsal**. The result
+must not be represented as a completed gate, nor should it be used to
+approve a write by itself: canonical identity and source must be locked
+and revalidated on any future separately approved transaction. Current
+PR #754 remains Draft and frontend #752 remains Draft.

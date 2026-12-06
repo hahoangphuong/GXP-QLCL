@@ -52,6 +52,7 @@ def build_batch(packets, register, group, limit, offset=0):
          and row["legacy_inspection_id"] not in reviewed),
         key=lambda row: row["legacy_inspection_id"],
     )
+    _guard(offset < len(choices), "BATCH_OFFSET_OUT_OF_RANGE")
     selected = choices[offset:offset + limit]
     result = {
         "schema_version": ("gxp-inspection-period-private-batch/v2"

@@ -583,3 +583,21 @@ PostgreSQL tests before starting shadow replay. No writing to
 This batch is **not yet WSL tested**. Full shadow replay is a dry-run
 qualification, not approval to migrate rehearsal. PR #754 and #752
 remain Draft.
+
+
+### Batch XVI final safety refinements
+
+- The shadow CLI now suppresses untrusted SQLAlchemy exception text:
+  SQL parameter values can contain sensitive source/canonical IDs or dates.
+  Unexpected failures print a classification-only `BLOCKED` status.
+- An independent offline regression asserts this confidentiality contract.
+- Shadow verification compares actual SQLAlchemy Row tuples to pinned
+  expected source visits; the seed-count check is an explicit fail-closed
+  exception (not a removable Python assertion).
+- **Still pending exact-HEAD WSL QA** (both focused offline tests and
+  the ephemeral PostgreSQL test followed by full 526/532 shadow rollback).
+
+The existing source snapshot stays on WSL; it is not committed or
+uploaded to GitHub. The read-only IAP owner payload stays in memory.
+The disposable schema contains only eligible canonical owner IDs,
+dates, and visit rows, and is destroyed after unconditional rollback.

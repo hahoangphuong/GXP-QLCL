@@ -241,8 +241,23 @@ def shadow_replay(snapshot_path, baseline_path, *, payload=None):
                         compared = _assert_shadow_rows(conn, candidates)
                         if compared != segment_count:
                             raise RuntimeError("BLOCKED=SHADOW_ROW_COUNT_DRIFT")
+                        # Re-enter the real writer with the original reviewed
+                        # plan, inside the SAME disposable transaction. All 526
+                        # source-confirmed cases must be idempotent.
+                        second = materialize_approved_periods(
+                            session, audited_legacy_rows=snapshot["legacy_rows"],
+                            approved_legacy_ids=ids, expected_plan=plan,
+                        )
+                        if second != {
+                            "visits_inserted": 0,
+                            "outcomes_updated": 0,
+                            "already_materialized": len(candidates),
+                        }:
+                            raise RuntimeError("BLOCKED=SHADOW_IDEMPOTENCY_TALLY_DRIFT")
+                        if _assert_shadow_rows(conn, candidates) != segment_count:
+                            raise RuntimeError("BLOCKED=SHADOW_IDEMPOTENCY_ROW_DRIFT")
                 finally:
-                    # A successful shadow replay MUST also be rolled back.
+                    # Even a successful double pass MUST be rolled back.
                     txn.rollback()
                 left = conn.scalar(select(func.count()).select_from(InspectionPeriodSegment))
                 post_scalar = conn.execute(
@@ -270,6 +285,7 @@ def shadow_replay(snapshot_path, baseline_path, *, payload=None):
         "source_rows": summary["source_rows"],
         "candidates_verified": len(candidates),
         "segments_verified": segment_count,
+        "idempotent_candidates_verified": len(candidates),
         "disposable_shadow_rollback": "VERIFIED",
         "real_rehearsal_database_mutated": False,
         "migration_authorized": False,

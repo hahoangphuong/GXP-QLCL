@@ -157,6 +157,7 @@ def test_real_postgres_rollback_atomicity_and_idempotency(disposable_connection,
     assert initial["scalars"][-1] == (date(2011, 10, 21), None, None)
 
     plan = plan_segments(sources, _owner_projection(conn))
+    conn.rollback()
     assert plan["summary"]["statuses"] == {
         "CANDIDATE_SINGLE_SOURCE_VERIFIED": 1,
         "CANDIDATE_MULTI_SOURCE_VERIFIED": 1,
@@ -230,7 +231,6 @@ def test_real_postgres_rollback_atomicity_and_idempotency(disposable_connection,
         assert second["visits_inserted"] == 0
     txn.rollback()
     assert _inspect(conn) == final
-    conn.rollback()
     conn.rollback()
 
     # Conflict ID 43 can never be admitted using the source-approved plan.

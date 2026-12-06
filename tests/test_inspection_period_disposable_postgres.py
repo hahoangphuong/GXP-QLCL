@@ -7,6 +7,7 @@ source-ordered visits, idempotency and atomic failure on real PostgreSQL.
 from __future__ import annotations
 
 from datetime import date
+from ipaddress import ip_address
 import os
 from uuid import uuid4
 
@@ -42,6 +43,22 @@ def _require_disposable_local_url():
     return value
 
 
+def _require_actual_loopback_server(db_name, server_addr):
+    """Validate backend-reported endpoint; never trust URL hostname alone."""
+    if db_name != "gxp_qlcl_test" or server_addr is None:
+        raise RuntimeError("BLOCKED=POSTGRES_SERVER_NOT_LOCAL_DISPOSABLE")
+    try:
+        address = ip_address(server_addr)
+    except ValueError as exc:
+        raise RuntimeError(
+            "BLOCKED=POSTGRES_SERVER_NOT_LOCAL_DISPOSABLE"
+        ) from exc
+    if address not in {ip_address("127.0.0.1"), ip_address("::1")}:
+        raise RuntimeError("BLOCKED=POSTGRES_SERVER_NOT_LOCAL_DISPOSABLE")
+
+
+
+
 @pytest.fixture
 def disposable_connection():
     url = _require_disposable_local_url()
@@ -54,13 +71,12 @@ def disposable_connection():
             # A local hostname could be a TCP-forwarded remote server.
             # Refuse to create the isolated test schema unless PostgreSQL
             # itself attests to the exact disposable DB and loopback endpoint.
+            # PostgreSQL inet::text may include /32 or /128 CIDR notation.
+            # host(inet) returns the plain address suitable for exact matching.
             db_name, server_addr = conn.execute(text(
-                "SELECT current_database(), inet_server_addr()::text"
+                "SELECT current_database(), host(inet_server_addr())"
             )).one()
-            if db_name != "gxp_qlcl_test" or server_addr not in {
-                "127.0.0.1", "::1",
-            }:
-                raise RuntimeError("BLOCKED=POSTGRES_SERVER_NOT_LOCAL_DISPOSABLE")
+            _require_actual_loopback_server(db_name, server_addr)
             conn.rollback()
             conn.exec_driver_sql(f'CREATE SCHEMA "{schema}"')
             conn.commit()

@@ -96,7 +96,7 @@ def validate_result(result):
                     "validation_status"):
             _guard(row[key] is None or (
                 type(row[key]) is str and
-                bool(re.fullmatch("[a-zA-Z0-9_\-]{1,50}", row[key]))),
+                bool(re.fullmatch("[a-zA-Z0-9_-]{1,50}", row[key]))),
                 "METADATA")
     return {
         **result,

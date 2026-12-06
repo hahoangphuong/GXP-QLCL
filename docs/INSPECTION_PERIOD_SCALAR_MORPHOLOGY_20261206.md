@@ -171,3 +171,45 @@ must not be represented as a completed gate, nor should it be used to
 approve a write by itself: canonical identity and source must be locked
 and revalidated on any future separately approved transaction. Current
 PR #754 remains Draft and frontend #752 remains Draft.
+
+
+## Batch V — owner-bound rehearsal evidence; materializer race fix
+
+Observed at `2e484e857ea463dbcebc421ef9d9b0242d81fb77`
+with WSL-focused QA **62 passed** and IAP PostgreSQL READ ONLY:
+
+- 1,533 source rows, 1,496 Cases, 1,496 Case LegacyIdMap rows,
+  1,496 InspectionOutcomes, zero persisted canonical segments.
+- **526 source-verified eligible preview records**, split into
+  520 one-visit and 6 multiple-visit cases.
+- **892** `CONFLICT_SCALAR_DATE` records (772 end-as-start, 120 other);
+  **6** `BLOCKED_MULTI_WITH_SCALAR`; **109**
+  `BLOCKED_SOURCE_UNRESOLVED` (37 source-only MISSING included).
+- No Case identity/cardinality failures observed in this audited snapshot;
+  this does **not** waive those guards for future source/DB changes.
+- All 526 candidates are **provisional**, not an approved write set.
+
+### Additional materialization integrity issue addressed (pending new WSL QA)
+
+The previous guarded writer only rechecked status and source-visit
+identity. Two distinct observed persisted scalar states can both qualify
+as `CANDIDATE_SINGLE_SOURCE_VERIFIED`: (start=NULL,end=NULL) and
+(start=source_start,end=NULL). Therefore a real scalar change between
+approval and locked admission could escape the status-only comparison.
+
+The planner now records the observed `inspected_on`,
+`inspected_to_on` and `inspection_period_state` for the exact Outcome
+in the reviewed plan, and the writer refuses the transaction if any
+of those observed facts differ under lock. A missing old-style evidence
+field also blocks. The existing `ALREADY_MATCHES` path stays
+idempotent for an already completed source-equivalent write.
+
+The owner-bound summary now independently classifies the 520
+one-visit candidates by stored scalar facts (269 EXACT / 250 START_ONLY
+/ 1 BOTH_NULL is the expected rehearsal partition), plus the number of
+source visits across the six eligible multi-visit cases. These counts
+must be verified by executing the updated code on rehearsal before
+claiming success.
+
+No rehearsal mutation, no authorization to run the writer, no
+additional push workflows, no PR #754 merge.

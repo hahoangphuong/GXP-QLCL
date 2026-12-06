@@ -153,3 +153,22 @@ This documentation-only update does not require new WSL QA.
 No database write, deployment, branch merge, or migration
 was carried out. The 1,007 blocked cases and 526 pending
 candidates remain unchanged; PR #754/#752 remain Draft.
+
+
+## Batch XXX — operational review batches (source-only, WSL unverified)
+
+The 892-case private register was initialized and validated with
+**292/292 PASS** at `d0ee210c70b04802ba0f84e9ce33001980f59663`,
+but still contains **zero** human conclusions. To avoid treating
+technical morphology as business approval, the operator now has
+a separate bounded batch-workflow tool
+`tools/manage_inspection_period_review_batch.py` with
+`prepare` (up to 60 unreviewed cases, by group) and
+`commit` (only manually completed, independently validated
+conclusions, into a **new** immutable register).
+
+The original empty register is retained. Neither operation
+can automatically classify a date or modify the live
+`InspectionOutcome` owner. See
+`docs/INSPECTION_PERIOD_BATCH_REVIEW_WORKFLOW_20261206.md`
+for workflow and privacy conditions. New QA is pending.

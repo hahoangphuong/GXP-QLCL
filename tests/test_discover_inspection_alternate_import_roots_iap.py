@@ -59,7 +59,10 @@ def test_input_drift_fails_closed(change, code):
     elif change == "date":
         data["alternate_start_days"]["PRIVATE_DAY"] = 0
     elif change == "total":
-        data["alternate_start_days"]["2026-09-09"] = 2
+        # Keep the partition subtotal within the declared upper bound,
+        # but deliberately less than the required exact row count.
+        # An overcount is rejected earlier by the PARTITION guard.
+        data["alternate_start_days"]["2026-09-09"] = 0
     elif change == "rehearsal":
         data["alternate_rehearsal_start_days"] = {}
     elif change == "secret":

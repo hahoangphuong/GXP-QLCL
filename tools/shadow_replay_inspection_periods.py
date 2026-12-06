@@ -164,12 +164,12 @@ def _assert_shadow_rows(conn, records):
                 "KNOWN",
                 visit["ordinal"], _date(visit["started_on"]), _date(visit["ended_on"]),
             ))
-    if sorted(actual) != sorted(expected):
+    if sorted(tuple(row) for row in actual) != sorted(expected):
         raise RuntimeError("BLOCKED=SHADOW_SEGMENT_OR_SCALAR_MISMATCH")
     return len(actual)
 
 
-def shadow_replay(snapshot_path, baseline_path, *, payload=None, connection=None):
+def shadow_replay(snapshot_path, baseline_path, *, payload=None):
     """Return aggregates only, never owner identities, source text, or dates."""
     if os.getenv("GXP_QA_SHADOW_REPLAY") != "YES_EXPLICIT_SHADOW_ONLY":
         raise RuntimeError("BLOCKED=SHADOW_EXPLICIT_OPT_IN_REQUIRED")

@@ -88,3 +88,38 @@ does not connect to IAP, PostgreSQL, rehearsal or
 production and cannot authorize any database writes.
 Do not merge Draft PR #754/#752 or deploy from this
 verification alone.
+
+
+## Batch XXXII — verified operator WSL evidence (07/12/2026 local)
+
+On exact commit `f73df74039a97fc6ac63223091e6b7d773576324`,
+the operator's WSL completed **366/366 focused offline regression
+tests PASS**, 0 failures, in 25.92 seconds. QA receipt:
+`/home/phuong/gxp-qa-receipts/inspection-period/f73df74039a9-focused-BryJ6x5Q/receipt.json`.
+
+The same run created the 526-case private candidate review projection.
+The aggregate output establishes:
+
+- `candidate_count=526`, `segment_count=532`.
+- `CANDIDATE_SINGLE_SOURCE_VERIFIED=520`,
+  `CANDIDATE_MULTI_SOURCE_VERIFIED=6`.
+- `source_manifest_sha256=0a9254b4716d3c6162f922a6ab59be21d087cddb383e053c278ebb856fdd3363`.
+- `candidate_cohort_sha256=0dd0eef17b2359fc843778c96a85b8673b17f73dca7625b040eaf70ef81541f6`.
+- `private_review_sha256=6ea45fd588a884c3082c64e7c3053193602b4b97aaae4d6cf0ffc58f47cba4a7`.
+- `reviewed_count=0`, `approved_count=0`,
+  `business_approval_verified=false`,
+  `write_authorized=false`,
+  `migration_authorized=false`, `database_mutated=false`.
+
+The two new private outputs are local only:
+`/home/phuong/gxp-inspection-review.Q9haysrw/candidate-review-packets.json`
+and `candidate-review-summary.json`. Do not upload detailed
+candidate records, case identities or source visit dates.
+
+This evidence establishes the correctness of offline source-bound
+candidate packet preparation only. It is **not a human approval**,
+does not attest to current rehearsal owner state after the pinned
+snapshot, and does not authorize deployment or migration.
+All 526 candidates still await business review and explicit
+authorization; all 1,007 previously blocked records remain
+`DO_NOT_MIGRATE`. PR #754 and #752 remain Draft.

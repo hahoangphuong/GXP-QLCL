@@ -128,3 +128,47 @@ def test_calendar_swap_is_only_diagnostic_and_never_repair():
     assert result["status_counts"] == {"OTHER_START_END_NULL": 1}
     assert result["other_scalar_calendar_relationships"]["POSSIBLE_DAY_MONTH_SWAP"] == 1
     assert result["write_eligibility_assessed"] is False
+
+
+def test_outlier_bands_partition_positive_and_negative_deltas():
+    result = analyze([
+        _source(1, "01-02/01/2020"),
+        _source(2, "01-02/01/2020"),
+        _source(3, "01-02/01/2020"),
+        _source(4, "01-02/01/2020"),
+        _source(5, "01-02/01/2020"),
+    ], [
+        _db(1, "2020-01-03"),
+        _db(2, "2020-01-10"),
+        _db(3, "2020-02-15"),
+        _db(4, "2021-01-03"),
+        _db(5, "2019-09-01"),
+    ])
+    assert result["status_counts"] == {"OTHER_START_END_NULL": 5}
+    assert result["other_scalar_delta_bands"] == {
+        "1_TO_7_DAYS": 1,
+        "8_TO_31_DAYS": 1,
+        "32_TO_90_DAYS": 1,
+        "91_TO_365_DAYS": 1,
+        "OVER_365_DAYS": 1,
+    }
+    assert result["other_scalar_outlier_ids"] == {
+        "91_TO_365_DAYS": [5],
+        "OVER_365_DAYS": [4],
+    }
+    assert result["write_eligibility_assessed"] is False
+    assert result["database_mutated"] is False
+
+
+def test_stored_period_state_is_reported_but_never_inferred():
+    rows = [_db(1, "2020-01-03"), _db(2, "2020-01-05")]
+    rows[0]["state"] = "KNOWN"
+    rows[1]["state"] = "PENDING_INPUT"
+    result = analyze([
+        _source(1, "01-02/01/2020"),
+        _source(2, "01-02/01/2020"),
+    ], rows)
+    assert result["morphology_by_stored_period_state"] == {
+        "OTHER_START_END_NULL:KNOWN": 1,
+        "OTHER_START_END_NULL:PENDING_INPUT": 1,
+    }

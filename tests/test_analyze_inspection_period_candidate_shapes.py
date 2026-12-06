@@ -103,7 +103,7 @@ def test_all_four_scalar_shapes_counted_without_business_decision(monkeypatch):
     ("overlap","VISIT_INTERVAL"),
     ("scalar","SCALAR_MISMATCH"),
     ("multi_scalar","MULTI_SCALAR"),
-    ("wrong_segment_count","SEGMENT_ACCOUNTING"),
+    ("wrong_segment_count","UNAUTHORIZED_OR_DRIFT"),
     ("wrong_status_counts","STATUS_ACCOUNTING"),
 ])
 def test_rejects_tamper_and_inconsistent_source_evidence(monkeypatch,kind,expected):

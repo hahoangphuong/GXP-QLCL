@@ -1,0 +1,134 @@
+"""Read-only, allowlisted search for historic rehearsal importer run receipts.
+
+Only public, non-secret metadata keys are returned. Never print raw reports,
+connection strings, account names or source paths. No DB connection or writes.
+Not finding a report is an absence of evidence, never proof import didn't run.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import re
+import shlex
+import subprocess
+import sys
+
+REMOTE = r'''
+import json
+from pathlib import Path
+roots = (
+    Path("/opt/gxp/src/GXP-QLCL/artifacts/legacy-production"),
+    Path("/opt/gxp/artifacts/legacy-production"),
+    Path("/var/lib/gxp/artifacts/legacy-production"),
+)
+rows = []
+found = 0
+for root in roots:
+    if not root.is_dir() or root.is_symlink():
+        continue
+    for item in sorted(root.iterdir()):
+        if not item.is_dir() or item.is_symlink():
+            continue
+        report = item / "report.json"
+        if not report.is_file() or report.is_symlink():
+            continue
+        found += 1
+        try:
+            if report.stat().st_size > 5_000_000:
+                continue
+            obj = json.loads(report.read_text(encoding="utf-8"))
+            if type(obj) is not dict:
+                continue
+            mode = obj.get("import_mode")
+            target = obj.get("target_database")
+            # No reports for production/candidate DBs or unrelated modes.
+            if mode != "rehearsal" or target != "gxp_legacy_rehearsal":
+                continue
+            fields = ("started_at_utc", "completed_at_utc", "deployment_git_sha",
+                      "snapshot_sha256", "alembic_head_revision",
+                      "alembic_current_revision", "validation_status")
+            rows.append({k: obj.get(k) for k in fields})
+        except (OSError, ValueError, UnicodeError):
+            continue
+print(json.dumps({"schema_version":"inspection-import-receipt-discovery/v1",
+                  "searched_roots":len(roots),
+                  "report_files_found":found,
+                  "rehearsal_reports":rows},sort_keys=True))
+'''
+
+class ReceiptAuditError(RuntimeError):
+    pass
+
+def _guard(condition, code):
+    if not condition:
+        raise ReceiptAuditError("BLOCKED=IMPORT_RECEIPT_" + code)
+
+def _sha(value):
+    return isinstance(value, str) and bool(re.fullmatch(r"[a-f0-9]{40}", value))
+
+def _date(value):
+    return isinstance(value, str) and len(value) <= 40 and bool(
+        re.fullmatch(r"[0-9TZ:+.\-]+", value))
+
+def validate_result(result):
+    _guard(type(result) is dict
+           and result.get("schema_version") ==
+           "inspection-import-receipt-discovery/v1"
+           and result.get("searched_roots") == 3,
+           "SCHEMA")
+    rows = result.get("rehearsal_reports")
+    _guard(type(rows) is list and len(rows) <= 100
+           and type(result.get("report_files_found")) is int
+           and result["report_files_found"] >= len(rows), "COUNTS")
+    fields = {"started_at_utc", "completed_at_utc", "deployment_git_sha",
+              "snapshot_sha256", "alembic_head_revision",
+              "alembic_current_revision", "validation_status"}
+    for row in rows:
+        _guard(type(row) is dict and set(row) == fields, "FIELDS")
+        for key in ("started_at_utc", "completed_at_utc"):
+            _guard(row[key] is None or _date(row[key]), "TIMESTAMP")
+        _guard(row["deployment_git_sha"] is None
+               or _sha(row["deployment_git_sha"]), "COMMIT")
+        _guard(row["snapshot_sha256"] is None
+               or bool(re.fullmatch("[a-f0-9]{64}", row["snapshot_sha256"])),
+               "SNAPSHOT")
+        for key in ("alembic_head_revision", "alembic_current_revision",
+                    "validation_status"):
+            _guard(row[key] is None or (
+                type(row[key]) is str and
+                bool(re.fullmatch("[a-zA-Z0-9_\-]{1,50}", row[key]))),
+                "METADATA")
+    return {
+        **result,
+        "report_discovery_is_not_execution_proof": True,
+        "historical_importer_commit_confirmed": False,
+        "database_mutated": False,
+    }
+
+def collect():
+    command = (
+        "python3 -c " + shlex.quote(REMOTE)
+    )
+    proc = subprocess.run([
+        "gcloud", "compute", "ssh", "gxp-web-prod",
+        "--project=gxp-qlcl-vm", "--zone=asia-southeast1-a",
+        "--tunnel-through-iap", "--quiet", "--command=" + command,
+    ], capture_output=True, text=True, timeout=180, check=False)
+    _guard(proc.returncode == 0, "IAP_COMMAND_FAILED")
+    return validate_result(json.loads(proc.stdout.strip()))
+
+def main():
+    argparse.ArgumentParser(description=__doc__).parse_args()
+    try:
+        result = collect()
+    except Exception as exc:
+        if isinstance(exc, ReceiptAuditError):
+            print(str(exc), file=sys.stderr)
+        else:
+            print("BLOCKED=IMPORT_RECEIPT_FAILED:" +
+                  type(exc).__name__, file=sys.stderr)
+        raise SystemExit(2) from None
+    print(json.dumps(result, sort_keys=True, indent=2))
+
+if __name__ == "__main__":
+    main()

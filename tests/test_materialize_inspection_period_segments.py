@@ -142,3 +142,33 @@ def test_legacy_unknown_source_cannot_be_migrated():
     with pytest.raises(writer.PeriodMaterializationConflict, match="unqualified"):
         writer.materialize_approved_periods(_Session(), audited_legacy_rows=[source],
             approved_legacy_ids={41}, expected_plan=_approved(source))
+
+
+def test_writer_must_not_overwrite_legacy_scalar_equal_to_source_end(monkeypatch):
+    source = _source("26-27/08/2016")
+    owner = _case(start=date(2016, 8, 27))
+    report = plan_segments([source], [owner])
+    assert report["records"][0]["scalar_conflict_morphology"] == (
+        "SCALAR_START_EQUALS_SOURCE_END")
+    session = _Session()
+    monkeypatch.setattr(writer, "_locked_case_projection", lambda session, legacy_id: [owner])
+    with pytest.raises(writer.PeriodMaterializationConflict, match="unqualified"):
+        writer.materialize_approved_periods(session, audited_legacy_rows=[source],
+            approved_legacy_ids={41}, expected_plan=report)
+    assert not session.added and not session.flush_calls
+    assert session.commit_calls == 0
+
+
+def test_writer_must_not_overwrite_legacy_scalar_outside_source_interval(monkeypatch):
+    source = _source("11-12/03/2016")
+    owner = _case(start=date(2016, 3, 25))
+    report = plan_segments([source], [owner])
+    assert report["records"][0]["scalar_conflict_morphology"] == (
+        "SCALAR_START_DIFFERENT_END_NULL")
+    session = _Session()
+    monkeypatch.setattr(writer, "_locked_case_projection", lambda session, legacy_id: [owner])
+    with pytest.raises(writer.PeriodMaterializationConflict, match="unqualified"):
+        writer.materialize_approved_periods(session, audited_legacy_rows=[source],
+            approved_legacy_ids={41}, expected_plan=report)
+    assert not session.added and not session.flush_calls
+    assert session.commit_calls == 0

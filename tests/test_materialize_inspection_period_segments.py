@@ -302,3 +302,41 @@ def test_idempotent_status_must_recheck_fresh_locked_segments(monkeypatch):
             session, audited_legacy_rows=[source], approved_legacy_ids={41},
             expected_plan=_approved(source))
     assert not session.flush_calls
+
+
+def test_direct_case_identity_rechecked_after_cached_projection(monkeypatch):
+    source = _source()
+    session = _Session()
+    session.case.legacy_inspection_id = 99
+    monkeypatch.setattr(writer, "_locked_case_projection",
+                        lambda session, legacy_id: [_case()])
+    with pytest.raises(writer.PeriodMaterializationConflict, match="Case identity"):
+        writer.materialize_approved_periods(
+            session, audited_legacy_rows=[source], approved_legacy_ids={41},
+            expected_plan=_approved(source))
+    assert not session.added and not session.flush_calls
+
+
+def test_idempotent_cached_projection_cannot_override_state_drift(monkeypatch):
+    source = _source()
+    projection = _case(
+        start=date(2011, 10, 20), end=date(2011, 10, 21),
+        state="KNOWN", segments=[{
+            "ordinal": 1, "started_on": date(2011, 10, 20),
+            "ended_on": date(2011, 10, 21),
+        }])
+    session = _Session()
+    session.outcome.inspected_on = date(2011, 10, 20)
+    session.outcome.inspected_to_on = date(2011, 10, 21)
+    session.outcome.inspection_period_state = "PENDING_INPUT"
+    session.existing_segments = [SimpleNamespace(
+        ordinal=1, started_on=date(2011, 10, 20),
+        ended_on=date(2011, 10, 21))]
+    monkeypatch.setattr(writer, "_locked_case_projection",
+                        lambda session, legacy_id: [projection])
+    with pytest.raises(writer.PeriodMaterializationConflict,
+                       match="already materialized state drifted"):
+        writer.materialize_approved_periods(
+            session, audited_legacy_rows=[source], approved_legacy_ids={41},
+            expected_plan=_approved(source))
+    assert not session.added and not session.flush_calls

@@ -93,6 +93,7 @@ def test_private_packet_reproduces_both_morphologies_without_promoting():
     ("scalar_end", "UNSUPPORTED_SCALAR_END"),
     ("multi", "SOURCE_VISIT_CARDINALITY"),
     ("visit_reversed", "SOURCE_VISIT"),
+    ("visit_invalid", "SOURCE_VISIT"),
     ("null_scalar", "OBSERVED_SCALAR"),
     ("morphology_lie", "MORPHOLOGY_CONTRADICTION"),
     ("count", "CONFLICT_POPULATION"),
@@ -122,6 +123,8 @@ def test_fail_closed_on_source_owner_or_morphology_drift(change, gate):
             "ended_on": "2011-11-02"})
     elif change == "visit_reversed":
         row["source_visits"][0]["started_on"] = "2011-10-25"
+    elif change == "visit_invalid":
+        row["source_visits"][0]["started_on"] = "2011-99-99"
     elif change == "null_scalar":
         row["observed_scalar_start"] = None
     elif change == "morphology_lie":
@@ -167,3 +170,14 @@ def test_source_instrument_has_no_write_or_network_path():
                       "UPDATE inspection_outcome", "DELETE FROM",
                       "INSERT INTO", "subprocess.run("):
         assert forbidden not in body
+
+
+def test_historical_expression_nonmatch_keeps_conflict_blocked():
+    source, manifest, receipt, verified = fixture()
+    source[1]["__source_ktra"]["B. bản"] = ""
+    packets, summary = packet.build_decision_packets(
+        source, manifest, receipt, verified)
+    assert summary["historic_expression_counts"] == {"MATCH": 1, "NULL": 1}
+    assert packets["cases"][1]["historical_expression_matches_scalar"] is False
+    assert packets["cases"][1]["migration_decision"] == "DO_NOT_MIGRATE"
+    assert packets["cases"][1]["review_state"] == "UNREVIEWED"

@@ -449,3 +449,40 @@ identity-map reads and prevents both false passes and false blocks.
 
 No real PostgreSQL transaction qualification is claimed yet. No DB
 writes, rehearsal migration, or PR merge is authorized.
+
+
+## Batch XIII — 92-pass owner lock QA and self-contained disposable DB
+
+WSL result at `07e1623955ea8157013679f687c8b94ab41ce8e7`:
+**92 PASS, 0 FAIL**, no PostgreSQL integration environment,
+no rehearsal or production writes. All three rehearsal hashes
+were verified in the preceding readonly baseline run.
+
+To eliminate dependency on an existing test database, a new
+`tools/run_inspection_period_ephemeral_postgres_qa.sh` runs only
+under a non-root WSL account with local `initdb`, `pg_ctl`,
+`createdb`, `pg_isready` executables and installed psycopg/
+SQLAlchemy/pytest. It refuses an inherited DATABASE_URL, creates a
+random private temporary PostgreSQL cluster with a fresh password,
+binds only `127.0.0.1`, creates **only**
+`gxp_qlcl_test`, and invokes the existing exact-HEAD postgres
+integration QA runner. The server and its private data are stopped
+and removed by the EXIT trap. If server shutdown fails, it retains
+the private cluster rather than deleting files used by a live server.
+
+The script neither installs PostgreSQL nor modifies any existing
+database, Docker container, rehearsal VM, or production service.
+The targeted integration tests exercise real transactions against
+a random schema inside this temporary database; the focused
+offline QA additionally tests launcher syntax and safety checks.
+The ephemeral launcher itself has **not yet been executed on WSL**.
+If local PostgreSQL binaries are missing, the script fails closed
+with a named preflight error; it does not attempt apt/sudo.
+
+Run only on a clean detached checkout of the exact commit:
+```bash
+bash tools/local_inspection_period_qa.sh focused EXACT_SHA
+bash tools/run_inspection_period_ephemeral_postgres_qa.sh EXACT_SHA
+```
+A passing offline test is NOT a passing PostgreSQL integration test
+and neither one is an approval to migrate rehearsal.

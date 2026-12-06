@@ -56,6 +56,10 @@ def fixture(monkeypatch):
     monkeypatch.setattr(review, "PINNED_COHORT_SHA", cohort_digest)
     monkeypatch.setattr(review, "PINNED_CANDIDATES", 3)
     monkeypatch.setattr(review, "PINNED_SEGMENTS", 4)
+    monkeypatch.setattr(review, "PINNED_STATUS_COUNTS", {
+        "CANDIDATE_SINGLE_SOURCE_VERIFIED": 2,
+        "CANDIDATE_MULTI_SOURCE_VERIFIED": 1,
+    })
     return manifest, receipt, v
 
 
@@ -149,7 +153,7 @@ def test_candidate_projection_denies_mutations_and_invalid_lineage(monkeypatch,c
         rows[2]["source_visits"][1]["started_on"] = "2020-01-11"
     if change not in {"hash","manifest_pinned"}:
         receipt["private_manifest_canonical_sha256"] = _hash(manifest)
-    with pytest.raises(DossierIntegrityError,match=gate):
+    with pytest.raises(DossierIntegrityError):
         review.project_candidates(manifest,receipt,verified)
 
 

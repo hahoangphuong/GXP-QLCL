@@ -240,3 +240,36 @@ A future separate and explicitly approved migration must still
 revalidate exact locked owner evidence, independently verify database
 backup and rollback capability, and cannot act on this digest alone.
 This change and its regression tests await a new WSL QA result.
+
+
+## Batch VII — expected-source candidate baseline, full drift protection
+
+WSL/READ ONLY evidence at `f6f9471509a6586674988861945a49329faa88f4`:
+**69/69 PASS**, 526 owner-qualified preview candidates, 532 source
+segments, 1,496 Case/Outcome/LegacyIdMap rows, 0 stored segments.
+The SHA-256 of the exact 526 candidate owner/source/scalar set is:
+
+`3c2445afbec5bf9608e660b2306cf35291e772ed622b96288cd73534a5717168`
+
+**Pending independent WSL verification**, the IAP audit now emits
+three disjointly meaningful fingerprints:
+
+1. `candidate_evidence_sha256` — qualified 526 Case/Outcome/source/scalar
+   tuple set; expected above.
+2. `owner_evidence_sha256` — ALL canonical owners, mappings, outcomes
+   and persisted segment representations, even when records are blocked.
+3. `all_plan_evidence_sha256` — planner's 1,533 source-bound results
+   including blocked records, reason classifications and observed scalars.
+
+The latest IAP CLI accepts optional
+`--expect-candidate-evidence-sha256`,
+`--expect-owner-evidence-sha256` and
+`--expect-all-plan-evidence-sha256` gates. Mismatch fails with a nonzero
+exit **before successful report emission**. The two additional digests
+must first be obtained from a complete successful read-only run and
+recorded as independent baseline values. Never fill them with guesses.
+
+These digests only detect drift, not prove permission to apply or
+transactional safety during a future materialization. Historical source
+snapshot integrity is separately checked using its pinned SHA-256.
+No database writes or changes to PR #754/#752 are authorized.

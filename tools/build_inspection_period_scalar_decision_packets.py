@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import argparse
 from collections import Counter
+from datetime import date
 import json
 from pathlib import Path
 import sys
@@ -67,9 +68,17 @@ def build_decision_packets(source_rows, manifest, receipt, verification):
         _guard(type(visits) is list and len(visits) == 1,
                "SOURCE_VISIT_CARDINALITY")
         visit = visits[0]
-        _guard(visit["ordinal"] == 1
-               and visit["started_on"] <= visit["ended_on"],
+        _guard(type(visit) is dict and visit.get("ordinal") == 1
+               and type(visit.get("started_on")) is str
+               and type(visit.get("ended_on")) is str,
                "SOURCE_VISIT")
+        try:
+            source_start = date.fromisoformat(visit["started_on"])
+            source_end = date.fromisoformat(visit["ended_on"])
+        except ValueError:
+            raise DossierIntegrityError(
+                "BLOCKED=PERIOD_DECISION_SOURCE_VISIT") from None
+        _guard(source_start <= source_end, "SOURCE_VISIT")
         observed = record["observed_scalar_start"]
         _guard(type(observed) is str and bool(observed), "OBSERVED_SCALAR")
         end_as_start = morphology == "SCALAR_START_EQUALS_SOURCE_END"

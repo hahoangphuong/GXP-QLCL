@@ -13,8 +13,8 @@ def _source(id, day, submitted="", assessed=""):
     return {"__source_ktra": {
         "ID": str(id),
         "Ngày K.tra": day,
-        "Ngày nhận HS": submitted,
-        "Ngày đánh giá": assessed,
+        "Ngày nộp": submitted,
+        "Ngày thẩm định": assessed,
     }}
 
 
@@ -85,4 +85,13 @@ def test_date_parse_and_read_only_query_guards(monkeypatch):
                                stdout='READ_ONLY_CONFIRMED\n[{"id":1,"start":null,"end":null}]\n',
                                stderr="")
     monkeypatch.setattr(audit.subprocess, "run", fake_run)
-    assert fetch_rehearsal_rows() == [_db(1) | {"state": None}] or False
+    assert fetch_rehearsal_rows() == [{"id": 1, "start": None, "end": None}]
+    assert len(calls) == 1
+    assert "--tunnel-through-iap" in calls[0][0]
+    assert "BEGIN TRANSACTION READ ONLY" in calls[0][1]["input"]
+
+    def unsafe_run(cmd, **kwargs):
+        return SimpleNamespace(returncode=0, stdout='BLOCKED\\n[]\\n', stderr="")
+    monkeypatch.setattr(audit.subprocess, "run", unsafe_run)
+    with pytest.raises(RuntimeError, match="read-only"):
+        fetch_rehearsal_rows()

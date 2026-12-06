@@ -33,6 +33,8 @@ def test_owner_bound_known_period_from_legacy_map_and_scalar():
     assert report["statuses"] == {"CANDIDATE_SINGLE_SOURCE_VERIFIED": 1}
     assert report["candidate_single_id_sample"] == [41]
     assert report["candidate_single_count"] == 1
+    assert report["single_candidate_scalar_evidence"] == {"START_ONLY": 1}
+    assert report["candidate_source_segment_count"] == 1
     assert report["candidate_multi_id_sample"] == []
     assert report["write_authorized"] is False
     assert report["database_mutated"] is False
@@ -117,6 +119,8 @@ def test_owner_bound_multiple_visits_with_null_scalars_remain_separate():
         [_source(41, "20/10/2011; 23-24/10/2011")], payload)
     assert result["statuses"] == {"CANDIDATE_MULTI_SOURCE_VERIFIED": 1}
     assert result["candidate_multi_count"] == 1
+    assert result["candidate_source_segment_count"] == 2
+    assert result["single_candidate_scalar_evidence"] == {}
     assert result["candidate_multi_id_sample"] == [41]
     assert result["candidate_single_count"] == 0
     assert result["write_authorized"] is False
@@ -135,3 +139,34 @@ def test_owner_bound_conflicting_state_and_outcome_cardinality_are_blocked():
     result = audit.candidate_summary([_source(41, "20-21/10/2011")], payload)
     assert result["statuses"] == {"BLOCKED_OUTCOME_CARDINALITY": 1}
     assert result["candidate_single_count"] == 0
+
+
+def test_single_owner_candidate_scalar_evidence_three_shapes():
+    from datetime import date
+    cases = []
+    outcomes = []
+    sources = []
+    for ident, start, end in (
+        (41, "2011-10-20", "2011-10-21"),
+        (42, "2011-10-20", None),
+        (43, None, None),
+    ):
+        case = "case-" + str(ident)
+        cases.append({"id": case, "legacy_inspection_id": ident})
+        outcomes.append({
+            "id": "outcome-" + str(ident), "case_id": case,
+            "inspected_on": start, "inspected_to_on": end,
+            "inspection_period_state": None,
+        })
+        sources.append(_source(ident, "20-21/10/2011"))
+    payload = {
+        "cases": cases, "mappings": [],
+        "outcomes": outcomes, "segments": [],
+    }
+    report = audit.candidate_summary(sources, payload)
+    assert report["candidate_single_count"] == 3
+    assert report["candidate_source_segment_count"] == 3
+    assert report["single_candidate_scalar_evidence"] == {
+        "BOTH_NULL": 1, "EXACT": 1, "START_ONLY": 1,
+    }
+    assert report["write_authorized"] is False

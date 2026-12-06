@@ -144,6 +144,38 @@ def candidate_summary(source_rows, payload):
     status_by_state = Counter(
         (r["status"], r["source_state"]) for r in plan["records"]
     )
+    # Independent source/date-shape accounting: a candidate is never promoted
+    # by the morphology classifier, which runs only after the canonical
+    # owner-bound planner has already qualified it.
+    single_evidence = Counter()
+    expected_segment_count = 0
+    for rec in candidates:
+        visits = rec["source_visits"]
+        expected_segment_count += len(visits)
+        if rec["status"] == "CANDIDATE_MULTI_SOURCE_VERIFIED":
+            if len(visits) <= 1:
+                raise ValueError("multi candidate has insufficient visits")
+            if rec.get("observed_scalar_start") is not None or rec.get("observed_scalar_end") is not None:
+                raise ValueError("multi candidate retains scalar")
+            continue
+        if len(visits) != 1:
+            raise ValueError("single candidate has incorrect visit count")
+        start = rec.get("observed_scalar_start")
+        end = rec.get("observed_scalar_end")
+        expected_start = visits[0]["started_on"]
+        expected_end = visits[0]["ended_on"]
+        if start == expected_start and end == expected_end:
+            single_evidence["EXACT"] += 1
+        elif start == expected_start and end is None:
+            single_evidence["START_ONLY"] += 1
+        elif start is None and end is None:
+            single_evidence["BOTH_NULL"] += 1
+        else:
+            raise ValueError("candidate scalar evidence does not match source")
+    if sum(single_evidence.values()) != sum(
+        r["status"] == "CANDIDATE_SINGLE_SOURCE_VERIFIED" for r in candidates
+    ):
+        raise ValueError("candidate morphology accounting mismatch")
     if sum(status.values()) != len(source_rows):
         raise ValueError("planner row count mismatch")
     if len(candidates) != plan["summary"]["segment_insert_candidates"]:
@@ -160,6 +192,8 @@ def candidate_summary(source_rows, payload):
             status + ":" + state: count
             for (status, state), count in sorted(status_by_state.items())
         },
+        "single_candidate_scalar_evidence": dict(sorted(single_evidence.items())),
+        "candidate_source_segment_count": expected_segment_count,
         "candidate_single_count": sum(
             r["status"] == "CANDIDATE_SINGLE_SOURCE_VERIFIED" for r in candidates
         ),

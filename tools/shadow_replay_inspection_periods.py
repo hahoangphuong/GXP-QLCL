@@ -8,7 +8,6 @@ is mandatory. Never an approval to write rehearsal or production.
 from __future__ import annotations
 
 import argparse
-from collections import Counter
 from datetime import date
 from ipaddress import ip_address
 import json
@@ -17,6 +16,7 @@ from pathlib import Path
 from uuid import uuid4
 
 from sqlalchemy import create_engine, func, select, text
+from sqlalchemy.engine import make_url
 from sqlalchemy.orm import Session
 
 from backend.app.db.base import Base
@@ -35,7 +35,6 @@ from tools.backfill_inspection_outcome_periods import (
 )
 from tools.materialize_inspection_period_segments import materialize_approved_periods
 from tools.plan_inspection_period_segment_reconciliation import plan_segments
-from sqlalchemy.engine import make_url
 
 
 def _require_disposable_local_url():
@@ -223,7 +222,8 @@ def shadow_replay(snapshot_path, baseline_path, *, payload=None):
                            InspectionOutcome.inspection_period_state)
                 ).all()
                 conn.rollback()
-                assert len(baseline_scalar) == len(candidates)
+                if len(baseline_scalar) != len(candidates):
+                    raise RuntimeError("BLOCKED=SHADOW_SEED_COUNT_DRIFT")
                 txn = conn.begin()
                 try:
                     with Session(bind=conn, autoflush=False) as session:
@@ -249,7 +249,8 @@ def shadow_replay(snapshot_path, baseline_path, *, payload=None):
                            InspectionOutcome.inspected_to_on,
                            InspectionOutcome.inspection_period_state)
                 ).all()
-                if left != 0 or sorted(post_scalar) != sorted(baseline_scalar):
+                if (left != 0 or sorted(tuple(row) for row in post_scalar)
+                        != sorted(tuple(row) for row in baseline_scalar)):
                     raise RuntimeError("BLOCKED=SHADOW_ROLLBACK_FAILED")
                 conn.rollback()
             finally:

@@ -127,3 +127,44 @@ def test_bulk_projection_reads_four_owner_tables_without_n_plus_one():
     assert result[0]["outcomes"][0]["inspection_period_segments"] == [
         {"ordinal": 1, "started_on": date(2011, 10, 20),
          "ended_on": date(2011, 10, 21)}]
+
+
+def test_historical_end_as_start_is_diagnostic_only_not_auto_eligible():
+    # Source 26-27 Aug and a legacy scalar containing 27 Aug (real corpus shape).
+    plan = plan_segments([_source("26-27/08/2016")],
+                         [_case(start=date(2016, 8, 27))])
+    rec = plan["records"][0]
+    assert rec["status"] == "CONFLICT_SCALAR_DATE"
+    assert rec["scalar_conflict_morphology"] == "SCALAR_START_EQUALS_SOURCE_END"
+    assert plan["summary"]["scalar_conflict_morphology"] == {
+        "SCALAR_START_EQUALS_SOURCE_END": 1}
+    assert plan["summary"]["segment_insert_candidates"] == 0
+    assert rec["source_visits"] == [{
+        "ordinal": 1, "started_on": "2016-08-26",
+        "ended_on": "2016-08-27",
+    }]
+
+
+def test_scalar_outside_source_range_is_not_misclassified_as_end_as_start():
+    plan = plan_segments([_source("11-12/03/2016")],
+                         [_case(start=date(2016, 3, 25))])
+    assert plan["records"][0]["status"] == "CONFLICT_SCALAR_DATE"
+    assert plan["records"][0]["scalar_conflict_morphology"] == (
+        "SCALAR_START_DIFFERENT_END_NULL")
+    assert plan["summary"]["segment_insert_candidates"] == 0
+
+
+def test_scalar_end_mismatch_is_blocked_even_if_start_matches_source():
+    plan = plan_segments([_source("20-21/10/2011")],
+                         [_case(start=date(2011, 10, 20),
+                                end=date(2011, 10, 22))])
+    assert plan["records"][0]["status"] == "CONFLICT_SCALAR_DATE"
+    assert plan["records"][0]["scalar_conflict_morphology"] == (
+        "SCALAR_END_DIFFERENT")
+
+
+def test_end_as_start_diagnosis_does_not_apply_to_single_day():
+    plan = plan_segments([_source("27/08/2016")],
+                         [_case(start=date(2016, 8, 27))])
+    assert plan["records"][0]["status"] == "CANDIDATE_SINGLE_SOURCE_VERIFIED"
+    assert "scalar_conflict_morphology" not in plan["records"][0]

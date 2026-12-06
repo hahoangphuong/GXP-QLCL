@@ -93,3 +93,32 @@ scalar end NULL. The source end identity explanation does not apply.
 5. PR #754 and PR #752 stay Draft until approval; GitHub required CI cannot
    be silently replaced by local receipts. Local QA runs on an independent
    no-PR branch while paid GitHub compute is unavailable.
+
+
+## Verified no-write QA and 120-case evidence (06/12/2026)
+
+- Focused QA at `64d1fbaec29c2c3efd97813b741db4c8a46d8aed`: **48 passed in 1.39 s** on WSL Python 3.12.3/pytest 9.1.1.
+- SQL READ ONLY actual 1,496 rows: `END_AS_START=772`,
+  `OTHER_START_END_NULL=120`, `EXACT=269`,
+  `START_ONLY=250`, `BOTH_NULL=1`,
+  `MULTI_VISIT_NO_SCALAR=6`, `MULTI_VISIT_SCALAR_REVIEW=6`.
+- The 120 split by relationship to source visit as **114 AFTER_SOURCE_END**
+  and **6 BEFORE_SOURCE_START**; no INSIDE interval examples.
+- `secondary_source_date_matches={}`: **zero matches found among dates that
+  `parse_dt` can parse from `submitted_at` and `assessed_at`**. This
+  does not establish that an unparsed nonstandard date or a different
+  historical source field was never used.
+- The new delta/calendar diagnostics enumerate exact day differences and
+  plausible day/month swaps *without changing source or write eligibility*.
+- The current `phase2_import` explicitly builds a one-visit `inspected_on`
+  from the source **start date**, and `inspected_to_on` from its **end date**.
+  Thus the present importer does not encode the observed 772-case
+  end-as-start behavior. Determining the historical writer remains open.
+
+### Safety restrictions
+
+The read-only morphology tool can verify its own transaction but is **not** a
+full `LegacyIdMap` owner-qualified release gate. Its output may not be
+used as an approved migration plan. Only a separately reviewed owner-bound
+plan followed by explicit manual approval, database backup and rollback
+procedure could qualify a future rehearsal write.

@@ -116,3 +116,40 @@ Bản sửa cần được xác minh ở lượt focused QA tổng hợp
 trước khi khởi tạo file riêng tư. Không sửa database,
 không có reviewer conclusion tự động và không
 phê duyệt migration.
+
+
+## Batch XXIX — verified WSL qualification and initialized private register
+
+Operator WSL exact-head run at
+`d0ee210c70b04802ba0f84e9ce33001980f59663`
+completed **292/292 focused offline tests PASS**, no failed
+regressions. QA receipt:
+`/home/phuong/gxp-qa-receipts/inspection-period/d0ee210c70b0-focused-D7rFeHDy/receipt.json`.
+
+The same run created the new private
+`/home/phuong/gxp-inspection-review.Q9haysrw/human-adjudications.json`
+using `--initialize-empty`, and independently returned:
+
+- `conflict_count=892`, `submitted_review_count=0`,
+  `unreviewed_count=892`, `conclusion_counts={}`.
+- `source_private_packets_sha256=16fb59ebf77951032e532ca44adc45559c4b90872192e1d7817427005ab860c0`.
+- `adjudication_entries_sha256=86ad0de620b024ebf3faf4371b8a0b8ac8738ee423111d76b7d4787ecf8aa6cc`.
+- `external_business_approval_confirmed=false`,
+  `source_owner_requalification_required=true`,
+  `owner_reconciliation_required=true`,
+  `migration_authorized=false`, `database_mutated=false`.
+
+The register contains **zero** business conclusions. An empty
+register is not progress on verifying individual visit dates
+and does not justify promoting any blocked case. The
+relevant next work is primary-document review by an authorized
+reviewer, with evidence references and dates recorded in the
+separate private register; every resulting entry must be
+revalidated against the original pinned 892-case packets.
+Do not run `--initialize-empty` again against the existing
+register: preserve any later manual entries.
+
+This documentation-only update does not require new WSL QA.
+No database write, deployment, branch merge, or migration
+was carried out. The 1,007 blocked cases and 526 pending
+candidates remain unchanged; PR #754/#752 remain Draft.

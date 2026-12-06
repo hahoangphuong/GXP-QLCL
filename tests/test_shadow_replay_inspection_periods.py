@@ -130,3 +130,23 @@ def test_shadow_single_visit_mirrors_exact_source_regardless_of_prior_scalar(
             ("case-1", date(2011, 10, 20), None,
              "KNOWN", 1, date(2011, 10, 20), date(2011, 10, 21))
         ]), [record])
+
+
+def test_shadow_cli_does_not_log_source_owner_uuid_or_sql_parameters(monkeypatch, capsys):
+    from sqlalchemy.exc import SQLAlchemyError
+    import sys
+
+    private_text = "PRIVATE_SOURCE_ID_12345"
+    def fails(*args, **kwargs):
+        raise SQLAlchemyError("params=" + private_text)
+    monkeypatch.setattr(shadow, "shadow_replay", fails)
+    monkeypatch.setattr(sys, "argv", [
+        "shadow", "--snapshot", "/tmp/unread-snapshot",
+        "--baseline", "/tmp/unread-baseline",
+    ])
+    with pytest.raises(SystemExit) as stopped:
+        shadow.main()
+    assert stopped.value.code == 2
+    output = capsys.readouterr()
+    assert private_text not in output.out + output.err
+    assert "BLOCKED=SHADOW_REPLAY_FAILED:SQLAlchemyError" in output.err

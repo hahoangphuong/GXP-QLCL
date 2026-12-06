@@ -63,6 +63,7 @@ def test_no_report_is_unknown_not_negative_proof():
     ("incomplete_inventory", "INVENTORY_PARTITION"),
     ("secret_mode", "INVENTORY_PARTITION"),
     ("secret_day", "INVENTORY_DAY"),
+    ("secret_top_level", "FIELDS"),
 ])
 def test_forensic_metadata_fails_closed(tamper, code):
     obj = baseline()
@@ -90,6 +91,8 @@ def test_forensic_metadata_fails_closed(tamper, code):
     elif tamper == "secret_day":
         obj["all_report_start_days"]["PRIVATE_SOURCE"] = 1
         obj["all_report_start_days"].pop("2026-08-26")
+    elif tamper == "secret_top_level":
+        obj["database_url"] = "postgres://PRIVATE_USER:PRIVATE_PASSWORD@host/db"
     with pytest.raises(auditor.ReceiptAuditError, match=code):
         auditor.validate_result(obj)
 

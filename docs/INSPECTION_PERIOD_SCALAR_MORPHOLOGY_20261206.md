@@ -273,3 +273,35 @@ These digests only detect drift, not prove permission to apply or
 transactional safety during a future materialization. Historical source
 snapshot integrity is separately checked using its pinned SHA-256.
 No database writes or changes to PR #754/#752 are authorized.
+
+
+## Batch VIII — validated 74/74 and pinned complete read-only baseline
+
+WSL QA at `9a2beda848aca4e1a55ffb7f0b2eec316b8328b1`:
+**74 PASS** and `database_mutated=false`, IAP READ ONLY.
+
+Three SHA-256 values from that exact rehearsal projection:
+
+- candidate: `3c2445afbec5bf9608e660b2306cf35291e772ed622b96288cd73534a5717168`
+- owner: `06c431591a6ae87738630c8a7bb74a9a0f986632413e3544240d0b3c4fc7febb`
+- all-plan: `06014d8f5b51d2cb4be67f8e56285b9b25cd66e23f2d388c67ffe7e7e95a19c3`
+
+The full read-only receipt is pinned as
+`docs/inspection-period-rehearsal-baseline-20261206.json`, including
+the exact source-snapshot hash, Case/Outcome/map/segment counts,
+candidate counts and statuses. The IAP audit CLI has an
+`--expect-baseline-file` gate that matches all three digests,
+counts and statuses and refuses to report a match otherwise. This
+change is **pending new WSL QA**, and a matching receipt is still
+not a migration approval.
+
+To check the pinned file after local QA:
+```bash
+python -B -m tools.audit_inspection_period_owner_bound_iap \
+  --snapshot /mnt/d/GXP-QLCL/.local-audit/inspection_case_lifecycle_legacy_snapshot.json \
+  --expect-baseline-file docs/inspection-period-rehearsal-baseline-20261206.json
+```
+
+A drift mismatch must be investigated against the live owner/source
+rather than weakening/removing the gate or silently refreshing the
+baseline. PR #754 and PR #752 remain Draft.

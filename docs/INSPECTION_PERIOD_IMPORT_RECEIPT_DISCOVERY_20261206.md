@@ -143,3 +143,49 @@ review known retention/override root names, without reading
 runtime secrets or asserting absence outside allowlisted
 paths. No database write, migration, PR merge or owner
 adjudication is authorized.
+
+
+## Batch XXVI — close misleading audit-event SHA assumption and account for unfiltered reports
+
+Source code at historical commits `61410361e44d` and
+`4160bbfcacb2` (09/09/2026) directly confirms
+`_ensure_audit_event` constructs `phase2_import_completed` with
+a **constant** `payload_redacted` string
+`Read-only import from legacy workbook snapshot`; it writes no
+`deployment_git_sha`, snapshot hash or source-execution identifier
+to the audit event. Consequently **reading raw audit payload cannot
+resolve the missing code provenance** for the owner creation date.
+This is confirmed by historical source, not inferred from audit counts.
+
+The previous WSL read-only receipt discovery reported
+`report_files_found=17` but selected only 9 rehearsal receipts;
+these are different populations. Without additional counting, the
+other 8 files may include reports with other `import_mode` or
+`target_database` and a 09/09 timestamp. Absence of that date
+from the 9 selected rehearsal receipts cannot be generalized to
+all 17 found files.
+
+The revised *same* discovery tool now additionally reports **only
+aggregates** for all parsed reports: UTC start date counts,
+allowlisted import mode counts (`rehearsal`, `validation`,
+`final`, `OTHER`) and a binary target class
+(`REHEARSAL`, `OTHER`). No additional row-level or
+non-rehearsal report SHA, path, target database name,
+runtime-env setting or secret is printed. It verifies counts
+against the existing found/selected population and rejects
+unrecognized top-level fields before returning any remote payload.
+New negative tests reject injected secret fields and fabricated
+inventory partitions.
+
+If the global day counts show 09/09 but the 9 rehearsal receipts
+do not, inspect *only* an independently justified run mode and
+approved metadata in a subsequent focused evidence pass; do not
+assume the day report wrote the live rehearsal owners.
+If the day is absent across all 17, the allowed roots and
+retention period remain incomplete (not a negative proof).
+
+Latest **verified** QA remains 222 PASS at `a1ca91f...`;
+the regex warning fix and unfiltered inventory extension
+are **unverified on WSL** until another combined focused QA.
+No DB access is needed for this inventory extension beyond the
+same read-only SSH listing. No migration authorization follows.

@@ -252,3 +252,35 @@ def test_candidate_review_is_never_a_migration_or_database_module():
                       "create_engine(", "Session(", "gcloud",
                       "INSERT INTO","UPDATE inspection","DELETE FROM"):
         assert forbidden not in source
+
+
+def test_private_outputs_created_once_with_0600_and_preserve_inputs(
+        monkeypatch, tmp_path):
+    manifest, receipt, verification = fixture(monkeypatch)
+    tmp_path.chmod(0o700)
+    manifest_path = tmp_path/"manifest.json"
+    receipt_path = tmp_path/"receipt.json"
+    baseline_path = tmp_path/"baseline.json"
+    output_path = tmp_path/"candidate-private.json"
+    summary_path = tmp_path/"candidate-aggregate.json"
+    for path,value in ((manifest_path,manifest),
+                       (receipt_path,receipt),
+                       (baseline_path,{"readonly":True})):
+        path.write_text(json.dumps(value))
+        path.chmod(0o600)
+    original = (manifest_path.read_bytes(),receipt_path.read_bytes())
+    monkeypatch.setattr(review,"verify_private_dossier",
+                        lambda *args: verification)
+    aggregate = review.create_candidate_review(
+        manifest_path,receipt_path,baseline_path,output_path,summary_path)
+    assert aggregate["candidate_count"] == 3
+    assert aggregate["approved_count"] == 0
+    assert aggregate["migration_authorized"] is False
+    assert stat.S_IMODE(output_path.stat().st_mode) == 0o600
+    assert stat.S_IMODE(summary_path.stat().st_mode) == 0o600
+    assert (manifest_path.read_bytes(),receipt_path.read_bytes()) == original
+    assert _hash(json.loads(output_path.read_text())) == (
+        aggregate["private_review_sha256"])
+    with pytest.raises(DossierIntegrityError,match="PRIVATE_OUTPUT"):
+        review.create_candidate_review(
+            manifest_path,receipt_path,baseline_path,output_path,summary_path)

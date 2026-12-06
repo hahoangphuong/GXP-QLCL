@@ -87,7 +87,7 @@ def validate_result(result):
         _guard(type(row) is dict and set(row) == fields, "FIELDS")
         for key in ("started_at_utc", "completed_at_utc"):
             _guard(row[key] is None or _date(row[key]), "TIMESTAMP")
-        _guard(row["deployment_git_sha"] is None
+        _guard(row["deployment_git_sha"] in (None, "")
                or _sha(row["deployment_git_sha"]), "COMMIT")
         _guard(row["snapshot_sha256"] is None
                or bool(re.fullmatch("[a-f0-9]{64}", row["snapshot_sha256"])),

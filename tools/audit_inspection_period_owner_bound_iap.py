@@ -138,17 +138,30 @@ def _canonical_sha256(value):
     ).encode("utf-8")).hexdigest()
 
 
-def verify_expected_candidate_digest(summary, expected):
-    """A drift gate; NEVER authorization to migrate."""
+def verify_expected_evidence_digest(summary, expected, field):
+    """An exact read-only drift gate, never a migration approval."""
+    allowed = {
+        "candidate_evidence_sha256": "CANDIDATE",
+        "owner_evidence_sha256": "OWNER",
+        "all_plan_evidence_sha256": "ALL_PLAN",
+    }
+    if field not in allowed:
+        raise ValueError("unsupported digest field")
     if not isinstance(expected, str) or len(expected) != 64:
         raise ValueError("expected digest must be exactly 64 hex characters")
     try:
         int(expected, 16)
     except ValueError as exc:
         raise ValueError("expected digest is not hexadecimal") from exc
-    if summary["candidate_evidence_sha256"] != expected.lower():
-        raise RuntimeError("BLOCKED=CANDIDATE_EVIDENCE_DRIFT")
+    if summary[field] != expected.lower():
+        raise RuntimeError("BLOCKED=" + allowed[field] + "_EVIDENCE_DRIFT")
     return True
+
+
+def verify_expected_candidate_digest(summary, expected):
+    """Backward-compatible candidate drift gate."""
+    return verify_expected_evidence_digest(
+        summary, expected, "candidate_evidence_sha256")
 
 
 def candidate_summary(source_rows, payload):
@@ -302,7 +315,15 @@ def main():
     parser.add_argument("--snapshot", type=Path, required=True)
     parser.add_argument(
         "--expect-candidate-evidence-sha256",
-        help="Optional exact known digest; fail closed if candidate evidence drifted.",
+        help="Optional exact known candidate digest; fail closed on drift.",
+    )
+    parser.add_argument(
+        "--expect-owner-evidence-sha256",
+        help="Optional exact known full owner projection digest; fail closed on drift.",
+    )
+    parser.add_argument(
+        "--expect-all-plan-evidence-sha256",
+        help="Optional exact known 1533-row planner digest; fail closed on drift.",
     )
     args = parser.parse_args()
     snapshot = load_audited_snapshot_json(
@@ -311,10 +332,16 @@ def main():
     )
     summary = candidate_summary(snapshot["legacy_rows"], fetch_owner_tables_via_iap())
     summary["snapshot_sha256"] = snapshot["file_integrity_sha256"]
-    if args.expect_candidate_evidence_sha256 is not None:
-        verify_expected_candidate_digest(
-            summary, args.expect_candidate_evidence_sha256)
-        summary["candidate_drift_check"] = "MATCHED"
+    expected = (
+        (args.expect_candidate_evidence_sha256, "candidate_evidence_sha256"),
+        (args.expect_owner_evidence_sha256, "owner_evidence_sha256"),
+        (args.expect_all_plan_evidence_sha256, "all_plan_evidence_sha256"),
+    )
+    for digest, field in expected:
+        if digest is not None:
+            verify_expected_evidence_digest(summary, digest, field)
+    summary["verified_evidence_digests"] = [
+        field for digest, field in expected if digest is not None]
     print(json.dumps(summary, sort_keys=True, ensure_ascii=False, indent=2))
 
 

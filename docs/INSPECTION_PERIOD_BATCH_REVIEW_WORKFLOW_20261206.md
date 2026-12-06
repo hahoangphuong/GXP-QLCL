@@ -227,3 +227,40 @@ against the new register before commit.
 **Batch XXXI is not yet verified on WSL.** The last
 independently verified QA remains 310 PASS. No merge
 or deploy was performed.
+
+
+### Batch XXXI — full-cohort offline worksheet preparation option
+
+The exact, pinned corpus contains 120 `OTHER_START` and
+772 `END_AS_START` cases. One approved **preparation-only**
+operator pass can create:
+
+- `OTHER_START`: preserve the previously prepared first 60,
+  and create the second 60 with `--offset 60`.
+- `END_AS_START`: 12 complete 60-item pages plus a final
+  52-item page (`--offset` 0, 60, ..., 720).
+
+This totals **15 worklists for 892 cases**, all still
+unreviewed. Printing each to a separate private Markdown
+worksheet makes it possible to distribute manual review
+*within authorized internal controls* without exposing
+private source data in the terminal output.
+
+The operator should first run exact-HEAD QA; prepare/print
+only after PASS. Existing files must never be overwritten.
+A worklist that already exists may only be reused when its
+entire canonical content matches the expected independently
+reconstructed selection for the pinned source+register,
+and printable text may only be reused when its full UTF-8
+content matches the renderer output. An incomplete prior
+run should not be handled by deleting private reviewed files.
+All review batches are intentionally based on the current
+empty base register and become stale if any successor
+conclusion register is later committed.
+
+This only schedules work for review; **0 of the 892 cases
+have an independently verified business-date decision**.
+For actual decisions, a qualified reviewer must inspect
+the original documents and supply traceable evidence.
+No SQL, IAP, migration runner, owner correction or
+automatic business interpretation is introduced here.

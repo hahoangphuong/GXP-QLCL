@@ -17,6 +17,7 @@ import sys
 from tools.build_inspection_period_decision_dossier import _hash, _exclusive_private_output
 from tools.verify_inspection_period_decision_dossier import DossierIntegrityError
 
+PINNED_CONFLICT_COUNT = 892
 PINNED_PRIVATE_PACKETS_SHA256 = (
     "16fb59ebf77951032e532ca44adc45559c4b90872192e1d7817427005ab860c0"
 )
@@ -183,7 +184,7 @@ def run(packet_path, summary_path, decisions_path):
            and packet.get("source_snapshot_sha256") ==
            summary.get("source_snapshot_sha256") ==
            PINNED_SOURCE_SNAPSHOT_SHA256
-           and packet.get("conflict_count") == 892,
+           and packet.get("conflict_count") == PINNED_CONFLICT_COUNT,
            "PINNED_SOURCE_DRIFT")
     return validate_decisions(packet, summary, decisions)
 
@@ -206,7 +207,7 @@ def initialize_empty(packet_path, summary_path, output_path):
            packets.get("source_snapshot_sha256") ==
            summary.get("source_snapshot_sha256") ==
            PINNED_SOURCE_SNAPSHOT_SHA256 and
-           packets.get("conflict_count") == 892,
+           packets.get("conflict_count") == PINNED_CONFLICT_COUNT,
            "PINNED_SOURCE_DRIFT")
     blank = {
         "schema_version": "gxp-inspection-period-private-human-adjudications/v1",

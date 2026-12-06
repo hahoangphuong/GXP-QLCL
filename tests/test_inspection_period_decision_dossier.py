@@ -192,3 +192,17 @@ def test_review_output_cannot_be_used_as_migration_approval():
         "PENDING_HUMAN_APPROVAL", "DO_NOT_MIGRATE"
     ) for record in manifest["records"])
     assert receipt["migration_performed"] is False
+
+
+def test_review_output_rejects_world_readable_folder_before_any_iap(
+        monkeypatch, tmp_path):
+    open_dir = tmp_path / "public"
+    open_dir.mkdir(mode=0o755)
+    open_dir.chmod(0o755)
+    monkeypatch.setattr(dossier, "fetch_owner_tables_via_iap",
+                        lambda: pytest.fail("IAP MUST NOT BE CALLED"))
+    with pytest.raises(RuntimeError, match="REVIEW_DIRECTORY_NOT_PRIVATE"):
+        dossier.generate_review_dossier(
+            tmp_path / "no_source", tmp_path / "no_baseline",
+            open_dir / "private.json", open_dir / "receipt.json")
+    assert not list(open_dir.iterdir())

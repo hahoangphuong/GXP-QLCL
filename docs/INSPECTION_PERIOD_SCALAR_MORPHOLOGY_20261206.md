@@ -380,3 +380,42 @@ server endpoint may be refused. These changes are **not yet WSL tested**.
 The disposable DB fixture is isolated from the authoritative
 rehearsal: explicit opt-in, exact `gxp_qlcl_test` name, random test
 schema, cleanup, no production or rehearsal migration.
+
+
+## Batch XI — owner write admission and transaction false-positive hardening
+
+The last user WSL result confirmed **83/83 offline tests PASS** at
+`0a98f96305eaee8a864949ca15d5e7442f29ed8e`; optional real
+PostgreSQL tests remain NOT_RUN.
+
+Review of the materializer identified two owner-layer defects, now
+fixed in code **pending another WSL test**:
+
+1. The source-bound planner accepts `LegacyIdMap`-only Case identity
+   even when `case.legacy_inspection_id` is NULL. The materializer
+   previously rejected this same valid candidate. It now allows a
+   NULL direct legacy ID **only when the exact CASE LegacyIdMap
+   mapping is successfully locked**; a wrong direct ID or missing
+   mapping fails closed.
+2. `_locked_case_projection` performs database locks but its ORM
+   object values may be stale in a preloaded SQLAlchemy Session.
+   The materializer now reads Case and Outcome with
+   `populate_existing=True` and checks exact scalar/state under
+   their row locks. For the `ALREADY_MATCHES` idempotent path, it
+   checks the freshly loaded persisted segment ordinals and dates
+   rather than trusting only the cached projection.
+   Changes after approval within the same candidate status remain
+   rejected.
+
+The disposable PostgreSQL fixture had a related transaction-ownership
+risk: `Session.close()` can rollback a Connection-owned transaction
+begun by the Session. Synthetic fixture seed writes now
+`conn.commit()` **before closing** the seeding Session. Offline
+SQLAlchemy transaction tests demonstrate both the positive
+commit-before-close and negative close-before-commit behavior.
+
+New regression tests cover valid and invalid lineage-only identity,
+fresh scalar and state drift, re-associated Case, and stale idempotent
+segment evidence. These are not a rehearsal migration authorization.
+The full PostgreSQL test still requires a separate local disposable DB
+and has not been reported passing on WSL.

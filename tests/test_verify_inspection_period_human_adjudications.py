@@ -191,10 +191,41 @@ def test_private_permissions_enforced(tmp_path):
     file = tmp_path / "private.json"
     file.write_text("{}")
     file.chmod(0o600)
+    # pytest's tmp_path is often private (0700) already. Explicitly
+    # establish an unsafe mode instead of relying on fixture defaults.
+    tmp_path.chmod(0o755)
     with pytest.raises(DossierIntegrityError, match="PRIVATE_INPUT"):
         audit._private(file)
     tmp_path.chmod(0o700)
     audit._private(file)
+
+
+def test_private_permissions_rejects_group_readable_file(tmp_path):
+    tmp_path.chmod(0o700)
+    file = tmp_path / "private.json"
+    file.write_text("{}")
+    file.chmod(0o640)
+    with pytest.raises(DossierIntegrityError, match="PRIVATE_INPUT"):
+        audit._private(file)
+    file.chmod(0o600)
+    audit._private(file)
+
+
+def test_private_permissions_rejects_symlink(tmp_path):
+    tmp_path.chmod(0o700)
+    file = tmp_path / "private.json"
+    file.write_text("{}")
+    file.chmod(0o600)
+    linked = tmp_path / "linked.json"
+    linked.symlink_to(file)
+    with pytest.raises(DossierIntegrityError, match="PRIVATE_INPUT"):
+        audit._private(linked)
+
+
+def test_private_permissions_rejects_nonexistent_file(tmp_path):
+    tmp_path.chmod(0o700)
+    with pytest.raises(DossierIntegrityError, match="PRIVATE_INPUT"):
+        audit._private(tmp_path / "missing.json")
 
 
 def test_cli_errors_redacted(monkeypatch, capsys):

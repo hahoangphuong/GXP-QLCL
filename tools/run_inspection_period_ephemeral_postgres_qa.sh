@@ -56,7 +56,12 @@ cleanup() {
   local status="$?"
   trap - EXIT
   if [[ "$PG_STARTED" == 1 ]]; then
-    "$PG_CTL" -D "$TMP/data" -m immediate -w stop >/dev/null 2>&1 || true
+    # Do not delete data files if the server refuses to stop: leave the
+    # private cluster on disk for safe manual recovery instead.
+    if ! "$PG_CTL" -D "$TMP/data" -m immediate -w stop >/dev/null 2>&1; then
+      echo "BLOCKED=EPHEMERAL_POSTGRES_STOP_FAILED; retained private data at $TMP" >&2
+      exit 2
+    fi
   fi
   rm -rf -- "$TMP"
   exit "$status"

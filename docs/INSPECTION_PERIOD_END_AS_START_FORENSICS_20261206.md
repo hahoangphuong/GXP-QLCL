@@ -68,3 +68,34 @@ phân bố thực tế theo năm hoặc thời lượng. Không suy đoán giá 
 
 Toàn bộ 772/120/6/109 vẫn `DO_NOT_MIGRATE`.
 PR #754 và #752 vẫn Draft; không ghi rehearsal/production.
+
+
+## Batch XXI — fail-closed bugfix after WSL regression failure
+
+User's exact-head WSL run at `8b9699cac4a891fafbdd6797c58ec153b4933562`
+returned **170 passed, 1 failed**; forensic report was NOT generated.
+The failed negative regression:
+`test_forensic_input_drift_fail_closed[manifest_hash-FORENSIC_MANIFEST_HASH_DRIFT]`.
+The fixture changed `queue.source_manifest_sha256` and recomputed
+`summary.private_triage_sha256`. The previous analyzer only compared
+queue/summary to a receipt field, without an independent manifest
+anchor. Two self-consistent altered fields therefore bypassed the
+negative test. This is a verification-boundary defect, not a source
+or importer root-cause finding.
+
+The fix enforces two separate gates **before** any aggregate report
+is written: (1) hash the actual previously verified private manifest
+and require it equal the receipt and queue/summary source identity;
+(2) deterministically rebuild the entire expected blocked review
+queue and summary from that independently verified manifest using
+`build_triage_queue` and compare their canonical digests to the
+supplied queue/summary. An attacker cannot change a visit, scalar,
+status, ID, or source hash and merely recompute dependent queue hashes.
+
+New tests preserve the original failing negative case and include
+a combined forged queue+summary with rehashed totals, negative
+owner-date tampering, private file output and no-overwrite checks.
+This bundle is **pending exact-HEAD WSL focused regression and one
+offline forensic generation**. Historical source, queue and manifest
+files remain unchanged on WSL; no IAP, database write, or migration
+authorization is permitted.

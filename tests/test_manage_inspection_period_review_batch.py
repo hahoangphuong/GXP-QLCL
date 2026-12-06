@@ -225,3 +225,63 @@ def test_cli_suppresses_raw_private_errors(monkeypatch, capsys):
         batch.main()
     assert failure.value.code == 2
     assert "PRIVATE_DATA_PAYLOAD" not in capsys.readouterr().err
+
+
+def test_paged_review_batch_is_disjoint_and_legacy_batch_is_unchanged(monkeypatch):
+    p,s,r = fixtures()
+    pinned(monkeypatch,p)
+    first = batch.build_batch(p,r,"OTHER_START",2)
+    second = batch.build_batch(p,r,"OTHER_START",2,offset=2)
+    assert first["schema_version"].endswith("/v1")
+    assert "offset" not in first
+    assert second["schema_version"].endswith("/v2")
+    assert second["offset"] == 2
+    assert [x["legacy_inspection_id"] for x in first["review_candidates"]] == [1,2]
+    assert [x["legacy_inspection_id"] for x in second["review_candidates"]] == [3,4]
+    assert second["remaining_in_group_after_selection"] == 0
+    second["completed_entries"] = [one_entry(p["cases"][2])]
+    updated = batch.validate_batch_for_commit(second,p,r)
+    assert [x["legacy_inspection_id"] for x in updated["entries"]] == [3]
+    assert batch.build_batch(p,r,"OTHER_START",2) == first
+
+
+@pytest.mark.parametrize("offset",[-1, True, 1.5, "60", 893])
+def test_offset_rejects_unsafe_type_and_bounds(monkeypatch,offset):
+    p,s,r = fixtures()
+    pinned(monkeypatch,p)
+    with pytest.raises(DossierIntegrityError,match="BATCH_OFFSET"):
+        batch.build_batch(p,r,"OTHER_START",2,offset)
+
+
+def test_offset_tampering_cannot_skip_or_inject_selected_case(monkeypatch):
+    p,s,r = fixtures()
+    pinned(monkeypatch,p)
+    prepared = batch.build_batch(p,r,"OTHER_START",2,offset=2)
+    prepared["completed_entries"] = [one_entry(p["cases"][2])]
+    for change in ("offset","schema","selection","count"):
+        modified = copy.deepcopy(prepared)
+        if change == "offset":
+            modified["offset"] = 1
+        elif change == "schema":
+            modified["schema_version"] = "gxp-inspection-period-private-batch/v1"
+        elif change == "selection":
+            modified["review_candidates"][0]["legacy_inspection_id"] = 1
+        else:
+            modified["remaining_in_group_after_selection"] = 55
+        with pytest.raises(DossierIntegrityError):
+            batch.validate_batch_for_commit(modified,p,r)
+
+
+def test_old_batch_survives_extended_paging_implementation(monkeypatch):
+    p,s,r = fixtures()
+    pinned(monkeypatch,p)
+    historical = batch.build_batch(p,r,"OTHER_START",3)
+    assert set(historical) == {
+        "schema_version", "source_private_packets_sha256",
+        "base_register_sha256", "review_group","limit",
+        "selected_count","remaining_in_group_after_selection",
+        "review_candidates","completed_entries",
+        "migration_authorized","auto_resolved"}
+    historical["completed_entries"] = [one_entry(p["cases"][0])]
+    out = batch.validate_batch_for_commit(historical,p,r)
+    assert len(out["entries"]) == 1

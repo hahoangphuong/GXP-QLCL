@@ -107,3 +107,45 @@ or `--apply` switch; it cannot write owners, perform migration,
 approve cases, or modify the existing private manifest.
 All 1,007 remain `DO_NOT_MIGRATE`, 526 remain pending human
 approval, and PR #754/#752 remain Draft.
+
+
+## Verified WSL result — 06/12/2026
+
+The operator executed Batch XXVIII at exact commit
+`96be2353757e418275074a7fe724ac530dfadbe6`.
+
+- **259/259 focused offline regression tests PASS**, 0 FAIL,
+  in 4.36 s.
+- The private scalar decision packet and aggregate summary were
+  created successfully against the same pinned evidence.
+- **892/892** scalar-conflict records accounted for:
+  **772** `END_AS_START:BBKT_EQUALS_SOURCE_END` and
+  **120** `OTHER_START:BBKT_OTHER_PARSEABLE`.
+- The historical expression matched **892/892** observed
+  scalar starts. This is strong historical-source-code
+  compatibility, **not verified causal execution**, and
+  is not a decision on the correct business dates.
+- The summary's canonical private packet digest is
+  `16fb59ebf77951032e532ca44adc45559c4b90872192e1d7817427005ab860c0`.
+  Source manifest digest is
+  `0a9254b4716d3c6162f922a6ab59be21d087cddb383e053c278ebb856fdd3363`.
+  Snapshot digest is
+  `234498b1f74d811ef0fb6f39a71af42919cdd440cad9e53d82c287d526588666`.
+- WSL offline QA receipt:
+  `/home/phuong/gxp-qa-receipts/inspection-period/96be2353757e-focused-vV7fghfX/receipt.json`.
+
+Confirmed output flags: `reviewed_count=0`,
+`business_dates_adjudicated=false`,
+`historical_import_execution_confirmed=false`,
+`migration_authorized=false`, `database_mutated=false`.
+
+All 1,007 blocked cases remain `DO_NOT_MIGRATE`.
+The 526 separate candidates await human approval. No
+rehearsal/production write was carried out, and PR #754
+and #752 remain Draft.
+
+**Next milestone:** authority review of contemporaneous
+visit-date documentary evidence and explicit one-case
+adjudications, rather than treating old-expression matches
+as authorization to rewrite scalar dates. Preserve source,
+observed owner and review decision as separate records.

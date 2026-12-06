@@ -78,6 +78,15 @@ def plan_segments(legacy_rows, canonical_cases):
             continue
         outcome = outcomes[0]
         rec["outcome_id"] = str(outcome["id"])
+        # These are evidence from the exact owner-bound preview, not inferred
+        # from the source. They must remain unchanged at the future write gate.
+        raw_start, raw_end = outcome.get("inspected_on"), outcome.get("inspected_to_on")
+        observed_start, observed_end = _date(raw_start), _date(raw_end)
+        rec["observed_scalar_start"] = (
+            observed_start.isoformat() if observed_start is not None else None)
+        rec["observed_scalar_end"] = (
+            observed_end.isoformat() if observed_end is not None else None)
+        rec["observed_period_state"] = outcome.get("inspection_period_state")
         current = outcome.get("inspection_period_segments") or []
         actual = []
         for item in current:

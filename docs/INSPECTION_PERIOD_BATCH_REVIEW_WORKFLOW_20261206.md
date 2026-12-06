@@ -141,3 +141,89 @@ Exact-head WSL qualification at `be2008f6d827727a81c0c05da075b0c2d72e3ab6`:
 The other 60 `OTHER_START` cases may be prepared independently as another immutable, separate private batch only if needed; however doing so **does not increase adjudicated case counts**. The remaining 772 `END_AS_START` cases are also blocked and await source-document review.
 
 This documentation-only update does not modify the tool or tests and needs no repeat WSL QA. No database write, migration, merge or deploy occurred. PR #754/#752 remain Draft.
+
+
+## Batch XXXI — paginated remaining 60 cases and private human-readable review sheet
+
+The exact-head WSL report for Batch XXX verified **310/310 PASS**
+at `be2008f6d827727a81c0c05da075b0c2d72e3ab6`
+and already prepared a private first 60-case `OTHER_START`
+worklist at `review-batch-other-start-01.json`. That **did not**
+record any human conclusions.
+
+An operational gap was identified: with the register still
+empty, the earlier `prepare` implementation always selected
+the first 60 items again and could not generate a disjoint
+second 60-case worklist. Batch XXXI adds an explicit
+`--offset` to `prepare` and validates its type and bounds
+for the group. With `--offset 60` and `--limit 60`,
+the remaining 60 `OTHER_START` cases can be prepared
+without modifying the existing first worklist or empty
+register. Nonzero-offset files use the v2 batch schema;
+existing v1 batch JSON files remain valid and their
+SHA-256 content is unchanged.
+
+**Important:** the offset applies to the set of still
+unreviewed cases in the **exact pinned base register**.
+If any review conclusions are later appended, the base
+register digest changes: old prepared batches become stale
+for commit, and they must be regenerated against the
+new register. An offset does not authorize reviewed cases
+or automatically advance the work queue.
+
+Batch XXXI also introduces
+`tools/render_inspection_period_review_batch.py`.
+It verifies the pinned original 892-case packet,
+the current register and the exact batch selection,
+then creates a new private **UTF-8 Markdown** sheet
+at permission 0600. The sheet is readable/printable,
+shows source start/end, observed scalar, parsed
+`B. bản` date in **dd/mm/yyyy**, Case/Outcome IDs,
+and blank prompts for documentary references,
+reviewer decision and review date. It **does not
+populate** `completed_entries` or create any
+review conclusion. No private fields or dates appear
+in stdout; only aggregate counts and SHA digests are
+printed. Never upload/commit or share these sheets.
+
+### WSL read-only execution after combined focused QA
+
+Keep the existing first batch intact. Prepare the second
+`OTHER_START` batch and render both as private sheets:
+
+```bash
+OUT="$HOME/gxp-inspection-review.Q9haysrw"
+python -B -m tools.manage_inspection_period_review_batch \
+  --operation prepare \
+  --private-packets "$OUT/scalar-decision-packets.json" \
+  --packet-summary "$OUT/scalar-decision-summary.json" \
+  --human-decisions "$OUT/human-adjudications.json" \
+  --review-batch "$OUT/review-batch-other-start-02.json" \
+  --group OTHER_START --limit 60 --offset 60
+
+for N in 01 02; do
+  python -B -m tools.render_inspection_period_review_batch \
+    --private-packets "$OUT/scalar-decision-packets.json" \
+    --packet-summary "$OUT/scalar-decision-summary.json" \
+    --human-decisions "$OUT/human-adjudications.json" \
+    --review-batch "$OUT/review-batch-other-start-$N.json" \
+    --output "$OUT/review-sheet-other-start-$N.md"
+done
+```
+
+**These commands only prepare 60 + 60 review documents.**
+They do not read or validate original inspection minutes,
+approve any inspection date, append a human conclusion,
+write to the database, authorize a migration or change
+either Draft PR. A qualified reviewer must examine
+each original documentary source separately and manually
+enter evidence-backed conclusions into the private batch
+JSON to allow a later distinct validation-and-successor
+register action. The first and second batches are
+distinct but based on the *same empty register*; if
+either one is committed, the other must be regenerated
+against the new register before commit.
+
+**Batch XXXI is not yet verified on WSL.** The last
+independently verified QA remains 310 PASS. No merge
+or deploy was performed.

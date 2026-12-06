@@ -7,8 +7,8 @@ export PYTHONDONTWRITEBYTECODE=1
 
 MODE="${1:-focused}"
 EXPECTED_SHA="${2:-}"
-if [[ ! "$MODE" =~ ^(focused|full)$ || ! "$EXPECTED_SHA" =~ ^[0-9a-f]{40}$ ]]; then
-  echo "Usage: bash tools/local_inspection_period_qa.sh focused|full EXPECTED_40_HEX_COMMIT_SHA" >&2
+if [[ ! "$MODE" =~ ^(focused|postgres|full)$ || ! "$EXPECTED_SHA" =~ ^[0-9a-f]{40}$ ]]; then
+  echo "Usage: bash tools/local_inspection_period_qa.sh focused|postgres|full EXPECTED_40_HEX_COMMIT_SHA" >&2
   exit 2
 fi
 
@@ -53,6 +53,27 @@ TEST_ARGS=(
   tests/test_audit_inspection_period_scalar_morphology.py
   tests/test_audit_inspection_period_owner_bound_iap.py
 )
+if [[ "$MODE" == "postgres" ]]; then
+  if [[ "${GXP_QA_DISPOSABLE_POSTGRES:-}" != "YES_DISPOSABLE_ONLY" ]]; then
+    echo "BLOCKED=POSTGRES_SUITE_REQUIRES_DISPOSABLE_OPT_IN" >&2
+    exit 2
+  fi
+  "$PYTHON" -B - <<'PY'
+import os
+from sqlalchemy.engine import make_url
+raw = os.environ.get("DATABASE_URL", "")
+if not raw:
+    raise SystemExit("BLOCKED=DATABASE_URL_REQUIRED")
+url = make_url(raw)
+if (not url.drivername.startswith("postgresql")
+        or url.database != "gxp_qlcl_test"
+        or url.host not in {"127.0.0.1", "localhost"}):
+    raise SystemExit("BLOCKED=NOT_LOCAL_DISPOSABLE_POSTGRES")
+print("DISPOSABLE_DB=localhost/gxp_qlcl_test")
+PY
+  TEST_ARGS=(tests/test_inspection_period_disposable_postgres.py)
+fi
+
 if [[ "$MODE" == "full" ]]; then
   if [[ "${GXP_QA_DISPOSABLE_POSTGRES:-}" != "YES_DISPOSABLE_ONLY" ]]; then
     echo "BLOCKED=FULL_SUITE_REQUIRES_EXPLICIT_DISPOSABLE_POSTGRES" >&2
@@ -105,7 +126,7 @@ result = {
     "pytest_exit_code": int(os.environ["GXP_QA_EXIT"]),
     "passed_count_observed": passed[-1] if passed else None,
     "pytest_log_sha256": hashlib.sha256(data).hexdigest(),
-    "postgres_integration_verified": False,
+    "postgres_integration_verified": (os.environ["GXP_QA_MODE"] == "postgres" and int(os.environ["GXP_QA_EXIT"]) == 0),
     "source_snapshot_verified": False,
     "github_required_checks_replaced": False,
 }

@@ -102,6 +102,17 @@ def materialize_approved_periods(
                 continue
             if current["status"] != previous["status"] or current["status"] not in _CANDIDATES:
                 raise PeriodMaterializationConflict("candidate changed since approved plan")
+            # Both NULL and source-start-only are classified as the same
+            # candidate. Without comparing the actual persisted scalar
+            # evidence, a concurrent edit could silently pass the status gate.
+            evidence_fields = (
+                "observed_scalar_start", "observed_scalar_end",
+                "observed_period_state",
+            )
+            if any(field not in previous for field in evidence_fields):
+                raise PeriodMaterializationConflict("approved scalar evidence missing")
+            if any(current.get(field) != previous[field] for field in evidence_fields):
+                raise PeriodMaterializationConflict("approved scalar evidence drifted")
             case = session.scalar(
                 select(Case).where(Case.id == current["case_id"]).with_for_update()
                 .execution_options(populate_existing=True)

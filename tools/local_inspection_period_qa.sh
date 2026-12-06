@@ -52,6 +52,7 @@ TEST_ARGS=(
   tests/test_materialize_inspection_period_segments.py
   tests/test_audit_inspection_period_scalar_morphology.py
   tests/test_audit_inspection_period_owner_bound_iap.py
+  tests/test_inspection_period_disposable_postgres_guard.py
 )
 if [[ "$MODE" == "postgres" ]]; then
   if [[ "${GXP_QA_DISPOSABLE_POSTGRES:-}" != "YES_DISPOSABLE_ONLY" ]]; then

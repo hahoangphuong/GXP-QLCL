@@ -59,6 +59,7 @@ TEST_ARGS=(
   tests/test_inspection_period_decision_dossier.py
   tests/test_verify_inspection_period_decision_dossier.py
   tests/test_inspection_period_blocked_review_queue.py
+  tests/test_analyze_inspection_period_end_as_start.py
 )
 if [[ "$MODE" == "postgres" ]]; then
   if [[ "${GXP_QA_DISPOSABLE_POSTGRES:-}" != "YES_DISPOSABLE_ONLY" ]]; then

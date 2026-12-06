@@ -12,6 +12,7 @@ from datetime import date
 from ipaddress import ip_address
 import json
 import os
+import sys
 from pathlib import Path
 from uuid import uuid4
 
@@ -280,7 +281,18 @@ def main():
     parser.add_argument("--snapshot", type=Path, required=True)
     parser.add_argument("--baseline", type=Path, required=True)
     args = parser.parse_args()
-    print(json.dumps(shadow_replay(args.snapshot, args.baseline), sort_keys=True, indent=2))
+    try:
+        receipt = shadow_replay(args.snapshot, args.baseline)
+    except Exception as exc:
+        # SQLAlchemy errors can embed owner IDs/source dates in parameters.
+        # Keep CLI diagnostics classification-only, never echo raw exceptions.
+        safe = str(exc)
+        if isinstance(exc, RuntimeError) and safe.startswith("BLOCKED="):
+            print(safe, file=sys.stderr)
+        else:
+            print("BLOCKED=SHADOW_REPLAY_FAILED:" + type(exc).__name__, file=sys.stderr)
+        raise SystemExit(2) from None
+    print(json.dumps(receipt, sort_keys=True, indent=2))
 
 
 if __name__ == "__main__":

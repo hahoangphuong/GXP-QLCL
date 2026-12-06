@@ -1,0 +1,111 @@
+"""Contract tests for read-only IAP owner reconciliation."""
+from types import SimpleNamespace
+
+import pytest
+
+from tools import audit_inspection_period_owner_bound_iap as audit
+
+
+def _source(legacy_id, dates):
+    return {"__source_ktra": {"ID": str(legacy_id), "Ngày K.tra": dates}}
+
+
+def _owner(legacy_id=41, state=None, start="2011-10-20", end=None):
+    return {
+        "cases": [{"id": "case-41", "legacy_inspection_id": legacy_id}],
+        "mappings": [{
+            "entity_type": "CASE", "legacy_id": str(legacy_id),
+            "target_table": "case", "target_entity_id": "case-41",
+        }],
+        "outcomes": [{
+            "id": "outcome-41", "case_id": "case-41",
+            "inspected_on": start, "inspected_to_on": end,
+            "inspection_period_state": state,
+        }],
+        "segments": [],
+    }
+
+
+def test_owner_bound_known_period_from_legacy_map_and_scalar():
+    payload = _owner()
+    payload["cases"][0]["legacy_inspection_id"] = None
+    report = audit.candidate_summary([_source(41, "20-21/10/2011")], payload)
+    assert report["statuses"] == {"CANDIDATE_SINGLE_SOURCE_VERIFIED": 1}
+    assert report["candidate_single_ids"] == [41]
+    assert report["candidate_multi_ids"] == []
+    assert report["write_authorized"] is False
+    assert report["database_mutated"] is False
+
+
+def test_identity_conflict_fail_closed_when_legacy_map_points_elsewhere():
+    payload = _owner()
+    payload["cases"].append({"id": "case-other", "legacy_inspection_id": None})
+    payload["mappings"][0]["target_entity_id"] = "case-other"
+    report = audit.candidate_summary([_source(41, "20-21/10/2011")], payload)
+    assert report["statuses"] == {"BLOCKED_CASE_IDENTITY": 1}
+    assert report["candidate_single_ids"] == []
+
+
+def test_scalar_end_as_start_is_blocked_and_not_approved():
+    payload = _owner(start="2011-10-21")
+    result = audit.candidate_summary([_source(41, "20-21/10/2011")], payload)
+    assert result["statuses"] == {"CONFLICT_SCALAR_DATE": 1}
+    assert result["candidate_single_ids"] == []
+    assert result["write_authorized"] is False
+
+
+def test_missing_source_known_blocks_and_unknown_source_blocks():
+    result = audit.candidate_summary(
+        [_source(41, "20-21/10/2011"), _source(42, "")],
+        _owner(legacy_id=41),
+    )
+    assert result["statuses"] == {
+        "BLOCKED_CASE_IDENTITY": 1 if False else 0,
+    } if False else {
+        "CANDIDATE_SINGLE_SOURCE_VERIFIED": 1,
+        "BLOCKED_SOURCE_UNRESOLVED": 1,
+    }
+
+
+@pytest.mark.parametrize("malformed", [
+    {"cases": [], "mappings": [], "outcomes": []},
+    {"cases": {}, "mappings": [], "outcomes": [], "segments": []},
+])
+def test_projection_shape_fail_closed(malformed):
+    with pytest.raises(ValueError):
+        audit.owner_projection(malformed)
+
+
+def test_orphan_mapping_and_orphan_outcome_fail_closed():
+    payload = _owner()
+    payload["mappings"][0]["target_entity_id"] = "missing-case"
+    with pytest.raises(ValueError, match="orphan"):
+        audit.owner_projection(payload)
+
+    payload = _owner()
+    payload["outcomes"][0]["case_id"] = "missing-case"
+    with pytest.raises(ValueError, match="orphan"):
+        audit.owner_projection(payload)
+
+
+def test_read_only_iap_command_contract_and_fail_closed(monkeypatch):
+    calls = []
+    payload = _owner()
+
+    def fake_run(cmd, **kwargs):
+        calls.append((cmd, kwargs))
+        return SimpleNamespace(returncode=0, stderr="",
+            stdout="READ_ONLY_CONFIRMED\n" + __import__("json").dumps(payload) + "\n")
+
+    monkeypatch.setattr(audit.subprocess, "run", fake_run)
+    assert audit.fetch_owner_tables_via_iap() == payload
+    assert len(calls) == 1
+    assert "--tunnel-through-iap" in calls[0][0]
+    assert "BEGIN TRANSACTION READ ONLY" in calls[0][1]["input"]
+
+    def bad_run(cmd, **kwargs):
+        return SimpleNamespace(returncode=0, stderr="", stdout="BLOCKED\n{}\n")
+
+    monkeypatch.setattr(audit.subprocess, "run", bad_run)
+    with pytest.raises(RuntimeError, match="READ ONLY"):
+        audit.fetch_owner_tables_via_iap()

@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import argparse
 from collections import Counter
+from hashlib import sha256
 import json
 from pathlib import Path
 import subprocess
@@ -180,6 +181,25 @@ def candidate_summary(source_rows, payload):
         raise ValueError("planner row count mismatch")
     if len(candidates) != plan["summary"]["segment_insert_candidates"]:
         raise ValueError("planner candidate count mismatch")
+    # Canonical stable candidate fingerprint ties a *specific* read-only
+    # observed owner, visits, scalar and source-owned state together.
+    # It detects changes that preserve the aggregate counts. Neither the
+    # fingerprint nor the candidate status authorizes a database write.
+    evidence = [{
+        "legacy_inspection_id": rec["legacy_inspection_id"],
+        "case_id": rec["case_id"],
+        "outcome_id": rec["outcome_id"],
+        "status": rec["status"],
+        "source_visits": rec["source_visits"],
+        "observed_scalar_start": rec["observed_scalar_start"],
+        "observed_scalar_end": rec["observed_scalar_end"],
+        "observed_period_state": rec["observed_period_state"],
+    } for rec in sorted(candidates, key=lambda r: r["legacy_inspection_id"])]
+    evidence_bytes = json.dumps(
+        evidence, ensure_ascii=False, sort_keys=True,
+        separators=(",", ":"), allow_nan=False,
+    ).encode("utf-8")
+    candidate_evidence_sha256 = sha256(evidence_bytes).hexdigest()
     return {
         "source_rows": len(source_rows),
         "canonical_case_rows": len(canonical),
@@ -194,6 +214,8 @@ def candidate_summary(source_rows, payload):
         },
         "single_candidate_scalar_evidence": dict(sorted(single_evidence.items())),
         "candidate_source_segment_count": expected_segment_count,
+        "candidate_evidence_sha256": candidate_evidence_sha256,
+        "candidate_evidence_schema": "gxp-period-candidate-evidence/v1",
         "candidate_single_count": sum(
             r["status"] == "CANDIDATE_SINGLE_SOURCE_VERIFIED" for r in candidates
         ),

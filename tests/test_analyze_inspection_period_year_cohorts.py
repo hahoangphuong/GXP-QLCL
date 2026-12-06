@@ -78,6 +78,14 @@ def test_year_rate_uses_all_known_single_nonzero_including_candidates():
          "end_as_start": 1, "candidate": 0, "other_blocked": 0,
          "end_as_start_rate_pct": 100.0},
     ]
+    assert result["duration_cohorts"] == [{
+        "elapsed_day_band": "ONE",
+        "known_single_nonzero_source_visits": 4,
+        "end_as_start": 2,
+        "candidate": 1,
+        "other_blocked": 1,
+        "end_as_start_rate_pct": 50.0,
+    }]
     assert result["root_cause_confirmed"] is False
     assert result["migration_authorized"] is False
     assert result["database_mutated"] is False

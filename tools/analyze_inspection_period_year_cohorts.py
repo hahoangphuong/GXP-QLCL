@@ -46,6 +46,7 @@ def cohort_rates(manifest, receipt, queue, summary, verified):
            "QUEUE_SOURCE_DRIFT")
     previous = analyze_end_as_start(queue, summary, receipt, verified)
     rates = defaultdict(Counter)
+    duration_rates = defaultdict(Counter)
     partition = Counter()
     end_ids = set()
     for item in queue["entries"]:
@@ -77,6 +78,11 @@ def cohort_rates(manifest, receipt, queue, summary, verified):
             continue
         year = str(start.year)
         rates[year]["known_single_nonzero_source_visits"] += 1
+        duration = (end - start).days
+        duration_group = ("ONE" if duration == 1 else
+                          "TWO_TO_THREE" if duration <= 3 else
+                          "FOUR_TO_SEVEN" if duration <= 7 else "OVER_SEVEN")
+        duration_rates[duration_group]["known_single_nonzero_source_visits"] += 1
         partition["KNOWN_SINGLE_NONZERO"] += 1
         if legacy in end_ids:
             _guard(row.get("planner_status") == "CONFLICT_SCALAR_DATE"
@@ -84,10 +90,13 @@ def cohort_rates(manifest, receipt, queue, summary, verified):
                    and row.get("decision") == "DO_NOT_MIGRATE",
                    "END_AS_START_STATUS_DRIFT")
             rates[year]["end_as_start"] += 1
+            duration_rates[duration_group]["end_as_start"] += 1
         elif row.get("decision") == "PENDING_HUMAN_APPROVAL":
             rates[year]["candidate"] += 1
+            duration_rates[duration_group]["candidate"] += 1
         else:
             rates[year]["other_blocked"] += 1
+            duration_rates[duration_group]["other_blocked"] += 1
     _guard(len(visited) == receipt["source_rows"]
            and sum(partition.values()) == receipt["source_rows"],
            "POPULATION_INCOMPLETE")
@@ -113,6 +122,25 @@ def cohort_rates(manifest, receipt, queue, summary, verified):
             "other_blocked": counts["other_blocked"],
             "end_as_start_rate_pct": round(100 * end_count / denominator, 2),
         })
+    by_duration = []
+    for group in ("ONE", "TWO_TO_THREE", "FOUR_TO_SEVEN", "OVER_SEVEN"):
+        counts = duration_rates[group]
+        denominator = counts["known_single_nonzero_source_visits"]
+        if denominator == 0:
+            continue
+        _guard(denominator == counts["end_as_start"] + counts["candidate"]
+               + counts["other_blocked"], "DURATION_PARTITION")
+        by_duration.append({
+            "elapsed_day_band": group,
+            "known_single_nonzero_source_visits": denominator,
+            "end_as_start": counts["end_as_start"],
+            "candidate": counts["candidate"],
+            "other_blocked": counts["other_blocked"],
+            "end_as_start_rate_pct": round(
+                100 * counts["end_as_start"] / denominator, 2),
+        })
+    _guard(sum(r["known_single_nonzero_source_visits"] for r in by_duration)
+           == partition["KNOWN_SINGLE_NONZERO"], "DURATION_TOTAL_DRIFT")
     return {
         "schema_version": "gxp-inspection-period-year-cohort-rates/v1",
         "manifest_sha256": receipt["private_manifest_canonical_sha256"],
@@ -123,6 +151,7 @@ def cohort_rates(manifest, receipt, queue, summary, verified):
         "known_single_nonzero_source_visits": partition["KNOWN_SINGLE_NONZERO"],
         "end_as_start_count": previous["end_as_start_count"],
         "year_cohorts": by_year,
+        "duration_cohorts": by_duration,
         "root_cause_confirmed": False,
         "migration_authorized": False,
         "database_mutated": False,

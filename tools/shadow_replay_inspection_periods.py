@@ -269,6 +269,60 @@ def shadow_replay(snapshot_path, baseline_path, *, payload=None):
                         != sorted(tuple(row) for row in baseline_scalar)):
                     raise RuntimeError("BLOCKED=SHADOW_ROLLBACK_FAILED")
                 conn.rollback()
+                # Exercise atomic failure AFTER half of the real candidate
+                # cohort has staged inserts, but before the final case.
+                # This is a deliberately injected error on the disposable
+                # schema only, using the same real source/owner records.
+                from tools import materialize_inspection_period_segments as writer
+                original_locked = writer._locked_case_projection
+                pivot = sorted(ids)[len(ids) // 2]
+
+                def injected_failure(session, legacy_id):
+                    if legacy_id == pivot:
+                        raise writer.PeriodMaterializationConflict(
+                            "injected shadow midway failure"
+                        )
+                    return original_locked(session, legacy_id)
+
+                failure_seen = False
+                staged_before_failure = 0
+                failure_txn = conn.begin()
+                try:
+                    writer._locked_case_projection = injected_failure
+                    try:
+                        with Session(bind=conn, autoflush=False) as session:
+                            writer.materialize_approved_periods(
+                                session,
+                                audited_legacy_rows=snapshot["legacy_rows"],
+                                approved_legacy_ids=ids,
+                                expected_plan=plan,
+                            )
+                    except writer.PeriodMaterializationConflict as exc:
+                        if str(exc) != "injected shadow midway failure":
+                            raise
+                        failure_seen = True
+                        staged_before_failure = conn.scalar(
+                            select(func.count()).select_from(InspectionPeriodSegment)
+                        )
+                    if (not failure_seen or not
+                            0 < staged_before_failure < segment_count):
+                        raise RuntimeError("BLOCKED=SHADOW_FAILURE_INJECTION_NOT_EXERCISED")
+                finally:
+                    writer._locked_case_projection = original_locked
+                    failure_txn.rollback()
+                restored_rows = conn.execute(
+                    select(InspectionOutcome.id, InspectionOutcome.inspected_on,
+                           InspectionOutcome.inspected_to_on,
+                           InspectionOutcome.inspection_period_state)
+                ).all()
+                restored_count = conn.scalar(
+                    select(func.count()).select_from(InspectionPeriodSegment)
+                )
+                if (restored_count != 0 or
+                        sorted(tuple(row) for row in restored_rows)
+                        != sorted(tuple(row) for row in baseline_scalar)):
+                    raise RuntimeError("BLOCKED=SHADOW_MIDWAY_FAILURE_ROLLBACK_DRIFT")
+                conn.rollback()
             finally:
                 if conn.in_transaction():
                     conn.rollback()
@@ -286,6 +340,7 @@ def shadow_replay(snapshot_path, baseline_path, *, payload=None):
         "candidates_verified": len(candidates),
         "segments_verified": segment_count,
         "idempotent_candidates_verified": len(candidates),
+        "midway_failure_rollback": "VERIFIED",
         "disposable_shadow_rollback": "VERIFIED",
         "real_rehearsal_database_mutated": False,
         "migration_authorized": False,

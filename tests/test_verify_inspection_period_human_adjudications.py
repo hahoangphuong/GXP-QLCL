@@ -243,3 +243,31 @@ def test_cli_pins_hash_to_verified_private_cohort(tmp_path):
         f.chmod(0o600)
     with pytest.raises(DossierIntegrityError, match="PINNED_SOURCE_DRIFT"):
         audit.run(a,b,c)
+
+
+def test_empty_register_is_created_exclusively_with_private_permissions(
+        tmp_path, monkeypatch):
+    packets, summary, decisions = fixture()
+    packets["source_manifest_sha256"] = "a" * 64
+    packets["source_snapshot_sha256"] = "b" * 64
+    summary["source_manifest_sha256"] = "a" * 64
+    summary["source_snapshot_sha256"] = "b" * 64
+    summary["private_packets_sha256"] = _hash(packets)
+    monkeypatch.setattr(audit, "PINNED_PRIVATE_PACKETS_SHA256", _hash(packets))
+    monkeypatch.setattr(audit, "PINNED_SOURCE_MANIFEST_SHA256", "a" * 64)
+    monkeypatch.setattr(audit, "PINNED_SOURCE_SNAPSHOT_SHA256", "b" * 64)
+    tmp_path.chmod(0o700)
+    a = tmp_path / "packets.json"
+    b = tmp_path / "summary.json"
+    c = tmp_path / "human.json"
+    for path, value in ((a, packets), (b, summary)):
+        path.write_text(json.dumps(value))
+        path.chmod(0o600)
+    result = audit.initialize_empty(a, b, c)
+    assert result["submitted_review_count"] == 0
+    assert result["unreviewed_count"] == 2
+    assert result["migration_authorized"] is False
+    assert c.stat().st_mode & 0o777 == 0o600
+    assert json.loads(c.read_text())["entries"] == []
+    with pytest.raises(DossierIntegrityError, match="INIT_PRIVATE_OUTPUT"):
+        audit.initialize_empty(a, b, c)

@@ -305,3 +305,36 @@ python -B -m tools.audit_inspection_period_owner_bound_iap \
 A drift mismatch must be investigated against the live owner/source
 rather than weakening/removing the gate or silently refreshing the
 baseline. PR #754 and PR #752 remain Draft.
+
+
+## Batch IX — isolated PostgreSQL transaction test (pending WSL verification)
+
+The baseline at `81e6f7fd0021acb34ffcda6c2008150ce842a001`
+is confirmed by the user's WSL run: **77 PASS**, all three
+SHA-256s MATCHED; no rehearsal writes.
+
+The new opt-in test `tests/test_inspection_period_disposable_postgres.py`
+uses PostgreSQL **only with explicit**
+`GXP_QA_DISPOSABLE_POSTGRES=YES_DISPOSABLE_ONLY`
+and `DATABASE_URL` pointing to localhost/`gxp_qlcl_test`.
+It creates a fresh UUID-named schema, seeds synthetic owners,
+runs the real SQLAlchemy materializer and verifies:
+
+1. Staged one-visit/multi-visit writes disappear on outer ROLLBACK.
+2. Injected failure on second owner rolls back first owner's
+   successfully staged scalar/segment writes.
+3. An explicit commit to the isolated disposable schema alone
+   persists exactly three source-ordered segments for two Cases.
+4. Re-running with the original approved preview is idempotent.
+5. A conflicting third owner remains blocked.
+6. Disposable schema cleanup happens even after failure.
+
+`tools/local_inspection_period_qa.sh postgres EXACT_SHA` uses this
+single test and records PostgreSQL integration success separately from
+the offline focused suite. It is **not** run automatically by
+`focused` and will refuse nonlocal or non-test database URLs.
+
+None of the new PostgreSQL integration code has yet been run on WSL.
+Do not use the user's rehearsal Cloud VM to host this test, do not
+run it against `gxp_legacy_rehearsal` or `gxp_qlcl`, and do not
+treat passing integration tests as authorization to migrate.

@@ -12,7 +12,10 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from backend.app.db.models.phase1 import Case, InspectionOutcome, InspectionPeriodSegment
+from backend.app.db.enums import LegacyEntityType
+from backend.app.db.models.phase1 import (
+    Case, LegacyIdMap, InspectionOutcome, InspectionPeriodSegment,
+)
 from tools.backfill_inspection_outcome_periods import _locked_case_projection
 from tools.plan_inspection_period_segment_reconciliation import plan_segments
 
@@ -95,30 +98,35 @@ def materialize_approved_periods(
             )
             if not same_source:
                 raise PeriodMaterializationConflict("source/owner changed since approved plan")
-            if current["status"] == "ALREADY_MATCHES":
-                # A separate approved writer may have inserted exact same visits;
-                # rerun is idempotent, and does not touch row_version or audit.
-                completed["already_materialized"] += 1
-                continue
-            if current["status"] != previous["status"] or current["status"] not in _CANDIDATES:
+            if current["status"] not in _CANDIDATES | {"ALREADY_MATCHES"}:
                 raise PeriodMaterializationConflict("candidate changed since approved plan")
-            # Both NULL and source-start-only are classified as the same
-            # candidate. Without comparing the actual persisted scalar
-            # evidence, a concurrent edit could silently pass the status gate.
             evidence_fields = (
                 "observed_scalar_start", "observed_scalar_end",
                 "observed_period_state",
             )
             if any(field not in previous for field in evidence_fields):
                 raise PeriodMaterializationConflict("approved scalar evidence missing")
-            if any(current.get(field) != previous[field] for field in evidence_fields):
-                raise PeriodMaterializationConflict("approved scalar evidence drifted")
+            # Refresh the locked ORM owners before trusting persisted values:
+            # a Session identity map may contain data loaded before this call.
             case = session.scalar(
                 select(Case).where(Case.id == current["case_id"]).with_for_update()
                 .execution_options(populate_existing=True)
             )
-            if case is None or case.legacy_inspection_id != legacy_id:
+            if case is None or case.legacy_inspection_id not in (None, legacy_id):
                 raise PeriodMaterializationConflict("Case identity changed during lock")
+            # Historical Cases may be owned exclusively by LegacyIdMap rather
+            # than by the direct nullable legacy_inspection_id column.
+            if case.legacy_inspection_id is None:
+                mapping = session.scalar(
+                    select(LegacyIdMap).where(
+                        LegacyIdMap.entity_type == LegacyEntityType.CASE,
+                        LegacyIdMap.legacy_id == str(legacy_id),
+                        LegacyIdMap.target_table == "case",
+                        LegacyIdMap.target_entity_id == case.id,
+                    ).with_for_update().execution_options(populate_existing=True)
+                )
+                if mapping is None:
+                    raise PeriodMaterializationConflict("Case lineage changed during lock")
             outcome = session.scalar(
                 select(InspectionOutcome).where(
                     InspectionOutcome.id == current["outcome_id"],
@@ -127,12 +135,48 @@ def materialize_approved_periods(
             )
             if outcome is None:
                 raise PeriodMaterializationConflict("Outcome owner changed during lock")
+            # Compare the actual refreshed columns under FOR UPDATE, not just
+            # the earlier planner projection (which may have been cached).
+            actual_start = (
+                outcome.inspected_on.isoformat()
+                if isinstance(outcome.inspected_on, date) else None
+            )
+            actual_end = (
+                outcome.inspected_to_on.isoformat()
+                if isinstance(outcome.inspected_to_on, date) else None
+            )
+            actual_state = outcome.inspection_period_state
             existing = list(session.scalars(select(InspectionPeriodSegment).where(
                 InspectionPeriodSegment.inspection_outcome_id == outcome.id
-            ).with_for_update()))
+            ).order_by(InspectionPeriodSegment.ordinal)
+             .with_for_update().execution_options(populate_existing=True)))
+            source_visits = current["source_visits"]
+            if current["status"] == "ALREADY_MATCHES":
+                persisted_visits = [{
+                    "ordinal": part.ordinal,
+                    "started_on": part.started_on.isoformat(),
+                    "ended_on": part.ended_on.isoformat(),
+                } for part in existing]
+                expected_start = (source_visits[0]["started_on"]
+                                  if len(source_visits) == 1 else None)
+                expected_end = (source_visits[0]["ended_on"]
+                                if len(source_visits) == 1 else None)
+                if (persisted_visits != source_visits or actual_state != "KNOWN"
+                        or actual_start != expected_start
+                        or actual_end != expected_end):
+                    raise PeriodMaterializationConflict("already materialized state drifted")
+                completed["already_materialized"] += 1
+                continue
+            if current["status"] != previous["status"] or current["status"] not in _CANDIDATES:
+                raise PeriodMaterializationConflict("candidate changed since approved plan")
+            if (
+                actual_start != previous["observed_scalar_start"]
+                or actual_end != previous["observed_scalar_end"]
+                or actual_state != previous["observed_period_state"]
+            ):
+                raise PeriodMaterializationConflict("approved scalar evidence drifted")
             if existing:
                 raise PeriodMaterializationConflict("period rows appeared during admission")
-            source_visits = current["source_visits"]
             new_segments = []
             for visit in source_visits:
                 segment = InspectionPeriodSegment(

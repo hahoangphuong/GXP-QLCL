@@ -14,6 +14,7 @@ from pathlib import Path
 import sys
 
 from tools.build_inspection_period_decision_dossier import _hash, _exclusive_private_output
+from tools.build_inspection_period_blocked_review_queue import build_triage_queue
 from tools.verify_inspection_period_decision_dossier import (
     DossierIntegrityError, verify_private_dossier,
 )
@@ -58,7 +59,8 @@ def analyze_end_as_start(queue, summary, receipt, verified):
         raise DossierIntegrityError("BLOCKED=FORENSIC_QUEUE_HASH_DRIFT")
     if (queue.get("source_manifest_sha256")
             != summary.get("source_manifest_sha256")
-            != receipt.get("private_manifest_canonical_sha256")):
+            != receipt.get("private_manifest_canonical_sha256")
+            or queue.get("source_manifest_sha256") != verified.get("trusted_manifest_sha256")):
         raise DossierIntegrityError("BLOCKED=FORENSIC_MANIFEST_HASH_DRIFT")
     if (queue.get("migration_authorized") is not False
             or summary.get("migration_authorized") is not False):
@@ -152,9 +154,21 @@ def create_forensic_report(manifest_path, receipt_path, baseline_path,
             or output_path.exists() or output_path.is_symlink()):
         raise DossierIntegrityError("BLOCKED=FORENSIC_OUTPUT_NOT_PRIVATE_NEW")
     verified = verify_private_dossier(manifest_path, receipt_path, baseline_path)
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    receipt = json.loads(receipt_path.read_text(encoding="utf-8"))
+    # The independent dossier verifier anchors the manifest to the pinned
+    # baseline. Recompute its identity from the actual file, NOT from the
+    # queue or summary, which an attacker could modify together.
+    verified["trusted_manifest_sha256"] = _hash(manifest)
+    if verified["trusted_manifest_sha256"] != receipt.get("private_manifest_canonical_sha256"):
+        raise DossierIntegrityError("BLOCKED=FORENSIC_MANIFEST_HASH_DRIFT")
     queue = json.loads(queue_path.read_text(encoding="utf-8"))
     summary = json.loads(summary_path.read_text(encoding="utf-8"))
-    receipt = json.loads(receipt_path.read_text(encoding="utf-8"))
+    # A self-consistent edited queue and summary are NOT independent evidence.
+    # Reconstruct them from the verified manifest and require exact equality.
+    rebuilt_queue, rebuilt_summary = build_triage_queue(manifest, receipt, verified)
+    if _hash(queue) != _hash(rebuilt_queue) or _hash(summary) != _hash(rebuilt_summary):
+        raise DossierIntegrityError("BLOCKED=FORENSIC_QUEUE_NOT_SOURCE_DERIVED")
     result = analyze_end_as_start(queue, summary, receipt, verified)
     _exclusive_private_output(output_path, result)
     return result

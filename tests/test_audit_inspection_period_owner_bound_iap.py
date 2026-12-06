@@ -31,8 +31,9 @@ def test_owner_bound_known_period_from_legacy_map_and_scalar():
     payload["cases"][0]["legacy_inspection_id"] = None
     report = audit.candidate_summary([_source(41, "20-21/10/2011")], payload)
     assert report["statuses"] == {"CANDIDATE_SINGLE_SOURCE_VERIFIED": 1}
-    assert report["candidate_single_ids"] == [41]
-    assert report["candidate_multi_ids"] == []
+    assert report["candidate_single_id_sample"] == [41]
+    assert report["candidate_single_count"] == 1
+    assert report["candidate_multi_id_sample"] == []
     assert report["write_authorized"] is False
     assert report["database_mutated"] is False
 
@@ -43,7 +44,7 @@ def test_identity_conflict_fail_closed_when_legacy_map_points_elsewhere():
     payload["mappings"][0]["target_entity_id"] = "case-other"
     report = audit.candidate_summary([_source(41, "20-21/10/2011")], payload)
     assert report["statuses"] == {"BLOCKED_CASE_IDENTITY": 1}
-    assert report["candidate_single_ids"] == []
+    assert report["candidate_single_id_sample"] == []
 
 
 def test_scalar_end_as_start_is_blocked_and_not_approved():

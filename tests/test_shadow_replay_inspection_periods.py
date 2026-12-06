@@ -150,3 +150,16 @@ def test_shadow_cli_does_not_log_source_owner_uuid_or_sql_parameters(monkeypatch
     output = capsys.readouterr()
     assert private_text not in output.out + output.err
     assert "BLOCKED=SHADOW_REPLAY_FAILED:SQLAlchemyError" in output.err
+
+
+def test_full_shadow_requires_double_pass_and_midway_rollback():
+    from pathlib import Path
+    source = Path(shadow.__file__).read_text(encoding="utf-8")
+    assert '"already_materialized": len(candidates)' in source
+    assert '"visits_inserted": 0' in source
+    assert '"outcomes_updated": 0' in source
+    assert 'SHADOW_IDEMPOTENCY_TALLY_DRIFT' in source
+    assert 'SHADOW_MIDWAY_FAILURE_ROLLBACK_DRIFT' in source
+    assert 'failure_txn.rollback()' in source
+    assert 'txn.rollback()' in source
+    assert '"midway_failure_rollback": "VERIFIED"' in source

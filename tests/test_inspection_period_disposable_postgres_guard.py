@@ -1,7 +1,16 @@
 """Offline safety gates for optional disposable PostgreSQL transaction tests."""
+import importlib.util
+from pathlib import Path
+
 import pytest
 
-from tests.test_inspection_period_disposable_postgres import _require_disposable_local_url
+_spec = importlib.util.spec_from_file_location(
+    "_gxp_disposable_pg_guarded_test",
+    Path(__file__).with_name("test_inspection_period_disposable_postgres.py"),
+)
+_module = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(_module)
+_require_disposable_local_url = _module._require_disposable_local_url
 
 
 @pytest.mark.parametrize("url", [

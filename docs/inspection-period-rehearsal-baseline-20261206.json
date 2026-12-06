@@ -1,0 +1,32 @@
+{
+  "schema_version": "gxp-period-rehearsal-readonly-baseline/v1",
+  "source_snapshot_sha256": "234498b1f74d811ef0fb6f39a71af42919cdd440cad9e53d82c287d526588666",
+  "candidate_evidence_sha256": "3c2445afbec5bf9608e660b2306cf35291e772ed622b96288cd73534a5717168",
+  "owner_evidence_sha256": "06c431591a6ae87738630c8a7bb74a9a0f986632413e3544240d0b3c4fc7febb",
+  "all_plan_evidence_sha256": "06014d8f5b51d2cb4be67f8e56285b9b25cd66e23f2d388c67ffe7e7e95a19c3",
+  "counts": {
+    "source_rows": 1533,
+    "canonical_case_rows": 1496,
+    "legacy_id_map_case_rows": 1496,
+    "inspection_outcome_rows": 1496,
+    "inspection_segment_rows": 0,
+    "candidate_single_count": 520,
+    "candidate_multi_count": 6,
+    "candidate_source_segment_count": 532
+  },
+  "statuses": {
+    "BLOCKED_MULTI_WITH_SCALAR": 6,
+    "BLOCKED_SOURCE_UNRESOLVED": 109,
+    "CANDIDATE_MULTI_SOURCE_VERIFIED": 6,
+    "CANDIDATE_SINGLE_SOURCE_VERIFIED": 520,
+    "CONFLICT_SCALAR_DATE": 892
+  },
+  "single_candidate_scalar_evidence": {
+    "BOTH_NULL": 1,
+    "EXACT": 269,
+    "START_ONLY": 250
+  },
+  "source_commit_sha": "9a2beda848aca4e1a55ffb7f0b2eec316b8328b1",
+  "database_name": "gxp_legacy_rehearsal",
+  "write_authorized": false
+}

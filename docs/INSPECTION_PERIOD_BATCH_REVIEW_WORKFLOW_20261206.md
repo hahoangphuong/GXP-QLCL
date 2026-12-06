@@ -264,3 +264,47 @@ For actual decisions, a qualified reviewer must inspect
 the original documents and supply traceable evidence.
 No SQL, IAP, migration runner, owner correction or
 automatic business interpretation is introduced here.
+
+
+## Batch XXXI — WSL-verified full 892-case worksheet inventory
+
+The operator executed exact HEAD
+`7c9c9e3b071669c5891a3afd49abec714bd0ccfe` on WSL,
+with **334/334 focused offline tests PASS** (0 failed; 25.46 seconds).
+The QA receipt is located at
+`/home/phuong/gxp-qa-receipts/inspection-period/7c9c9e3b0716-focused-GvGLlRPX/receipt.json`.
+
+The subsequent source-pinned offline worksheet pass returned:
+
+- `BATCHES_VERIFIED=15`
+- `REVIEW_CASES_PREPARED=892`
+- `NEW_BATCH_FILES=14` (existing first batch preserved)
+- `NEW_MARKDOWN_SHEETS=15`
+- `BASE_REGISTER_SHA256=86ad0de620b024ebf3faf4371b8a0b8ac8738ee423111d76b7d4787ecf8aa6cc`
+- `HUMAN_CONCLUSIONS_CREATED=0`
+- `DATABASE_MUTATED=NO`
+- `MIGRATION_AUTHORIZED=NO`
+
+The 15 verified, nonoverlapping private worklists cover
+120 `OTHER_START` and 772 `END_AS_START` records.
+They are held under
+`/home/phuong/gxp-inspection-review.Q9haysrw/` with private
+access controls and must not be committed, uploaded or
+shared externally.
+
+This proves source-bound **preparation completeness**, not
+documentary proof of the historical inspection dates.
+No reviewer has supplied a conclusion. All 892 conflicts
+remain `DO_NOT_MIGRATE`; the other 115 blocked records
+also remain blocked, and 526 candidates still await human
+approval. There was no database write, migration, merge or deploy.
+PR #754 and #752 remain Draft.
+
+**Next decision gate:** actual primary inspection documents
+must be compared with each Case/Site/Outcome by an authorized
+reviewer. Evidence location, reviewer, and reasoned conclusion
+must be entered into a private batch, then validated into a
+new (never overwritten) successor register. Do not auto-populate
+completed entries from the importer-expression match or from
+the printable Markdown sheets. Previously prepared batches
+become stale if the base review register changes.

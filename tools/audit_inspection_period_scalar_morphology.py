@@ -108,6 +108,8 @@ def analyze(source_rows, database_rows):
     statuses = Counter()
     other_source_dates = Counter()
     other_start_relative = Counter()
+    delta_days = Counter()
+    calendar_relationships = Counter()
     examples = defaultdict(list)
     for ident, row in sorted(source.items()):
         raw = database.get(ident)
@@ -129,12 +131,27 @@ def analyze(source_rows, database_rows):
                 if date_field is not None and start == date_field:
                     other_source_dates[status + ":MATCH_" + field.upper()] += 1
             if status == "OTHER_START_END_NULL":
-                delta = (start - parsed.segments[0].ended_on).days
+                segment = parsed.segments[0]
+                delta = (start - segment.ended_on).days
                 other_start_relative[
                     "AFTER_SOURCE_END" if delta > 0 else
-                    "BEFORE_SOURCE_START" if start < parsed.segments[0].started_on
+                    "BEFORE_SOURCE_START" if start < segment.started_on
                     else "INSIDE_SOURCE_RANGE"
                 ] += 1
+                delta_days[str(delta)] += 1
+                # These are diagnostics about date text, not repair heuristics.
+                # A swapped day/month only counts when both are actual dates.
+                if start.year == segment.ended_on.year:
+                    calendar_relationships["SAME_END_YEAR"] += 1
+                if start.day == segment.ended_on.day:
+                    calendar_relationships["SAME_END_DAY_OF_MONTH"] += 1
+                if start.month == segment.ended_on.month:
+                    calendar_relationships["SAME_END_MONTH"] += 1
+                if (segment.ended_on.day <= 12 and segment.ended_on.month <= 12
+                        and start.year == segment.ended_on.year
+                        and start.month == segment.ended_on.day
+                        and start.day == segment.ended_on.month):
+                    calendar_relationships["POSSIBLE_DAY_MONTH_SWAP"] += 1
     return {
         "source_rows": len(source),
         "database_rows": len(database),
@@ -142,6 +159,9 @@ def analyze(source_rows, database_rows):
         "source_state_counts": dict(sorted(states.items())),
         "secondary_source_date_matches": dict(sorted(other_source_dates.items())),
         "other_scalar_relation": dict(sorted(other_start_relative.items())),
+        "other_scalar_delta_days_from_source_end": dict(
+            sorted(delta_days.items(), key=lambda item: int(item[0]))),
+        "other_scalar_calendar_relationships": dict(sorted(calendar_relationships.items())),
         "sample_ids": dict(sorted(examples.items())),
         "database_mutated": False,
         "write_eligibility_assessed": False,

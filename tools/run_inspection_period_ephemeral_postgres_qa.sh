@@ -105,4 +105,19 @@ unset PASSWORD
 echo "DISPOSABLE_POSTGRES=TEMP_CLUSTER_LOOPBACK_ONLY"
 echo "DISPOSABLE_DATABASE=gxp_qlcl_test"
 bash tools/local_inspection_period_qa.sh postgres "$EXPECTED_SHA"
+
+if [[ -n "${GXP_QA_SHADOW_SNAPSHOT:-}" ]]; then
+  if [[ "${GXP_QA_SHADOW_REPLAY:-}" != "YES_EXPLICIT_SHADOW_ONLY" ]]; then
+    echo "BLOCKED=SHADOW_REQUIRES_EXPLICIT_OPT_IN" >&2
+    exit 2
+  fi
+  if [[ ! -f "$GXP_QA_SHADOW_SNAPSHOT" ]]; then
+    echo "BLOCKED=SHADOW_SOURCE_NOT_FOUND" >&2
+    exit 2
+  fi
+  "$PYTHON" -B -m tools.shadow_replay_inspection_periods \\
+    --snapshot "$GXP_QA_SHADOW_SNAPSHOT" \\
+    --baseline docs/inspection-period-rehearsal-baseline-20261206.json
+fi
+
 echo "POSTGRES_QUALIFICATION=COMPLETE; TEMP_CLUSTER_REMOVED_ON_EXIT"

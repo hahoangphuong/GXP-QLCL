@@ -51,7 +51,8 @@ def test_scalar_end_as_start_is_blocked_and_not_approved():
     payload = _owner(start="2011-10-21")
     result = audit.candidate_summary([_source(41, "20-21/10/2011")], payload)
     assert result["statuses"] == {"CONFLICT_SCALAR_DATE": 1}
-    assert result["candidate_single_ids"] == []
+    assert result["candidate_single_id_sample"] == []
+    assert result["candidate_single_count"] == 0
     assert result["write_authorized"] is False
 
 

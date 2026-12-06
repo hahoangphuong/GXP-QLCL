@@ -130,6 +130,27 @@ def owner_projection(payload):
     return list(by_case.values())
 
 
+def _canonical_sha256(value):
+    """Stable JSON encoding for read-only evidence digests."""
+    return sha256(json.dumps(
+        value, ensure_ascii=False, sort_keys=True,
+        separators=(",", ":"), allow_nan=False,
+    ).encode("utf-8")).hexdigest()
+
+
+def verify_expected_candidate_digest(summary, expected):
+    """A drift gate; NEVER authorization to migrate."""
+    if not isinstance(expected, str) or len(expected) != 64:
+        raise ValueError("expected digest must be exactly 64 hex characters")
+    try:
+        int(expected, 16)
+    except ValueError as exc:
+        raise ValueError("expected digest is not hexadecimal") from exc
+    if summary["candidate_evidence_sha256"] != expected.lower():
+        raise RuntimeError("BLOCKED=CANDIDATE_EVIDENCE_DRIFT")
+    return True
+
+
 def candidate_summary(source_rows, payload):
     canonical = owner_projection(payload)
     plan = plan_segments(source_rows, canonical)
@@ -195,11 +216,32 @@ def candidate_summary(source_rows, payload):
         "observed_scalar_end": rec["observed_scalar_end"],
         "observed_period_state": rec["observed_period_state"],
     } for rec in sorted(candidates, key=lambda r: r["legacy_inspection_id"])]
-    evidence_bytes = json.dumps(
-        evidence, ensure_ascii=False, sort_keys=True,
-        separators=(",", ":"), allow_nan=False,
-    ).encode("utf-8")
-    candidate_evidence_sha256 = sha256(evidence_bytes).hexdigest()
+    candidate_evidence_sha256 = _canonical_sha256(evidence)
+    # The candidate digest intentionally excludes blocked records. Track all
+    # canonical owner rows AND all source-based planner statuses independently
+    # so a conflict can drift while the 526 qualified candidates stay intact.
+    # No raw business text, dates or canonical UUIDs are printed.
+    owner_evidence = [{
+        "id": case["id"],
+        "legacy_inspection_id": case["legacy_inspection_id"],
+        "legacy_lineage": sorted(case["legacy_lineage"], key=lambda row: (
+            str(row.get("entity_type")), str(row.get("legacy_id")),
+            str(row.get("target_table")), str(row.get("target_entity_id")))),
+        "outcomes": sorted(case["outcomes"], key=lambda row: str(row["id"])),
+    } for case in sorted(canonical, key=lambda row: str(row["id"]))]
+    all_plan_evidence = [{
+        "legacy_inspection_id": rec["legacy_inspection_id"],
+        "source_state": rec["source_state"],
+        "status": rec["status"],
+        "case_id": rec["case_id"],
+        "outcome_id": rec["outcome_id"],
+        "source_visits": rec["source_visits"],
+        "current_visits": rec["current_visits"],
+        "scalar_conflict_morphology": rec.get("scalar_conflict_morphology"),
+        "observed_scalar_start": rec.get("observed_scalar_start"),
+        "observed_scalar_end": rec.get("observed_scalar_end"),
+        "observed_period_state": rec.get("observed_period_state"),
+    } for rec in sorted(plan["records"], key=lambda row: row["legacy_inspection_id"])]
     return {
         "source_rows": len(source_rows),
         "canonical_case_rows": len(canonical),
@@ -215,6 +257,9 @@ def candidate_summary(source_rows, payload):
         "single_candidate_scalar_evidence": dict(sorted(single_evidence.items())),
         "candidate_source_segment_count": expected_segment_count,
         "candidate_evidence_sha256": candidate_evidence_sha256,
+        "owner_evidence_sha256": _canonical_sha256(owner_evidence),
+        "all_plan_evidence_sha256": _canonical_sha256(all_plan_evidence),
+        "complete_evidence_schema": "gxp-period-complete-evidence/v1",
         "candidate_evidence_schema": "gxp-period-candidate-evidence/v1",
         "candidate_single_count": sum(
             r["status"] == "CANDIDATE_SINGLE_SOURCE_VERIFIED" for r in candidates
@@ -255,6 +300,10 @@ def fetch_owner_tables_via_iap():
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--snapshot", type=Path, required=True)
+    parser.add_argument(
+        "--expect-candidate-evidence-sha256",
+        help="Optional exact known digest; fail closed if candidate evidence drifted.",
+    )
     args = parser.parse_args()
     snapshot = load_audited_snapshot_json(
         args.snapshot, expected_workbook_sha256=CANONICAL_WORKBOOK_SHA256,
@@ -262,6 +311,10 @@ def main():
     )
     summary = candidate_summary(snapshot["legacy_rows"], fetch_owner_tables_via_iap())
     summary["snapshot_sha256"] = snapshot["file_integrity_sha256"]
+    if args.expect_candidate_evidence_sha256 is not None:
+        verify_expected_candidate_digest(
+            summary, args.expect_candidate_evidence_sha256)
+        summary["candidate_drift_check"] = "MATCHED"
     print(json.dumps(summary, sort_keys=True, ensure_ascii=False, indent=2))
 
 

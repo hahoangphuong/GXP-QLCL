@@ -15,6 +15,7 @@ import sys
 
 REMOTE = r'''
 import json
+from collections import Counter
 from pathlib import Path
 roots = (
     Path("/opt/gxp/src/GXP-QLCL/artifacts/legacy-production"),
@@ -23,6 +24,9 @@ roots = (
 )
 rows = []
 found = 0
+all_days = Counter()
+all_modes = Counter()
+all_targets = Counter()
 for root in roots:
     if not root.is_dir() or root.is_symlink():
         continue
@@ -41,6 +45,16 @@ for root in roots:
                 continue
             mode = obj.get("import_mode")
             target = obj.get("target_database")
+            day = str(obj.get("started_at_utc") or "")[:10]
+            if len(day) != 10 or not all(
+                    ch.isdigit() or (i in (4, 7) and ch == "-")
+                    for i, ch in enumerate(day)):
+                day = "UNKNOWN"
+            all_days[day] += 1
+            all_modes[mode if mode in ("rehearsal", "validation", "final")
+                      else "OTHER"] += 1
+            all_targets["REHEARSAL" if target == "gxp_legacy_rehearsal"
+                        else "OTHER"] += 1
             # No reports for production/candidate DBs or unrelated modes.
             if mode != "rehearsal" or target != "gxp_legacy_rehearsal":
                 continue
@@ -53,6 +67,10 @@ for root in roots:
 print(json.dumps({"schema_version":"inspection-import-receipt-discovery/v1",
                   "searched_roots":len(roots),
                   "report_files_found":found,
+                  "all_parsed_reports_count":sum(all_days.values()),
+                  "all_report_start_days":dict(sorted(all_days.items())),
+                  "all_report_modes":dict(sorted(all_modes.items())),
+                  "all_report_target_classes":dict(sorted(all_targets.items())),
                   "rehearsal_reports":rows},sort_keys=True))
 '''
 
@@ -80,6 +98,29 @@ def validate_result(result):
     _guard(type(rows) is list and len(rows) <= 100
            and type(result.get("report_files_found")) is int
            and result["report_files_found"] >= len(rows), "COUNTS")
+    parsed = result.get("all_parsed_reports_count")
+    _guard(type(parsed) is int and 0 <= parsed <= result["report_files_found"],
+           "INVENTORY_COUNT")
+    categories = {
+        "all_report_start_days": None,
+        "all_report_modes": {"rehearsal", "validation", "final", "OTHER"},
+        "all_report_target_classes": {"REHEARSAL", "OTHER"},
+    }
+    for name, allowed in categories.items():
+        bucket = result.get(name)
+        _guard(type(bucket) is dict and
+               all(type(k) is str and type(v) is int and v >= 0
+                   and (allowed is None or k in allowed)
+                   for k, v in bucket.items())
+               and sum(bucket.values()) == parsed,
+               "INVENTORY_PARTITION")
+        if name == "all_report_start_days":
+            _guard(all(key == "UNKNOWN" or bool(re.fullmatch(
+                r"[0-9]{4}-[0-9]{2}-[0-9]{2}", key))
+                for key in bucket), "INVENTORY_DAY")
+    _guard(result["all_report_modes"].get("rehearsal", 0) >= len(rows)
+           and result["all_report_target_classes"].get("REHEARSAL", 0) >= len(rows),
+           "INVENTORY_REHEARSAL_BOUND")
     fields = {"started_at_utc", "completed_at_utc", "deployment_git_sha",
               "snapshot_sha256", "alembic_head_revision",
               "alembic_current_revision", "validation_status"}

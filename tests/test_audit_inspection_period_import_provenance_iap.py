@@ -146,3 +146,25 @@ def test_provenance_cli_never_echoes_sensitive_execution_errors(monkeypatch, cap
         provenance.main()
     assert stopped.value.code == 2
     assert "PRIVATE_INSTANCE_DETAILS" not in capsys.readouterr().err
+
+
+def test_empty_audit_evidence_is_not_fabricated():
+    p = payload()
+    p["audit_import_migration_aggregate"] = []
+    p["audit_import_or_migration_total"] = 0
+    report = parse(p)
+    assert report["audit_import_migration_aggregate"] == []
+    assert report["audit_import_or_migration_total"] == 0
+    assert report["historical_importer_commit_confirmed"] is False
+
+
+def test_read_only_query_failure_never_returns_raw_stderr(monkeypatch):
+    class Result:
+        returncode = 2
+        stdout = ""
+        stderr = "PRIVATE_HOST_AND_QUERY"
+    monkeypatch.setattr(provenance.subprocess, "run", lambda *a, **kw: Result())
+    with pytest.raises(provenance.ProvenanceError,
+                       match="BLOCKED=PROVENANCE_IAP_QUERY_FAILED") as raised:
+        provenance.fetch_rehearsal_aggregate()
+    assert "PRIVATE_HOST_AND_QUERY" not in str(raised.value)

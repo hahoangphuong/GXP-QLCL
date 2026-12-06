@@ -63,6 +63,7 @@ TEST_ARGS=(
   tests/test_analyze_inspection_period_year_cohorts.py
   tests/test_audit_inspection_period_historic_import_expression.py
   tests/test_audit_inspection_period_import_provenance_iap.py
+  tests/test_discover_inspection_historic_import_receipts_iap.py
 )
 if [[ "$MODE" == "postgres" ]]; then
   if [[ "${GXP_QA_DISPOSABLE_POSTGRES:-}" != "YES_DISPOSABLE_ONLY" ]]; then

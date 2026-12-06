@@ -262,3 +262,21 @@ def test_expected_candidate_digest_fail_closed_for_drift_and_malformed_value():
     for invalid in ("not-a-digest", "x" * 64, ""):
         with pytest.raises(ValueError, match="digest"):
             audit.verify_expected_candidate_digest(report, invalid)
+
+
+def test_all_read_only_drift_gates_are_exact_and_independent():
+    report = audit.candidate_summary([_source(41, "20-21/10/2011")], _owner())
+    for field in ("candidate_evidence_sha256", "owner_evidence_sha256",
+                  "all_plan_evidence_sha256"):
+        assert audit.verify_expected_evidence_digest(
+            report, report[field], field) is True
+    with pytest.raises(RuntimeError, match="OWNER_EVIDENCE_DRIFT"):
+        audit.verify_expected_evidence_digest(report, "0" * 64,
+                                              "owner_evidence_sha256")
+    with pytest.raises(RuntimeError, match="ALL_PLAN_EVIDENCE_DRIFT"):
+        audit.verify_expected_evidence_digest(report, "0" * 64,
+                                              "all_plan_evidence_sha256")
+    with pytest.raises(ValueError, match="unsupported"):
+        audit.verify_expected_evidence_digest(report, "0" * 64,
+                                              "write_authorized")
+    assert report["write_authorized"] is False

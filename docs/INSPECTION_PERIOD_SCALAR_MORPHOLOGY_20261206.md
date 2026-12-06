@@ -419,3 +419,11 @@ fresh scalar and state drift, re-associated Case, and stale idempotent
 segment evidence. These are not a rehearsal migration authorization.
 The full PostgreSQL test still requires a separate local disposable DB
 and has not been reported passing on WSL.
+
+
+Additional real disposable PostgreSQL regression now exercises a
+`Case.legacy_inspection_id=NULL` owner connected only by an exact
+locked `LegacyIdMap(entity_type=CASE, target_table=case)` row. The
+source-bound writer must create one segment inside the synthetic
+transaction, and caller rollback must leave zero segments. This remains
+opt-in and unverified until local test PostgreSQL is available.

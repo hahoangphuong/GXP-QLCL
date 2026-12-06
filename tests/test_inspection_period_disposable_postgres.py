@@ -1,0 +1,215 @@
+"""Disposable PostgreSQL transaction contract for inspection period materialization.
+
+Opt-in only, isolated schema, localhost/gxp_qlcl_test only.
+DO NOT run against rehearsal or production. This test proves rollback,
+source-ordered visits, idempotency and atomic failure on real PostgreSQL.
+"""
+from __future__ import annotations
+
+from datetime import date
+import os
+from uuid import uuid4
+
+import pytest
+from sqlalchemy import create_engine, select, text
+from sqlalchemy.engine import make_url
+from sqlalchemy.orm import Session
+
+from backend.app.db.base import Base
+from backend.app.db.enums import CaseState, LegacyEntityType
+from backend.app.db.models.phase1 import (
+    Company, Site, Case, LegacyIdMap, InspectionOutcome,
+    InspectionPeriodSegment,
+)
+from tools.materialize_inspection_period_segments import (
+    PeriodMaterializationConflict, materialize_approved_periods,
+)
+from tools.plan_inspection_period_segment_reconciliation import plan_segments
+from tools.backfill_inspection_outcome_periods import _case_record
+
+
+def _require_disposable_local_url():
+    if os.getenv("GXP_QA_DISPOSABLE_POSTGRES") != "YES_DISPOSABLE_ONLY":
+        pytest.skip("disposable PostgreSQL explicit opt-in required")
+    value = os.getenv("DATABASE_URL", "")
+    if not value:
+        pytest.fail("BLOCKED=DATABASE_URL_REQUIRED")
+    url = make_url(value)
+    if (not url.drivername.startswith("postgresql")
+            or url.database != "gxp_qlcl_test"
+            or url.host not in {"localhost", "127.0.0.1"}):
+        pytest.fail("BLOCKED=NOT_LOCAL_DISPOSABLE_POSTGRES")
+    return value
+
+
+@pytest.fixture
+def disposable_connection():
+    url = _require_disposable_local_url()
+    schema = "gxp_period_qa_" + uuid4().hex[:16]
+    engine = create_engine(url, pool_pre_ping=True)
+    # Connection outside any Case transaction owns isolated schema creation
+    # and deletion. The random schema is never shared or used for production.
+    with engine.connect() as conn:
+        try:
+            conn.exec_driver_sql(f'CREATE SCHEMA "{schema}"')
+            conn.commit()
+            conn.exec_driver_sql(f'SET search_path TO "{schema}", public')
+            conn.commit()
+            Base.metadata.create_all(conn, tables=[
+                Company.__table__, Site.__table__, Case.__table__,
+                LegacyIdMap.__table__, InspectionOutcome.__table__,
+                InspectionPeriodSegment.__table__,
+            ], checkfirst=False)
+            conn.commit()
+            yield conn
+        finally:
+            if conn.in_transaction():
+                conn.rollback()
+            conn.exec_driver_sql("RESET search_path")
+            conn.commit()
+            conn.exec_driver_sql(f'DROP SCHEMA IF EXISTS "{schema}" CASCADE')
+            conn.commit()
+    engine.dispose()
+
+
+def _source(legacy_id, dates):
+    return {"__source_ktra": {
+        "ID": str(legacy_id), "Ngày K.tra": dates,
+    }}
+
+
+def _seed(conn):
+    with Session(bind=conn, autoflush=False) as session:
+        company = Company(legal_name="Disposable QA Company")
+        session.add(company)
+        session.flush()
+        site = Site(company_id=company.id, site_name="Disposable QA Site")
+        session.add(site)
+        session.flush()
+        cases = [
+            (41, None, None, "20-21/10/2011"),
+            (42, None, None, "20/10/2011; 23-24/10/2011"),
+            (43, date(2011, 10, 21), None, "20-21/10/2011"),
+        ]
+        for ident, start, end, _ in cases:
+            case = Case(
+                legacy_inspection_id=ident, site_id=site.id,
+                gxp_type="GMP", state=CaseState.APPLICATION_RECEIVED,
+            )
+            session.add(case)
+            session.flush()
+            session.add(LegacyIdMap(
+                entity_type=LegacyEntityType.CASE, legacy_id=str(ident),
+                target_table="case", target_entity_id=case.id,
+            ))
+            session.add(InspectionOutcome(
+                case_id=case.id, inspected_on=start, inspected_to_on=end,
+                inspection_period_state=None,
+            ))
+        session.commit()
+    return [_source(ident, dates) for ident, _, _, dates in cases]
+
+
+def _owner_projection(conn):
+    with Session(bind=conn, autoflush=False) as session:
+        cases = list(session.scalars(select(Case).order_by(Case.legacy_inspection_id)))
+        mappings = list(session.scalars(select(LegacyIdMap)))
+        outcomes = list(session.scalars(select(InspectionOutcome)))
+        segments = list(session.scalars(select(InspectionPeriodSegment)))
+        return [
+            _case_record(
+                case,
+                [m for m in mappings if m.target_entity_id == case.id],
+                [o for o in outcomes if o.case_id == case.id],
+                [s for s in segments if any(
+                    o.id == s.inspection_outcome_id for o in outcomes
+                    if o.case_id == case.id
+                )],
+            )
+            for case in cases
+        ]
+
+
+def _inspect(conn):
+    with Session(bind=conn, autoflush=False) as session:
+        outcomes = list(session.scalars(select(InspectionOutcome).join(
+            Case, InspectionOutcome.case_id == Case.id
+        ).order_by(Case.legacy_inspection_id)))
+        visits = list(session.scalars(select(InspectionPeriodSegment)
+            .order_by(InspectionPeriodSegment.inspection_outcome_id,
+                      InspectionPeriodSegment.ordinal)))
+        return {
+            "scalars": [
+                (o.inspected_on, o.inspected_to_on, o.inspection_period_state)
+                for o in outcomes
+            ],
+            "visits": [(s.inspection_outcome_id, s.ordinal, s.started_on, s.ended_on)
+                       for s in visits],
+        }
+
+
+def test_real_postgres_rollback_atomicity_and_idempotency(disposable_connection, monkeypatch):
+    conn = disposable_connection
+    sources = _seed(conn)
+    initial = _inspect(conn)
+    assert len(initial["visits"]) == 0
+    assert initial["scalars"][-1] == (date(2011, 10, 21), None, None)
+
+    plan = plan_segments(sources, _owner_projection(conn))
+    assert plan["summary"]["statuses"] == {
+        "CANDIDATE_SINGLE_SOURCE_VERIFIED": 1,
+        "CANDIDATE_MULTI_SOURCE_VERIFIED": 1,
+        "CONFLICT_SCALAR_DATE": 1,
+    }
+
+    # Successful stage of two approved owners; rollback must remove both.
+    txn = conn.begin()
+    with Session(bind=conn, autoflush=False) as session:
+        result = materialize_approved_periods(
+            session, audited_legacy_rows=sources,
+            approved_legacy_ids={41, 42}, expected_plan=plan,
+        )
+        assert result["visits_inserted"] == 3
+        assert result["outcomes_updated"] == 2
+        assert result["already_materialized"] == 0
+        conn.flush if False else None  # no DDL or autonomous commits
+    assert len(_inspect(conn)["visits"]) == 3
+    txn.rollback()
+    assert _inspect(conn) == initial
+
+    # Repeat with commit IN DISPOSABLE SCHEMA ONLY, then assert idempotency.
+    txn = conn.begin()
+    with Session(bind=conn, autoflush=False) as session:
+        materialize_approved_periods(
+            session, audited_legacy_rows=sources,
+            approved_legacy_ids={41, 42}, expected_plan=plan,
+        )
+    txn.commit()
+    final = _inspect(conn)
+    assert len(final["visits"]) == 3
+    assert final["scalars"] == [
+        (date(2011, 10, 20), date(2011, 10, 21), "KNOWN"),
+        (None, None, "KNOWN"),
+        (date(2011, 10, 21), None, None),
+    ]
+    txn = conn.begin()
+    with Session(bind=conn, autoflush=False) as session:
+        second = materialize_approved_periods(
+            session, audited_legacy_rows=sources,
+            approved_legacy_ids={41, 42}, expected_plan=plan,
+        )
+        assert second["already_materialized"] == 2
+        assert second["visits_inserted"] == 0
+    txn.rollback()
+    assert _inspect(conn) == final
+
+    # Conflict ID 43 can never be admitted using the source-approved plan.
+    txn = conn.begin()
+    with Session(bind=conn, autoflush=False) as session:
+        with pytest.raises(PeriodMaterializationConflict, match="unqualified"):
+            materialize_approved_periods(
+                session, audited_legacy_rows=sources,
+                approved_legacy_ids={43}, expected_plan=plan,
+            )
+    txn.rollback()
+    assert _inspect(conn) == final

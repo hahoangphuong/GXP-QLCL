@@ -287,3 +287,31 @@ gated against 1,496/1,496/1,496/0 owner population baseline.
 Whether an actual import execution can be independently
 attributed is still UNKNOWN. New code not yet WSL-tested;
 PRs #754/#752 remain Draft and 1,007 blocked cases unchanged.
+
+
+## Batch XXVI — historical audit event source and complete receipt inventory
+
+Historical `backend/app/domain/phase2_import.py` at **both**
+09/09/2026 source SHAs `61410361e44d` and
+`4160bbfcacb2` generates `phase2_import_completed`
+with constant `payload_redacted =
+"Read-only import from legacy workbook snapshot"`.
+The audit event writer records neither import Git SHA nor
+source snapshot hash. The observed event supports execution
+occurrence, but not exact revision attribution; raw-payload
+collection would not fix the missing fields.
+
+Last WSL result at `a1ca91f5850429c74e6616ca590bb74d5c85068b`:
+**222 PASS**, 17 found report files, only 9
+rehearsal-target/mode reports returned (dated 26/08–02/09).
+Thus **8 unclassified reports must not be silently ignored**.
+Batch XXVI extends the same read-only artifact-root inspection
+to return aggregate start-day, mode and target-class histograms
+for all readable reports, without exposing other reports'
+identifiers, SHA, database strings or paths. The collector
+rejects any unexpected remote keys and invalid count partitions.
+New source changes remain pending WSL regression.
+
+No inference of actual import SHA is permitted from the source
+code audit, existence of a report, an audit event or a timestamp
+alone. No automatic migration, owner correction or approval.

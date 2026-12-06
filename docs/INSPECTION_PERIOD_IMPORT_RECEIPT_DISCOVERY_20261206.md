@@ -239,3 +239,33 @@ scope limits and redacted remote failures. It is **pending WSL
 exact-head offline qualification and read-only execution**.
 All 1,007 historical blocked records stay blocked, all
 526 candidates stay unapproved, and PR #754/#752 remain Draft.
+
+
+## Batch XXVII — WSL regression finding and source-only fixture correction
+
+Exact-head WSL run at
+`3e4997a0fcef8db03ae171dd83118d7fee6b3e9e`
+reported **238 PASS / 1 FAIL** in the focused suite.
+The failing synthetic `test_input_drift_fails_closed[total-DATE_TOTAL]`
+increased the histogram subtotal from 2 to 3 while the
+declared `alternate_readable_count` remained 2.
+The validator correctly rejected this **overcount** at its
+earlier `PARTITION` upper-bound gate, before the exact-total
+`DATE_TOTAL` gate. Therefore the fixture's expected error code
+was inconsistent with the mutation; this was not a VM, DB
+or discovery-result failure.
+
+The test is repaired in the QA branch by making the
+`DATE_TOTAL` mutation an **undercount**, which passes the
+upper-bound check then fails the exact-total check as intended.
+A separate `overcount` synthetic regression explicitly expects
+`PARTITION`. No production logic, data, database or IAP
+access changed. Since `set -e` aborted the operator command
+after QA failure, **no alternate-root discovery has yet
+been executed or verified**.
+
+Previous verified receipt discovery remains 17/17 files in
+the original three roots, with none started on 09/09/2026;
+the historical import execution SHA is still unknown. The
+revised test batch must pass exact-head WSL QA before running
+the new bounded VM read-only discovery. No migration authorized.

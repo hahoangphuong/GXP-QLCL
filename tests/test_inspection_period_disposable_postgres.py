@@ -51,6 +51,17 @@ def disposable_connection():
     # and deletion. The random schema is never shared or used for production.
     with engine.connect() as conn:
         try:
+            # A local hostname could be a TCP-forwarded remote server.
+            # Refuse to create the isolated test schema unless PostgreSQL
+            # itself attests to the exact disposable DB and loopback endpoint.
+            db_name, server_addr = conn.execute(text(
+                "SELECT current_database(), inet_server_addr()::text"
+            )).one()
+            if db_name != "gxp_qlcl_test" or server_addr not in {
+                "127.0.0.1", "::1",
+            }:
+                raise RuntimeError("BLOCKED=POSTGRES_SERVER_NOT_LOCAL_DISPOSABLE")
+            conn.rollback()
             conn.exec_driver_sql(f'CREATE SCHEMA "{schema}"')
             conn.commit()
             conn.exec_driver_sql(f'SET search_path TO "{schema}", public')

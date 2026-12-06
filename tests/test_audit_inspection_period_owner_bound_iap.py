@@ -280,3 +280,83 @@ def test_all_read_only_drift_gates_are_exact_and_independent():
         audit.verify_expected_evidence_digest(report, "0" * 64,
                                               "write_authorized")
     assert report["write_authorized"] is False
+
+
+def test_pinned_rehearsal_baseline_matches_full_owner_plan_and_checks_counts():
+    import json
+    from pathlib import Path
+
+    data = json.loads(
+        Path("docs/inspection-period-rehearsal-baseline-20261206.json")
+        .read_text(encoding="utf-8")
+    )
+    assert data["schema_version"] == "gxp-period-rehearsal-readonly-baseline/v1"
+    assert data["write_authorized"] is False
+    assert data["counts"]["source_rows"] == 1533
+    assert data["counts"]["candidate_source_segment_count"] == 532
+    assert data["statuses"]["CONFLICT_SCALAR_DATE"] == 892
+
+
+def test_complete_baseline_verifier_fails_closed_per_digest_and_count():
+    from copy import deepcopy
+    from tools.backfill_inspection_outcome_periods import CANONICAL_SNAPSHOT_SHA256
+
+    report = audit.candidate_summary([_source(41, "20-21/10/2011")], _owner())
+    report["snapshot_sha256"] = CANONICAL_SNAPSHOT_SHA256
+    fields = (
+        "source_rows", "canonical_case_rows", "legacy_id_map_case_rows",
+        "inspection_outcome_rows", "inspection_segment_rows",
+        "candidate_single_count", "candidate_multi_count",
+        "candidate_source_segment_count",
+    )
+    baseline = {
+        "schema_version": "gxp-period-rehearsal-readonly-baseline/v1",
+        "database_name": "gxp_legacy_rehearsal",
+        "write_authorized": False,
+        "source_snapshot_sha256": CANONICAL_SNAPSHOT_SHA256,
+        "candidate_evidence_sha256": report["candidate_evidence_sha256"],
+        "owner_evidence_sha256": report["owner_evidence_sha256"],
+        "all_plan_evidence_sha256": report["all_plan_evidence_sha256"],
+        "counts": {name: report[name] for name in fields},
+        "statuses": report["statuses"],
+        "single_candidate_scalar_evidence": report["single_candidate_scalar_evidence"],
+    }
+    assert audit.verify_rehearsal_baseline(report, baseline) is True
+    for field in (
+        "candidate_evidence_sha256", "owner_evidence_sha256",
+        "all_plan_evidence_sha256",
+    ):
+        altered = deepcopy(baseline)
+        altered[field] = "0" * 64
+        with pytest.raises(RuntimeError, match="EVIDENCE_DRIFT"):
+            audit.verify_rehearsal_baseline(report, altered)
+    altered = deepcopy(baseline)
+    altered["counts"]["candidate_source_segment_count"] += 1
+    with pytest.raises(RuntimeError, match="BASELINE_COUNT_DRIFT"):
+        audit.verify_rehearsal_baseline(report, altered)
+    altered = deepcopy(baseline)
+    del altered["counts"]["source_rows"]
+    with pytest.raises(ValueError, match="count contract"):
+        audit.verify_rehearsal_baseline(report, altered)
+    altered = deepcopy(baseline)
+    altered["statuses"]["CONFLICT_SCALAR_DATE"] = 999
+    with pytest.raises(RuntimeError, match="BASELINE_STATUS_DRIFT"):
+        audit.verify_rehearsal_baseline(report, altered)
+    altered = deepcopy(baseline)
+    altered["write_authorized"] = True
+    with pytest.raises(ValueError, match="cannot authorize"):
+        audit.verify_rehearsal_baseline(report, altered)
+
+
+def test_complete_baseline_verifier_blocks_source_snapshot_drift():
+    report = audit.candidate_summary([_source(41, "20-21/10/2011")], _owner())
+    report["snapshot_sha256"] = "0" * 64
+    with pytest.raises(RuntimeError, match="SOURCE_SNAPSHOT_DRIFT"):
+        audit.verify_rehearsal_baseline(report, {
+            "schema_version": "gxp-period-rehearsal-readonly-baseline/v1",
+            "database_name": "gxp_legacy_rehearsal", "write_authorized": False,
+            "source_snapshot_sha256": (
+                __import__("tools.backfill_inspection_outcome_periods",
+                           fromlist=["CANONICAL_SNAPSHOT_SHA256"])
+                .CANONICAL_SNAPSHOT_SHA256),
+        })

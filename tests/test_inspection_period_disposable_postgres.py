@@ -119,10 +119,10 @@ def _seed(conn):
                 inspection_period_state=None,
             ))
         session.flush()
-    # Session is bound to a caller-owned Connection. Session.commit() does
-    # not guarantee committing the outer Connection transaction in SQLAlchemy
-    # join_transaction_mode; explicitly commit the synthetic fixture once.
-    conn.commit()
+        # Critical: Session.close() can ROLLBACK a Connection transaction
+        # opened by that Session. Commit the disposable seed on the
+        # Connection WHILE the Session is still open, before context exit.
+        conn.commit()
     return [_source(ident, dates) for ident, _, _, dates in cases]
 
 

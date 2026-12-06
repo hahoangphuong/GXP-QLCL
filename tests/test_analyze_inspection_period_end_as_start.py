@@ -170,6 +170,7 @@ def test_forensic_end_to_end_private_report_no_overwrite(monkeypatch, tmp_path):
     inputs[0].write_text(__import__("json").dumps(queue), encoding="utf-8")
     inputs[1].write_text(__import__("json").dumps(summary), encoding="utf-8")
     inputs[2].write_text(__import__("json").dumps(receipt), encoding="utf-8")
+    verified["trusted_manifest_sha256"] = receipt["private_manifest_canonical_sha256"]
     destination = output_dir / "report.json"
     result = forensic.create_forensic_report(
         source_dir / "manifest.json", inputs[2],
@@ -180,3 +181,68 @@ def test_forensic_end_to_end_private_report_no_overwrite(monkeypatch, tmp_path):
         forensic.create_forensic_report(
             source_dir / "manifest.json", inputs[2],
             source_dir / "baseline.json", inputs[0], inputs[1], destination)
+
+
+def test_forged_self_consistent_queue_and_summary_blocked_by_verified_manifest(
+        monkeypatch, tmp_path):
+    """Rehashing both edited files must not bypass the source owner boundary."""
+    import json
+    from tools.build_inspection_period_decision_dossier import _exclusive_private_output
+    from tools.build_inspection_period_blocked_review_queue import build_triage_queue
+
+    queue, summary, receipt, verified = fixture_rows()
+    # Build one genuine baseline manifest using full fields expected by triage.
+    entries = []
+    for row in queue["entries"]:
+        entries.append({
+            "legacy_inspection_id": row["legacy_inspection_id"],
+            "case_id": "case-" + str(row["legacy_inspection_id"]),
+            "outcome_id": "outcome-" + str(row["legacy_inspection_id"]),
+            "planner_status": row["planner_status"],
+            "decision": "DO_NOT_MIGRATE",
+            "source_state": "KNOWN",
+            "scalar_conflict_morphology": row["scalar_conflict_morphology"],
+            "source_visits": row["source_visits"],
+            "observed_scalar_start": row["observed_scalar_start"],
+            "observed_scalar_end": row["observed_scalar_end"],
+            "observed_period_state": None,
+        })
+    manifest = {"records": entries}
+    manifest_hash = _hash(manifest)
+    receipt["private_manifest_canonical_sha256"] = manifest_hash
+    receipt["candidate_cohort_sha256"] = "c" * 64
+    receipt["blocked_count"] = len(entries)
+    genuine_queue, genuine_summary = build_triage_queue(manifest, receipt, verified)
+
+    directory = tmp_path / "private"
+    directory.mkdir(mode=0o700)
+    directory.chmod(0o700)
+    paths = {
+        "manifest": directory / "manifest.json",
+        "receipt": directory / "receipt.json",
+        "queue": directory / "queue.json",
+        "summary": directory / "summary.json",
+    }
+    for name, data in (
+        ("manifest", manifest), ("receipt", receipt),
+        ("queue", genuine_queue), ("summary", genuine_summary),
+    ):
+        _exclusive_private_output(paths[name], data)
+
+    monkeypatch.setattr(forensic, "verify_private_dossier", lambda *args: verified)
+    # Tamper one source date but rebuild all queue-side hashes and counts.
+    altered = copy.deepcopy(genuine_queue)
+    for row in altered["entries"]:
+        if row["scalar_conflict_morphology"] == "SCALAR_START_EQUALS_SOURCE_END":
+            row["source_visits"][0]["started_on"] = "2011-10-19"
+            break
+    forged_summary = copy.deepcopy(genuine_summary)
+    forged_summary["private_triage_sha256"] = _hash(altered)
+    paths["queue"].write_text(json.dumps(altered), encoding="utf-8")
+    paths["summary"].write_text(json.dumps(forged_summary), encoding="utf-8")
+    output = directory / "forensics.json"
+    with pytest.raises(DossierIntegrityError, match="FORENSIC_QUEUE_NOT_SOURCE_DERIVED"):
+        forensic.create_forensic_report(
+            paths["manifest"], paths["receipt"], directory / "baseline.json",
+            paths["queue"], paths["summary"], output)
+    assert not output.exists()

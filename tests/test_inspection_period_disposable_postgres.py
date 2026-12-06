@@ -18,7 +18,7 @@ from sqlalchemy.orm import Session
 from backend.app.db.base import Base
 from backend.app.db.enums import CaseState, LegacyEntityType
 from backend.app.db.models.phase1 import (
-    Company, Site, Case, LegacyIdMap, InspectionOutcome,
+    Company, Site, ProductionLine, Case, LegacyIdMap, InspectionOutcome,
     InspectionPeriodSegment,
 )
 from tools.materialize_inspection_period_segments import (
@@ -56,7 +56,8 @@ def disposable_connection():
             conn.exec_driver_sql(f'SET search_path TO "{schema}", public')
             conn.commit()
             Base.metadata.create_all(conn, tables=[
-                Company.__table__, Site.__table__, Case.__table__,
+                Company.__table__, Site.__table__, ProductionLine.__table__,
+                Case.__table__,
                 LegacyIdMap.__table__, InspectionOutcome.__table__,
                 InspectionPeriodSegment.__table__,
             ], checkfirst=False)

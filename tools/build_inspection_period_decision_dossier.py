@@ -166,6 +166,10 @@ def generate_review_dossier(snapshot_path: Path, baseline_path: Path,
     if (not private_output.parent.is_dir() or not receipt_output.parent.is_dir()
             or private_output.parent.resolve() != receipt_output.parent.resolve()):
         raise RuntimeError("BLOCKED=REVIEW_PRIVATE_OUTPUT_DIRECTORY_REQUIRED")
+    # Require a new user-private review folder, never write private identifiers
+    # beneath a shared build directory, public workspace or checked-in tree.
+    if (private_output.parent.stat().st_mode & 0o077) != 0:
+        raise RuntimeError("BLOCKED=REVIEW_DIRECTORY_NOT_PRIVATE")
     if (private_output.exists() or private_output.is_symlink()
             or receipt_output.exists() or receipt_output.is_symlink()):
         raise RuntimeError("BLOCKED=REVIEW_OUTPUT_EXISTS")

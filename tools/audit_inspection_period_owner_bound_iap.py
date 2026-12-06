@@ -312,7 +312,17 @@ def verify_rehearsal_baseline(summary, baseline):
         "all_plan_evidence_sha256",
     ):
         verify_expected_evidence_digest(summary, baseline.get(field), field)
-    for field, expected in baseline.get("counts", {}).items():
+    required_counts = {
+        "source_rows", "canonical_case_rows", "legacy_id_map_case_rows",
+        "inspection_outcome_rows", "inspection_segment_rows",
+        "candidate_single_count", "candidate_multi_count",
+        "candidate_source_segment_count",
+    }
+    counts = baseline.get("counts")
+    if not isinstance(counts, dict) or set(counts) != required_counts:
+        raise ValueError("baseline count contract incomplete or unknown")
+    for field in sorted(required_counts):
+        expected = counts[field]
         if type(expected) is not int or summary.get(field) != expected:
             raise RuntimeError("BLOCKED=BASELINE_COUNT_DRIFT:" + field)
     for field in ("statuses", "single_candidate_scalar_evidence"):

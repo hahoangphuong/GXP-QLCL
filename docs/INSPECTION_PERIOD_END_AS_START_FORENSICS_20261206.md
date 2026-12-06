@@ -114,7 +114,7 @@ QA receipt:
 The report confirms manifest hash
 `0a9254b4716d3c6162f922a6ab59be21d087cddb383e053c278ebb856fdd3363`
 and triage queue hash
-`702d6cb32a0ab919fae48cfaf16f6b842c8692bceb80475523dc52d1de`
+`702d6cb32a0ab919fae48cfaf16f6b842c8692bceb0d9bec80475523dc52d1de`
 as matching the pinned source lineage. It reports 1,007 blocked records,
 772 end-as-start and 120 other-start cases:
 

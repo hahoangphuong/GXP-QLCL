@@ -179,3 +179,27 @@ Kết quả này độc lập với lượt kiểm thử PostgreSQL trước đ�
 không kiểm chứng một giao dịch migration có ghi trên rehearsal.
 Approval vẫn NOT_APPROVED, cả PR #754 và #752 vẫn phải xử lý theo
 quyết định riêng. Không có lệnh apply nào được cấp quyền.
+
+
+## 8. Batch XIX — hướng xử lý có ưu tiên cho 1.007 hồ sơ bị chặn
+
+Sau khi xác minh **148/148** offline regression và manifest
+`private_dossier_integrity=VERIFIED` trên WSL, đã bổ sung công cụ
+offline `tools/build_inspection_period_blocked_review_queue.py`
+và regression `tests/test_inspection_period_blocked_review_queue.py`.
+
+Công cụ tái sử dụng manifest đã được xác minh; không cần đọc IAP
+hoặc PostgreSQL. Nó chỉ tạo queue **1.007 bản ghi không đủ điều kiện**,
+được phân nhóm: 6 multi/scalar, 892 scalar/source conflict, 109
+source date unresolved. Toàn bộ record có
+`migration_decision=DO_NOT_MIGRATE`, `review_state=UNREVIEWED`,
+`auto_resolved=false`. Output private quyền 0600, thư mục 0700.
+Tệp summary chỉ hiển thị tổng hợp và SHA-256 queue, không hiển thị
+Case ID hay ngày nguồn.
+
+Xem `docs/INSPECTION_PERIOD_BLOCKED_REVIEW_GUIDE_20261206.md`
+để biết cách xử lý có chứng cứ, tiêu chí quyết định, và cách
+re-qualification trên owner khi cần sửa thông tin lịch sử.
+
+**Chưa kiểm thử WSL batch XIX.** Không thay đổi approved cohort,
+không tạo lệnh apply và không cho phép ghi rehearsal/production.

@@ -219,3 +219,27 @@ def test_no_database_or_network_writer():
                    "subprocess.run(", "INSERT INTO", "UPDATE inspection",
                    "DELETE FROM", "--apply"):
         assert banned not in source
+
+
+def test_empty_initializer_refuses_unverified_packet(tmp_path):
+    tmp_path.chmod(0o700)
+    a = tmp_path / "packet.json"
+    b = tmp_path / "summary.json"
+    c = tmp_path / "review.json"
+    for f in (a,b):
+        f.write_text("{}")
+        f.chmod(0o600)
+    with pytest.raises(DossierIntegrityError, match="PINNED_SOURCE_DRIFT"):
+        audit.initialize_empty(a,b,c)
+    assert not c.exists()
+
+
+def test_cli_pins_hash_to_verified_private_cohort(tmp_path):
+    packets, summary, decisions = fixture()
+    tmp_path.chmod(0o700)
+    a,b,c = (tmp_path / n for n in ("packet.json","summary.json","review.json"))
+    for f, value in ((a,packets),(b,summary),(c,decisions)):
+        f.write_text(json.dumps(value))
+        f.chmod(0o600)
+    with pytest.raises(DossierIntegrityError, match="PINNED_SOURCE_DRIFT"):
+        audit.run(a,b,c)

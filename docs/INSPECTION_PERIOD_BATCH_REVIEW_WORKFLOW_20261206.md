@@ -121,3 +121,23 @@ been qualified on WSL**; no run or result is claimed.
 Existing blocked cases remain `DO_NOT_MIGRATE` (1,007
 in all), the 526 candidates remain pending and PR #754/#752
 remain Draft. There is no apply or migration permission.
+
+
+## Batch XXX — verified WSL result (06/12/2026)
+
+Exact-head WSL qualification at `be2008f6d827727a81c0c05da075b0c2d72e3ab6`:
+
+- **310/310 focused offline tests PASS**, 0 failures, 4.36 seconds.
+- QA receipt: `/home/phuong/gxp-qa-receipts/inspection-period/be2008f6d827-focused-fg5PY8Zz/receipt.json`.
+- Successfully prepared the first **60 of 120** `OTHER_START` cases; **60** remain unselected in this group.
+- Private batch file (WSL only): `/home/phuong/gxp-inspection-review.Q9haysrw/review-batch-other-start-01.json`.
+- Immutable base register digest: `86ad0de620b024ebf3faf4371b8a0b8ac8738ee423111d76b7d4787ecf8aa6cc`.
+- Prepared batch digest: `d23869b9bdab60a5c4641702e3005a921a8385996f10ecadb846ac393b6a8603`.
+- Output attested: `reviewed_or_approved_automatically=false`,
+  `migration_authorized=false`, `database_mutated=false`.
+
+**Prepared does not mean reviewed.** There are still zero operator-supplied conclusions. Do not run `commit` or create a successor register until an authorized reviewer has examined primary documentary evidence and entered completed entries deliberately. Never re-run the same `prepare` with the same output filename: worklists are private and non-overwriting.
+
+The other 60 `OTHER_START` cases may be prepared independently as another immutable, separate private batch only if needed; however doing so **does not increase adjudicated case counts**. The remaining 772 `END_AS_START` cases are also blocked and await source-document review.
+
+This documentation-only update does not modify the tool or tests and needs no repeat WSL QA. No database write, migration, merge or deploy occurred. PR #754/#752 remain Draft.

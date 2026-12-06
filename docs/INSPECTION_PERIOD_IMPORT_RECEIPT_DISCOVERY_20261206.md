@@ -189,3 +189,53 @@ the regex warning fix and unfiltered inventory extension
 are **unverified on WSL** until another combined focused QA.
 No DB access is needed for this inventory extension beyond the
 same read-only SSH listing. No migration authorization follows.
+
+
+## Batch XXVI — VERIFIED 226 PASS, full 17/17 receipt inventory (06/12/2026)
+
+WSL at exact SHA `2f253ae265d7e1b501150b4cf968c17bc2de4dc0`
+passed **226/226 focused offline tests**, and read-only IAP inventory
+parsed all **17/17** discovered `report.json` files in the
+three allowlisted roots. Modes: `rehearsal=9`, `validation=8`.
+Grouped UTC start dates: 25/08/2026=5, 26/08=6,
+28/08=3, 29/08=1, 02/09=2. **09/09/2026=0**.
+All 9 rehearsal-specific receipts were dated 26/08–02/09,
+had snapshot SHA `b3bde05963e4e4d14d5b244e7c62b0f810f1cbbe206750574def6a366bdf7296`,
+and no `pass` receipt carried a usable deployment SHA.
+The 17 files have now all been classified within their search
+scope, so the previously unresolved eight files cannot conceal
+a 09/09 date **within these same three roots**.
+
+This does **not** exclude a different report root, nor prove
+absence of the 09/09 importer execution. The source commit
+SHA and snapshot SHA used at owner creation remain UNKNOWN.
+
+## Batch XXVII — bounded alternate artifact directory discovery
+
+New independent, read-only tool
+`tools/discover_inspection_alternate_import_roots_iap.py`
+is limited to **/opt/gxp** and **/var/lib/gxp** (no global
+filesystem/home enumeration). It skips symlinks and known
+credential/database/runtime directories, walks no more than
+seven directory levels and 12,000 visited directories,
+and limits direct-child receipt inspection to 300
+files of at most 5 MB each. The three previously checked
+roots are excluded, so this phase does not repeat the same
+evidence. The remote command emits **only aggregate**
+alternate root/report counts, start-day histograms, and
+boolean/count flags for any `rehearsal`-target receipt
+started on 09/09/2026. It never prints a file path, source
+worksheet, secret, DB URL, Git SHA, audit payload or record ID.
+
+Even a 09/09 receipt with a well-formed Git SHA is reported
+only as **a lead**, not confirmed importer execution.
+An absent receipt or truncated walk must remain UNKNOWN;
+`historical_importer_commit_confirmed=false`,
+`migration_authorized=false`, `database_mutated=false`.
+
+Batch XXVII adds 12 focused offline regression tests
+for malformed aggregates, spoofed fields, private metadata,
+scope limits and redacted remote failures. It is **pending WSL
+exact-head offline qualification and read-only execution**.
+All 1,007 historical blocked records stay blocked, all
+526 candidates stay unapproved, and PR #754/#752 remain Draft.

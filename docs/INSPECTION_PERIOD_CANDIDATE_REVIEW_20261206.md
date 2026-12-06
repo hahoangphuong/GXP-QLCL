@@ -123,3 +123,65 @@ snapshot, and does not authorize deployment or migration.
 All 526 candidates still await business review and explicit
 authorization; all 1,007 previously blocked records remain
 `DO_NOT_MIGRATE`. PR #754 and #752 remain Draft.
+
+
+## Batch XXXIII — four scalar/visit evidence cohorts for 526 pending candidates
+
+The operator verified Batch XXXII at
+`f73df74039a97fc6ac63223091e6b7d773576324`:
+**366/366 focused regression tests PASS**, private 526-case
+review packet produced, 532 expected segments and 0 approvals.
+The private candidate review packet's verified SHA-256 is
+`6ea45fd588a884c3082c64e7c3053193602b4b97aaae4d6cf0ffc58f47cba4a7`.
+
+Batch XXXIII introduces the **separate read-only diagnostic**
+`tools/analyze_inspection_period_candidate_shapes.py`.
+It accepts only this exact WSL-verified candidate packet,
+its matching private summary, and private mode 0600/0700.
+It independently checks date and interval geometry,
+Case/Outcome uniqueness, candidate classifications and
+current scalar states for all 526 records. It counts
+four explicit, non-overlapping categories:
+
+- `SCALAR_EXACT_SOURCE_INTERVAL`: one-visit candidate,
+  scalar start and end match original visit.
+- `SCALAR_SOURCE_START_ONLY`: one-visit candidate, scalar
+  start matches original visit and scalar end is null.
+- `SCALAR_BOTH_NULL`: one-visit candidate, both scalar fields
+  are null.
+- `MULTI_SCALAR_BOTH_NULL`: two-visit candidate with
+  both scalar fields null; visits must not overlap.
+
+The four groups must sum to **526** and their total source
+segments to **532**; the first three sum to **520** singles,
+and the fourth must be **6** multi-visits. The diagnostic
+emits **counts only** and the pinned SHA, with no IDs,
+dates, names or source worksheets. It does not invent
+document evidence, perform IAP, or confirm current
+owner state. It always reports
+`owner_freshness_verified=false`,
+`business_documents_reviewed=false`,
+`business_approval_verified=false`,
+`migration_authorized=false`,
+`database_mutated=false`.
+
+Run **after** new source SHA passes the combined focused
+offline tests:
+
+```bash
+OUT="$HOME/gxp-inspection-review.Q9haysrw"
+python -B -m tools.analyze_inspection_period_candidate_shapes \
+  --private-candidates "$OUT/candidate-review-packets.json" \
+  --candidate-summary "$OUT/candidate-review-summary.json"
+```
+
+The output can be used to prioritize manual source verification:
+start-only and both-null scalar dates call for careful document
+comparison, multi-visits need each separate inspection interval,
+and even exact scalar match is **not** documentary approval.
+Owner evidence is historical; use a separate READ ONLY
+IAP fresh-owner requalification before **any future**
+authorization or migration design.
+
+**Not yet executed on WSL.** The current verified baseline
+remains 366 PASS; no new database write, merge or deploy.

@@ -115,8 +115,8 @@ if [[ -n "${GXP_QA_SHADOW_SNAPSHOT:-}" ]]; then
     echo "BLOCKED=SHADOW_SOURCE_NOT_FOUND" >&2
     exit 2
   fi
-  "$PYTHON" -B -m tools.shadow_replay_inspection_periods \\
-    --snapshot "$GXP_QA_SHADOW_SNAPSHOT" \\
+  "$PYTHON" -B -m tools.shadow_replay_inspection_periods \
+    --snapshot "$GXP_QA_SHADOW_SNAPSHOT" \
     --baseline docs/inspection-period-rehearsal-baseline-20261206.json
 fi
 

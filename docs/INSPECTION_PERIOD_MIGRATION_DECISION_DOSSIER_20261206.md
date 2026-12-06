@@ -141,3 +141,41 @@ python -B -m tools.verify_inspection_period_decision_dossier \
 Không kết nối IAP, PostgreSQL hay rehearsal. Công cụ không thể cấp
 phép migration. Kết quả xác minh độc lập này chỉ được coi là PASS khi
 có log WSL trên commit cụ thể.
+
+
+## 7. Kiểm chứng độc lập manifest — kết quả WSL đã xác nhận
+
+Lượt chạy nguồn chính xác
+`1c86f32ff4cb071c6999b653921c1790b6899540`
+xác nhận **148/148 focused offline PASS**.
+
+Bộ `verify_inspection_period_decision_dossier.py` đọc lại file manifest
+và receipt riêng tư đã tạo trước đó, không kết nối IAP hoặc PostgreSQL,
+và trả về:
+
+```json
+{
+  "baseline_check": "MATCHED",
+  "blocked_count": 1007,
+  "candidate_count": 526,
+  "expected_candidate_segments": 532,
+  "migration_performed": false,
+  "private_dossier_integrity": "VERIFIED",
+  "schema_version": "gxp-inspection-period-dossier-local-verification/v1",
+  "source_rows": 1533,
+  "write_authorized": false
+}
+```
+
+QA receipt ở WSL:
+`/home/phuong/gxp-qa-receipts/inspection-period/1c86f32ff4cb-focused-0FMqODee/receipt.json`.
+
+Kết quả này độc lập với lượt kiểm thử PostgreSQL trước đó:
+`f0347ef498e7554808f34f47252bb6249f259862` đã xác nhận
+127 PASS offline, 2 PASS PostgreSQL và shadow replay toàn bộ
+526 hồ sơ / 532 segment, 526 idempotent và midway failure rollback.
+
+**Phạm vi:** manifest được bảo toàn, nguồn và owner khớp baseline;
+không kiểm chứng một giao dịch migration có ghi trên rehearsal.
+Approval vẫn NOT_APPROVED, cả PR #754 và #752 vẫn phải xử lý theo
+quyết định riêng. Không có lệnh apply nào được cấp quyền.

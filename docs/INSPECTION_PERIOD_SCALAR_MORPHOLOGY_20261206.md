@@ -486,3 +486,28 @@ bash tools/run_inspection_period_ephemeral_postgres_qa.sh EXACT_SHA
 ```
 A passing offline test is NOT a passing PostgreSQL integration test
 and neither one is an approval to migrate rehearsal.
+
+
+## Batch XIV — PostgreSQL 16.15 loopback guard correction
+
+User WSL run of the ephemeral PostgreSQL 16.15 cluster at
+`7d2405eaf057c4b99229e122bf5ff930eb647881`:
+offline **95 PASS**; the local PostgreSQL server and disposable
+`gxp_qlcl_test` database started successfully, but **both integration
+tests ERROR at fixture setup** before creating any test schema.
+The failing check compared PostgreSQL's
+`inet_server_addr()::text` to literal `127.0.0.1` / `::1`.
+The PostgreSQL inet textual format can include its `/32` or
+`/128` prefix length; therefore a genuine loopback server can be
+rejected even though the URL and temporary cluster are correct.
+
+The fixture now queries `host(inet_server_addr())`, which returns
+the IP address without a prefix length, and compares it using Python
+`ipaddress.ip_address` to **only** `127.0.0.1` or `::1`.
+It rejects malformed addresses, missing values, IPv4-mapped IPv6,
+all non-loopback addresses and wrong database names. Offline
+positive/negative tests cover the guard, but the integration suite
+must be re-run on the WSL temporary server for actual proof.
+
+No rehearsal or production writes or migrations occurred. The
+pinned 526-Case / 532-segment rehearsal baseline remains unchanged.

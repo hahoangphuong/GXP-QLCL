@@ -110,6 +110,9 @@ def analyze(source_rows, database_rows):
     other_start_relative = Counter()
     delta_days = Counter()
     calendar_relationships = Counter()
+    delta_bands = Counter()
+    outlier_ids = defaultdict(list)
+    state_by_morphology = Counter()
     examples = defaultdict(list)
     for ident, row in sorted(source.items()):
         raw = database.get(ident)
@@ -123,6 +126,7 @@ def analyze(source_rows, database_rows):
         start, end = _date(raw["start"]), _date(raw["end"])
         status = classify_scalar(start, end, parsed.segments)
         statuses[status] += 1
+        state_by_morphology[status + ":" + str(raw.get("state"))] += 1
         if len(examples[status]) < 10:
             examples[status].append(ident)
         if status in {"END_AS_START", "OTHER_START_END_NULL"}:
@@ -139,6 +143,17 @@ def analyze(source_rows, database_rows):
                     else "INSIDE_SOURCE_RANGE"
                 ] += 1
                 delta_days[str(delta)] += 1
+                absolute = abs(delta)
+                band = (
+                    "1_TO_7_DAYS" if absolute <= 7 else
+                    "8_TO_31_DAYS" if absolute <= 31 else
+                    "32_TO_90_DAYS" if absolute <= 90 else
+                    "91_TO_365_DAYS" if absolute <= 365 else
+                    "OVER_365_DAYS"
+                )
+                delta_bands[band] += 1
+                if absolute > 90:
+                    outlier_ids[band].append(ident)
                 # These are diagnostics about date text, not repair heuristics.
                 # A swapped day/month only counts when both are actual dates.
                 if start.year == segment.ended_on.year:
@@ -152,6 +167,10 @@ def analyze(source_rows, database_rows):
                         and start.month == segment.ended_on.day
                         and start.day == segment.ended_on.month):
                     calendar_relationships["POSSIBLE_DAY_MONTH_SWAP"] += 1
+    if sum(delta_days.values()) != statuses["OTHER_START_END_NULL"]:
+        raise ValueError("scalar delta classification is incomplete")
+    if sum(delta_bands.values()) != statuses["OTHER_START_END_NULL"]:
+        raise ValueError("scalar delta bands do not partition all records")
     return {
         "source_rows": len(source),
         "database_rows": len(database),
@@ -159,6 +178,9 @@ def analyze(source_rows, database_rows):
         "source_state_counts": dict(sorted(states.items())),
         "secondary_source_date_matches": dict(sorted(other_source_dates.items())),
         "other_scalar_relation": dict(sorted(other_start_relative.items())),
+        "other_scalar_delta_bands": dict(sorted(delta_bands.items())),
+        "other_scalar_outlier_ids": {k: sorted(v) for k, v in sorted(outlier_ids.items())},
+        "morphology_by_stored_period_state": dict(sorted(state_by_morphology.items())),
         "other_scalar_delta_days_from_source_end": dict(
             sorted(delta_days.items(), key=lambda item: int(item[0]))),
         "other_scalar_calendar_relationships": dict(sorted(calendar_relationships.items())),

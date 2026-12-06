@@ -21,6 +21,10 @@ PINNED_MANIFEST_SHA = "0a9254b4716d3c6162f922a6ab59be21d087cddb383e053c278ebb856
 PINNED_COHORT_SHA = "0dd0eef17b2359fc843778c96a85b8673b17f73dca7625b040eaf70ef81541f6"
 PINNED_CANDIDATES = 526
 PINNED_SEGMENTS = 532
+PINNED_STATUS_COUNTS = {
+    "CANDIDATE_SINGLE_SOURCE_VERIFIED": 520,
+    "CANDIDATE_MULTI_SOURCE_VERIFIED": 6,
+}
 
 STATUSES = {
     "CANDIDATE_SINGLE_SOURCE_VERIFIED": 1,
@@ -114,10 +118,7 @@ def project_candidates(manifest, receipt, verification):
             ],
         })
     _guard(segments == PINNED_SEGMENTS
-           and dict(count) == {
-               "CANDIDATE_SINGLE_SOURCE_VERIFIED": 520,
-               "CANDIDATE_MULTI_SOURCE_VERIFIED": 6,
-           }, "ACCOUNTING")
+           and dict(count) == PINNED_STATUS_COUNTS, "ACCOUNTING")
     _guard([p["legacy_inspection_id"] for p in packets] ==
            sorted(legacy_ids), "CANDIDATE_ORDER")
     private = {

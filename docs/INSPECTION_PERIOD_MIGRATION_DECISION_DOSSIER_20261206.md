@@ -95,3 +95,49 @@ duplicate và rollback nếu bất kỳ bất biến nào sai.
 Các điều kiện này **chưa được kiểm chứng trên rehearsal có ghi**,
 chỉ được chứng minh trên schema WSL tạm được tạo từ owner evidence
 read-only. Không merge PR #754/#752 chỉ vì receipt PASS.
+
+
+## 5. Kết quả lập hồ sơ trên WSL — đã xác minh
+
+Lượt kiểm thử ở commit
+`e55b2c604e04e87bf9db03be8c2cf97a7fc0d45d`:
+
+- **139/139 offline regression PASS**.
+- IAP READ ONLY baseline **MATCHED**, snapshot SHA-256
+  `234498b1f74d811ef0fb6f39a71af42919cdd440cad9e53d82c287d526588666`.
+- Tổng **1.533** hồ sơ, **526** chờ phê duyệt, **1.007** bị chặn,
+  dự kiến **532** segment.
+- Candidate cohort digest:
+  `0dd0eef17b2359fc843778c96a85b8673b17f73dca7625b040eaf70ef81541f6`.
+- Private manifest canonical SHA-256:
+  `0a9254b4716d3c6162f922a6ab59be21d087cddb383e053c278ebb856fdd3363`.
+- File chi tiết được tạo tại
+  `/home/phuong/gxp-inspection-review.Q9haysrw/private-manifest.json`;
+  receipt được tạo cùng thư mục.
+- QA receipt offline nằm tại
+  `/home/phuong/gxp-qa-receipts/inspection-period/e55b2c604e04-focused-ZR7getV8/receipt.json`.
+- `approval_state=NOT_APPROVED`,
+  `write_authorized=false`,
+  `migration_performed=false`.
+
+## 6. Công cụ kiểm chứng độc lập manifest (chưa chạy WSL)
+
+`tools/verify_inspection_period_decision_dossier.py` chỉ đọc ba file:
+private manifest, aggregate receipt và baseline đã khóa. Nó kiểm tra
+quyền thư mục 0700, file 0600, hash canonical của manifest/cohort,
+sự duy nhất của owner, ID, ordinal liên tiếp, khoảng ngày hợp lệ,
+đúng 526/1.007 hồ sơ và 532 segment, trạng thái
+`NOT_APPROVED`, cùng các dấu vân tay và số liệu baseline.
+
+Lệnh ví dụ trên WSL:
+
+```bash
+python -B -m tools.verify_inspection_period_decision_dossier \
+  --private-manifest "$HOME/gxp-inspection-review.Q9haysrw/private-manifest.json" \
+  --receipt "$HOME/gxp-inspection-review.Q9haysrw/aggregate-receipt.json" \
+  --baseline docs/inspection-period-rehearsal-baseline-20261206.json
+```
+
+Không kết nối IAP, PostgreSQL hay rehearsal. Công cụ không thể cấp
+phép migration. Kết quả xác minh độc lập này chỉ được coi là PASS khi
+có log WSL trên commit cụ thể.

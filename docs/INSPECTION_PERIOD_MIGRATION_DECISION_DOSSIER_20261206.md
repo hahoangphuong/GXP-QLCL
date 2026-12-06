@@ -228,3 +228,32 @@ Công cụ và regression mới **chưa qua lượt WSL**. Kết quả kỹ thu�
 đã xác nhận gần nhất vẫn là 158 PASS offline, queue 1.007 hồ sơ
 và 772/120 morphology ở commit
 `536c78de7e2dc042864d6844aef97e7c03b4f6d2`.
+
+
+## Batch XXIII — verified cohort rates and historical source importer investigation
+
+WSL exact-head qualification on
+`3aad863a4eefeb2712ae51cce6156b248c5768f9`
+returned 181/181 focused tests PASS and completed the offline
+`year-cohort-rates.json` report. All 1,533 source rows partition
+as 935 one-visit nonzero-duration, 477 zero-day, 12 multi-visit,
+109 without known visit. Within the comparable 935 records:
+772/935 (82.57%) are end-as-start. This correlates with source
+start years and elapsed visit duration, **not** historic import time.
+
+Direct historical code inspection found that early import revisions
+`80e9fb643b5a88953c9eb1fb390de32922078c24` (21/08/2026)
+and `198717de44119ac6d2dcce6911d54a99e7e53b27` (24/08/2026)
+set `inspected_on=parse_date(bbkt_reference) or parse_date(inspected_at)`.
+Later `519741de4690fa6ba5860d4f0e51eaeb469e58de` (15/10/2026)
+uses single-visit source start/end. Historical deployment
+or actual source snapshot is not yet proven.
+
+Added offline audit
+`tools/audit_inspection_period_historic_import_expression.py`
+and tests to evaluate the former bbkt-first expression against
+each pinned snapshot record and owner observation, without
+attributing causation. See
+`docs/INSPECTION_PERIOD_HISTORIC_IMPORT_EXPRESSION_20261206.md`.
+**New audit is pending WSL testing.** Never infer approval from
+the expression match; 1,007 rows remain DO_NOT_MIGRATE.

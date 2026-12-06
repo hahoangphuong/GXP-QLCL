@@ -139,3 +139,30 @@ Historical importer version, prior post-import manual edits and older
 source snapshots must be independently investigated before any owner
 correction. Future comparisons should normalize by yearly source
 cohort counts; raw year peaks alone are not evidence of an incident.
+
+
+## Batch XXII — normalized denominator follow-through (pending WSL)
+
+The full cohort snapshot was already verified with 172 PASS and
+`end_as_start_count=772` at commit
+`c5a6480f9d2e61e40f6b79542f80cd77697c1453`.
+Raw year peaks alone do not identify a historical importer change.
+New offline tool
+`tools/analyze_inspection_period_year_cohorts.py`
+uses all 1,533 verified source rows, including the 526 pending
+candidates and 1,007 blocked, to calculate source-year and elapsed
+day-band denominators. It deliberately excludes unknown source,
+multi-visit and zero-duration visits from **the rate denominator**,
+while accounting for each in the population partition.
+
+All queue/receipt/manifest SHA boundaries must pass and the original
+772 source-year partition must be reproduced. Output contains only
+aggregate counts and percentages, not owner IDs or private dates.
+Its `root_cause_confirmed` and `migration_authorized` remain
+false. Additional negative tests cover spoofed queue, duplicate
+source IDs, source date modifications, disconnected multi-visit
+ranges and the denominator for longer visits.
+
+Full contract: `docs/INSPECTION_PERIOD_YEAR_COHORT_RATE_CONTRACT_20261206.md`.
+**Awaiting local WSL offline regression and private output**, no
+rehearsal/production writes, no PR merge.

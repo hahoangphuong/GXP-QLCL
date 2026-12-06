@@ -123,17 +123,32 @@ def plan_segments(legacy_rows, canonical_cases):
             rec["status"] = "CONFLICT_SCALAR_DATE"
         elif len(expected) == 1:
             _, source_start, source_end = expected[0]
-            rec["status"] = ("CONFLICT_SCALAR_DATE"
-                if (start is not None and start != source_start) or (end is not None and end != source_end)
-                else "CANDIDATE_SINGLE_SOURCE_VERIFIED")
+            if start is not None and start != source_start:
+                # Preserve the source/state conflict; diagnosing a legacy
+                # scalar as equal to the *end* is not permission to rewrite it.
+                rec["status"] = "CONFLICT_SCALAR_DATE"
+                rec["scalar_conflict_morphology"] = (
+                    "SCALAR_START_EQUALS_SOURCE_END"
+                    if start == source_end and source_start != source_end and end is None
+                    else "SCALAR_START_DIFFERENT_END_NULL"
+                    if end is None else "SCALAR_START_DIFFERENT_END_PRESENT"
+                )
+            elif end is not None and end != source_end:
+                rec["status"] = "CONFLICT_SCALAR_DATE"
+                rec["scalar_conflict_morphology"] = "SCALAR_END_DIFFERENT"
+            else:
+                rec["status"] = "CANDIDATE_SINGLE_SOURCE_VERIFIED"
         else:
             rec["status"] = ("CANDIDATE_MULTI_SOURCE_VERIFIED" if start is None and end is None
                              else "BLOCKED_MULTI_WITH_SCALAR")
     counts = dict(sorted(Counter(item["status"] for item in records).items()))
+    morphology = dict(sorted(Counter(item["scalar_conflict_morphology"]
+        for item in records if "scalar_conflict_morphology" in item).items()))
     eligible = {"CANDIDATE_SINGLE_SOURCE_VERIFIED", "CANDIDATE_MULTI_SOURCE_VERIFIED"}
     return {"schema_version": "inspection-period-segment-source-plan/v1",
             "database_mutated": False,
             "summary": {"rows": len(records), "statuses": counts,
+                        "scalar_conflict_morphology": morphology,
                         "segment_insert_candidates": sum(r["status"] in eligible for r in records),
                         "unresolved": sum(r["status"] not in eligible | {"ALREADY_MATCHES"} for r in records)},
             "records": records}

@@ -1,0 +1,137 @@
+"""Forensic end-as-start analysis remains observational and fail-closed."""
+import copy
+from datetime import date
+
+import pytest
+
+from tools import analyze_inspection_period_end_as_start as forensic
+from tools.build_inspection_period_decision_dossier import _hash
+from tools.verify_inspection_period_decision_dossier import DossierIntegrityError
+
+
+def fixture_rows():
+    def row(ident, morphology, source_start, source_end, scalar):
+        return {
+            "legacy_inspection_id": ident, "planner_status": "CONFLICT_SCALAR_DATE",
+            "review_group": "SCALAR_SOURCE_CONFLICT",
+            "scalar_conflict_morphology": morphology,
+            "source_visits": [{
+                "ordinal": 1, "started_on": source_start, "ended_on": source_end,
+            }],
+            "observed_scalar_start": scalar, "observed_scalar_end": None,
+            "migration_decision": "DO_NOT_MIGRATE", "auto_resolved": False,
+            "review_state": "UNREVIEWED",
+        }
+    queue = {
+        "migration_authorized": False,
+        "source_manifest_sha256": "a" * 64,
+        "entries": [
+            row(41, "SCALAR_START_EQUALS_SOURCE_END",
+                "2011-10-20", "2011-10-21", "2011-10-21"),
+            row(42, "SCALAR_START_EQUALS_SOURCE_END",
+                "2012-12-20", "2012-12-26", "2012-12-26"),
+            row(43, "SCALAR_START_DIFFERENT_END_NULL",
+                "2013-10-20", "2013-10-21", "2013-11-01"),
+        ],
+    }
+    summary = {
+        "private_triage_sha256": _hash(queue),
+        "source_manifest_sha256": "a" * 64,
+        "source_dossier_integrity": "VERIFIED",
+        "migration_authorized": False,
+        "morphology_counts": {
+            "SCALAR_START_EQUALS_SOURCE_END": 2,
+            "SCALAR_START_DIFFERENT_END_NULL": 1,
+        },
+        "category_counts": {"SCALAR_SOURCE_CONFLICT": 3},
+    }
+    receipt = {"blocked_count": 3, "private_manifest_canonical_sha256": "a" * 64}
+    verified = {"private_dossier_integrity": "VERIFIED",
+                "baseline_check": "MATCHED"}
+    return queue, summary, receipt, verified
+
+
+def test_forensic_year_duration_and_other_start_partition():
+    args = fixture_rows()
+    untouched = copy.deepcopy(args[0])
+    result = forensic.analyze_end_as_start(*args)
+    assert args[0] == untouched
+    assert result["end_as_start_count"] == 2
+    assert result["other_start_count"] == 1
+    assert result["end_as_start_source_start_years"] == {"2011": 1, "2012": 1}
+    assert result["end_as_start_duration_days"] == {"1": 1, "6": 1}
+    assert result["end_as_start_duration_bands"] == {
+        "FOUR_TO_SEVEN": 1, "ONE": 1,
+    }
+    assert result["other_start_relation"] == {"AFTER_END": 1}
+    assert result["other_start_delta_bands"] == {"ABS_8_TO_31": 1}
+    assert result["root_cause_confirmed"] is False
+    assert result["auto_resolved_count"] == 0
+    assert result["migration_authorized"] is False
+    assert result["database_mutated"] is False
+    assert "entries" not in result and "legacy_inspection_id" not in result
+
+
+@pytest.mark.parametrize("tamper,expected", [
+    ("queue_hash", "FORENSIC_QUEUE_HASH_DRIFT"),
+    ("manifest_hash", "FORENSIC_MANIFEST_HASH_DRIFT"),
+    ("approval", "FORENSIC_UNSAFE_APPROVAL"),
+    ("unverified", "FORENSIC_SOURCE_NOT_VERIFIED"),
+    ("date", "FORENSIC_END_AS_START_DRIFT"),
+    ("count", "FORENSIC_POPULATION_DRIFT"),
+    ("decision", "FORENSIC_DECISION_DRIFT"),
+    ("dup", "FORENSIC_DUPLICATE_ID"),
+    ("morph_count", "FORENSIC_CATEGORY_COUNTS_DRIFT"),
+])
+def test_forensic_input_drift_fail_closed(tamper, expected):
+    queue, summary, receipt, verified = fixture_rows()
+    if tamper == "queue_hash":
+        summary["private_triage_sha256"] = "0" * 64
+    elif tamper == "manifest_hash":
+        queue["source_manifest_sha256"] = "b" * 64
+        summary["private_triage_sha256"] = _hash(queue)
+    elif tamper == "approval":
+        queue["migration_authorized"] = True
+        summary["private_triage_sha256"] = _hash(queue)
+    elif tamper == "unverified":
+        verified["private_dossier_integrity"] = "NO"
+    elif tamper == "date":
+        queue["entries"][0]["observed_scalar_start"] = "2011-10-20"
+        summary["private_triage_sha256"] = _hash(queue)
+    elif tamper == "count":
+        receipt["blocked_count"] = 4
+    elif tamper == "decision":
+        queue["entries"][0]["migration_decision"] = "APPROVED"
+        summary["private_triage_sha256"] = _hash(queue)
+    elif tamper == "dup":
+        queue["entries"][1]["legacy_inspection_id"] = 41
+        summary["private_triage_sha256"] = _hash(queue)
+    elif tamper == "morph_count":
+        summary["morphology_counts"]["SCALAR_START_EQUALS_SOURCE_END"] = 999
+    with pytest.raises(DossierIntegrityError, match=expected):
+        forensic.analyze_end_as_start(queue, summary, receipt, verified)
+
+
+def test_forensic_output_must_be_new_and_private(tmp_path):
+    directory = tmp_path / "public"
+    directory.mkdir(mode=0o755)
+    directory.chmod(0o755)
+    with pytest.raises(DossierIntegrityError, match="FORENSIC_OUTPUT_NOT_PRIVATE_NEW"):
+        forensic.create_forensic_report(
+            tmp_path / "source", tmp_path / "receipt", tmp_path / "baseline",
+            tmp_path / "queue", tmp_path / "summary", directory / "output.json")
+
+
+def test_forensic_cli_never_exposes_private_parameters(monkeypatch, capsys):
+    import sys
+    monkeypatch.setattr(forensic, "create_forensic_report",
+        lambda *args: (_ for _ in ()).throw(RuntimeError("PRIVATE_DATE_2011")))
+    monkeypatch.setattr(sys, "argv", [
+        "forensic", "--private-manifest", "a", "--receipt", "b",
+        "--baseline", "c", "--queue", "d", "--queue-summary", "e",
+        "--output", "f",
+    ])
+    with pytest.raises(SystemExit) as exc:
+        forensic.main()
+    assert exc.value.code == 2
+    assert "PRIVATE_DATE_2011" not in capsys.readouterr().err

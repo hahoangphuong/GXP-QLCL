@@ -197,6 +197,9 @@ def test_same_candidate_status_with_changed_scalar_fails_closed(monkeypatch):
     assert approved["records"][0]["status"] == "CANDIDATE_SINGLE_SOURCE_VERIFIED"
     assert _approved(source, current)["records"][0]["status"] == approved["records"][0]["status"]
     session = _Session()
+    # The identity-map projection is a separate read. Simulate the changed
+    # value on the ACTUAL row returned by the fresh SELECT ... FOR UPDATE.
+    session.outcome.inspected_on = date(2011, 10, 20)
     monkeypatch.setattr(writer, "_locked_case_projection",
                         lambda session, legacy_id: [current])
     with pytest.raises(writer.PeriodMaterializationConflict,
@@ -340,3 +343,20 @@ def test_idempotent_cached_projection_cannot_override_state_drift(monkeypatch):
             session, audited_legacy_rows=[source], approved_legacy_ids={41},
             expected_plan=_approved(source))
     assert not session.added and not session.flush_calls
+
+
+def test_stale_candidate_projection_does_not_fake_locked_row_drift(monkeypatch):
+    source = _source()
+    approved = _approved(source)
+    # The projection has source-start instead of NULL, but the freshly
+    # locked Outcome still has the approved NULL/NULL values.
+    stale = _case(start=date(2011, 10, 20))
+    session = _Session()
+    monkeypatch.setattr(writer, "_locked_case_projection",
+                        lambda session, legacy_id: [stale])
+    result = writer.materialize_approved_periods(
+        session, audited_legacy_rows=[source],
+        approved_legacy_ids={41}, expected_plan=approved)
+    assert result["visits_inserted"] == 1
+    assert session.outcome.inspected_to_on == date(2011, 10, 21)
+    assert session.commit_calls == 0

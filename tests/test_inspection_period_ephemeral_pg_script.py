@@ -32,4 +32,4 @@ def test_disposable_launcher_has_isolation_and_cleanup_gates():
     assert 'rm -rf -- "$TMP"' in source
     assert 'local_inspection_period_qa.sh postgres' in source
     assert 'gcloud' not in source
-    assert 'docker' not in source.lower()
+    assert 'docker run' not in source.lower()

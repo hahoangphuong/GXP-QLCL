@@ -253,6 +253,7 @@ def test_empty_register_is_created_exclusively_with_private_permissions(
     summary["source_manifest_sha256"] = "a" * 64
     summary["source_snapshot_sha256"] = "b" * 64
     summary["private_packets_sha256"] = _hash(packets)
+    monkeypatch.setattr(audit, "PINNED_CONFLICT_COUNT", 2)
     monkeypatch.setattr(audit, "PINNED_PRIVATE_PACKETS_SHA256", _hash(packets))
     monkeypatch.setattr(audit, "PINNED_SOURCE_MANIFEST_SHA256", "a" * 64)
     monkeypatch.setattr(audit, "PINNED_SOURCE_SNAPSHOT_SHA256", "b" * 64)

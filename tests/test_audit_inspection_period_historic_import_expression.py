@@ -52,7 +52,7 @@ def test_historic_expression_can_match_one_end_as_start_without_proving_cause():
         "BBKT_PARSE_MATCHES_SOURCE_END": 1,
     }
     assert result["expression_comparison_counts"] == {
-        "END_AS_START:OLD_EXPRESSION_DIFFERENT": 1,
+        "END_AS_START:OLD_EXPRESSION_NULL": 1,
         "END_AS_START:OLD_EXPRESSION_MATCH": 1,
         "OTHER_START:OLD_EXPRESSION_MATCH": 1,
     }

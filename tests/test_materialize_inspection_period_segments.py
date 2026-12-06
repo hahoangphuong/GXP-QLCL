@@ -172,3 +172,40 @@ def test_writer_must_not_overwrite_legacy_scalar_outside_source_interval(monkeyp
             approved_legacy_ids={41}, expected_plan=report)
     assert not session.added and not session.flush_calls
     assert session.commit_calls == 0
+
+
+def test_same_candidate_status_with_changed_scalar_fails_closed(monkeypatch):
+    source = _source()
+    # Both NULL and matching-start/NULL are the same candidate status, yet
+    # they are not the same observed state at the time of source approval.
+    approved = _approved(source, _case())
+    current = _case(start=date(2011, 10, 20))
+    assert approved["records"][0]["status"] == "CANDIDATE_SINGLE_SOURCE_VERIFIED"
+    assert _approved(source, current)["records"][0]["status"] == approved["records"][0]["status"]
+    session = _Session()
+    monkeypatch.setattr(writer, "_locked_case_projection",
+                        lambda session, legacy_id: [current])
+    with pytest.raises(writer.PeriodMaterializationConflict,
+                       match="scalar evidence drifted"):
+        writer.materialize_approved_periods(
+            session, audited_legacy_rows=[source],
+            approved_legacy_ids={41}, expected_plan=approved)
+    assert session.added == []
+    assert session.flush_calls == []
+    assert session.commit_calls == 0
+
+
+def test_missing_approved_scalar_evidence_fails_closed(monkeypatch):
+    source = _source()
+    approved = _approved(source)
+    del approved["records"][0]["observed_scalar_start"]
+    session = _Session()
+    monkeypatch.setattr(writer, "_locked_case_projection",
+                        lambda session, legacy_id: [_case()])
+    with pytest.raises(writer.PeriodMaterializationConflict,
+                       match="approved scalar evidence missing"):
+        writer.materialize_approved_periods(
+            session, audited_legacy_rows=[source],
+            approved_legacy_ids={41}, expected_plan=approved)
+    assert not session.flush_calls
+    assert session.commit_calls == 0

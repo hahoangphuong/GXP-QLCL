@@ -203,3 +203,28 @@ re-qualification trên owner khi cần sửa thông tin lịch sử.
 
 **Chưa kiểm thử WSL batch XIX.** Không thay đổi approved cohort,
 không tạo lệnh apply và không cho phép ghi rehearsal/production.
+
+
+## 9. Batch XX — forensic segmentation của 772 end-as-start (đang chờ WSL)
+
+Đã đối chiếu source importer hiện tại tại
+`backend/app/domain/phase2_import.py`: nó ánh xạ
+`InspectionOutcome.inspected_on` từ source visit **start** và
+`inspected_to_on` từ **end**, không tự suy diễn multi-visit.
+Do đó morphology 772 `scalar start=source end` phải được
+điều tra lịch sử import/update riêng; **không xác nhận root cause**.
+
+Đã tạo công cụ offline
+`tools/analyze_inspection_period_end_as_start.py`
+và regression riêng. Nó khóa manifest và queue digest, phân tích
+năm nguồn, thời lượng nguồn, chênh lệch scalar của nhóm 120,
+kiểm tra lại điều kiện ngày cho từng hồ sơ rồi chỉ xuất summary
+tổng hợp vào file 0600. Không có IAP, PostgreSQL, SQL ghi hoặc
+promote status. Xem
+`docs/INSPECTION_PERIOD_END_AS_START_FORENSICS_20261206.md`
+để phân biệt chứng cứ source với giả thuyết nguyên nhân.
+
+Công cụ và regression mới **chưa qua lượt WSL**. Kết quả kỹ thuật
+đã xác nhận gần nhất vẫn là 158 PASS offline, queue 1.007 hồ sơ
+và 772/120 morphology ở commit
+`536c78de7e2dc042864d6844aef97e7c03b4f6d2`.

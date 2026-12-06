@@ -89,8 +89,13 @@ def _date(value):
         re.fullmatch(r"[0-9TZ:+.\-]+", value))
 
 def validate_result(result):
-    _guard(type(result) is dict
-           and result.get("schema_version") ==
+    _guard(type(result) is dict and set(result) == {
+               "schema_version", "searched_roots", "report_files_found",
+               "all_parsed_reports_count", "all_report_start_days",
+               "all_report_modes", "all_report_target_classes",
+               "rehearsal_reports",
+           }, "FIELDS")
+    _guard(result.get("schema_version") ==
            "inspection-import-receipt-discovery/v1"
            and result.get("searched_roots") == 3,
            "SCHEMA")

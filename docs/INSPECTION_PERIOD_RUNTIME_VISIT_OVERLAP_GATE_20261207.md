@@ -66,3 +66,25 @@ remain as before.
 This correction must be tested on an exact source commit
 via operator WSL and does not by itself authorize merging
 Draft PR #754 or deploying Draft UI PR #752.
+
+
+## Operator WSL qualification — 07/12/2026
+
+The operator executed the **exact source commit**
+`272554dc5d3241ec50a0ba66cbaa5cb46620bba6`
+using `tools/local_inspection_period_qa.sh focused` on WSL.
+
+- `QA_TEST_EXIT=0`
+- **463 tests passed, 0 failed**, in **32.03 seconds**
+- QA receipt: `/home/phuong/gxp-qa-receipts/inspection-period/272554dc5d32-focused-egy3Q1Bu/receipt.json`
+- The operator script reported `RUNTIME_OVERLAP_GUARD=IMPLEMENTED`, `DATABASE_WRITES=NONE`, `MIGRATION_PERFORMED=NO`, and `DEPLOYMENT_PERFORMED=NO`.
+
+This qualifies the backend runtime service change under the focused offline
+test suite, including the real ORM workflow service regressions for
+overlapping/reverse visit intervals. It **does not** establish live Cloud Run
+deployment, a PostgreSQL production acceptance test, approval of the
+526 candidate Cases or any authority to materialize the historical 532 visits.
+PR #754 remains Draft, and UI PR #752 remains Draft.
+
+This appendix is documentation-only and does not invalidate the 463-pass
+exact-code receipt; no further focused run is required solely for this note.

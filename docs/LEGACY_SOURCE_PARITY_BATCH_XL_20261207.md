@@ -173,3 +173,45 @@ approve a historical data patch. Both predate the placeholder
 classification and lack current-workbook acceptance for missing
 source dates or Case timeline. Qualification must pin the final
 candidate SHA and re-run the V4 cohort report once.
+
+## V4 rehearsal cohort receipt and V5 period-shape follow-up
+
+The VM operator's V4 read-only run returned: 1,543 frozen source rows,
+1,533 valid source legacy IDs, 1,496 joined target Cases, 37 source-only IDs,
+10 rows with no source ID, **1,475** Case identities having one or more
+substantive flags. Pin the evidence source SHA256
+`b3bde05963e4e4d14d5b244e7c62b0f810f1cbbe206750574def6a366bdf7296`.
+Unmatched IDs and substantive flags must be investigated separately.
+
+Large source-present differences: `assessment_result` missing in 764 Cases;
+`outcome_result` wrong in 958, missing in 236; `inspected_on` wrong in
+892; `inspected_to_on` missing in 1,143. Decision date/reference each
+missing in 59 and each matched 1,220. The 1,143 missing end dates
+include single-day source visits whose ending date may equal their starting
+date, and multi-day source visits. Neither permits a blanket assumption
+without inspecting their exact original period shape and canonical source
+ownership. V5 now independently classifies `END_ONLY_LEGACY_PROJECTION`,
+`SINGLE_DAY_END_MISSING`, `MULTIDAY_END_MISSING`,
+`BOTH_DATES_MISSING`, `FULL_PERIOD_MATCH` and
+`OTHER_PERIOD_MISMATCH` and includes 30 bounded source identities per
+category.
+
+V4 source grammars: one known visit in 1,412 Case rows, two
+disconnected segments in 11, three in one, 54 pending,
+one non-date expression, one unresolved; 12 source dates missing and
+four not applicable. Never transform multiple disconnected visits into
+an enclosing period. These 1,496 rows are from a frozen workbook, not
+proof of a present-day operator-edited state. Any historical repair tool
+must require a separately approved immutable source and an explicit
+transactional data-correction plan. This diagnostics PR continues to
+authorize **zero historical writes**.
+
+An unrelated but relevant CI qualification failure was found in
+`tests/test_audit_legacy_case_parity_readonly.py`: the official
+`resolve_database_url` path uses `quote_plus`, and SQLAlchemy URL
+password parsing does not interpret `+` as a space. The audit-only URL
+builder now uses `sqlalchemy.engine.URL.create` from the exact parsed
+runtime `DB_*` values; a directly specified `DATABASE_URL` remains
+authoritative. Regressions cover special credentials and prevent remote
+or wrong-target database access. The production application configuration
+is left unchanged by this patch.

@@ -306,15 +306,33 @@ def compare_legacy_source_rows(source_rows: list[dict[str, Any]], target_rows: l
     current workbook. This is read-only mismatch *discovery*, not an apply plan.
     """
     from collections import Counter, defaultdict
-    from backend.app.domain.phase2_import import normalize_row, parse_dt, parse_int
+    from backend.app.domain.phase2_import import parse_dt, parse_int
+    from backend.app.domain.legacy_db_ktra_reconciliation import parse_legacy_inspection_decision
     from backend.app.domain.inspection_periods import (
         InspectionPeriodSourceState, parse_legacy_inspection_periods,
     )
 
     source_by_id: dict[int, dict[str, Any]] = {}
     blocked_source: list[dict[str, Any]] = []
+    # This audit is executed from a pinned PR file against a deployed main
+    # checkout. Never load the in-flight importer's FIELD_ALIASES at runtime:
+    # it can be older than the candidate and silently classify EVERY Đ. giá
+    # as source missing. Resolve exact V1 legacy headers here instead.
+    source_fields = {
+        "site_legacy_id_ref": "ID CƠ SỞ",
+        "submitted_at": "Ngày nộp",
+        "dossier_code": "Mã hồ sơ",
+        "assessed_at": "Ngày thẩm định",
+        "assessor_name": "Người thẩm định",
+        "assessment_result": "Kết quả",
+        "outcome_result": "Đ. giá",
+        "inspected_at": "Ngày K.tra",
+        "decision_reference": "Q. định",
+    }
     for raw in source_rows:
-        row = normalize_row(raw)
+        row = {"ID": raw.get("ID")}
+        for target, header in source_fields.items():
+            row[target] = raw.get(header)
         identity = parse_int(row.get("ID"))
         if identity is None:
             blocked_source.append({"reason": "SOURCE_ID_MISSING"})
@@ -372,25 +390,34 @@ def compare_legacy_source_rows(source_rows: list[dict[str, Any]], target_rows: l
             value = parse_dt(source.get(field, ""))
             return None if value is None else value.date().isoformat()
 
+        decision = parse_legacy_inspection_decision(source.get("decision_reference"))
+        decision_supported = decision["state"] in {"KNOWN", "MISSING"}
+        def value_or_none(value: Any) -> Any:
+            return None if value is None or str(value).strip() in {"", "-"} else value
+
         expected = {
             "submitted_on": calendar("submitted_at"),
-            "dossier_code": source.get("dossier_code") or None,
+            "dossier_code": value_or_none(source.get("dossier_code")),
             "assessed_on": calendar("assessed_at"),
-            "assessor_name": source.get("assessor_name") or None,
-            "assessment_result": source.get("assessment_result") or None,
-            "outcome_result": source.get("outcome_result") or None,
+            "assessor_name": value_or_none(source.get("assessor_name")),
+            "assessment_result": value_or_none(source.get("assessment_result")),
+            "outcome_result": value_or_none(source.get("outcome_result")),
             "inspected_on": period_start,
             "inspected_to_on": period_end,
-            "decision_reference": source.get("decision_reference") or None,
+            "decision_reference": decision.get("decision_reference") if decision_supported else None,
+            "decision_date": decision["decision_date"].isoformat()
+                             if decision_supported and decision.get("decision_date") else None,
         }
         observed = {
-            key: (value[:10] if key in {"submitted_on","assessed_on","inspected_on","inspected_to_on"} and value is not None else value)
+            key: (value[:10] if key in {"submitted_on","assessed_on","inspected_on","inspected_to_on","decision_date"} and value is not None else value)
             for key, value in actual.items() if key in expected
         }
         problems = []
         for field, wanted in expected.items():
             got = observed.get(field)
             supported = (field not in {"inspected_on","inspected_to_on"} or period_supported)
+            if field in {"decision_reference", "decision_date"}:
+                supported = decision_supported
             if field in {"submitted_on", "assessed_on"}:
                 raw_date = source.get("submitted_at" if field == "submitted_on" else "assessed_at")
                 supported = str(raw_date or "").strip() in ("", "-") or wanted is not None
@@ -407,6 +434,7 @@ def compare_legacy_source_rows(source_rows: list[dict[str, Any]], target_rows: l
                     "inspected_on": "inspected_at",
                     "inspected_to_on": "inspected_at",
                     "decision_reference": "decision_reference",
+                    "decision_date": "decision_reference",
                 }[field]
                 problems.append({
                     "field": field,
@@ -479,7 +507,7 @@ def inspect_cohort(*, runtime_env_path: str, source_path: str) -> dict[str, Any]
                        a.submitted_on, a.dossier_code, aa.assessed_on,
                        aa.assessor_name, aa.assessment_result,
                        o.outcome_result, o.inspected_on, o.inspected_to_on,
-                       ip.decision_reference
+                       ip.decision_reference, ip.decision_date
                 FROM "case" AS c
                 JOIN site AS s ON s.id = c.site_id
                 LEFT JOIN case_application AS a ON a.case_id = c.id
@@ -522,10 +550,11 @@ def inspect_cohort(*, runtime_env_path: str, source_path: str) -> dict[str, Any]
             ]
             connection.rollback()
             return {
-                "schema": "GXP_LEGACY_V1_COHORT_DB_ONLY_AUDIT_V1",
+                "schema": "GXP_LEGACY_V1_COHORT_DB_ONLY_AUDIT_V2",
                 "database": REHEARSAL_DB,
                 "revision": revision,
                 "source_sha256": sha256(data).hexdigest(),
+                "source_column_contract": "FROZEN_V1_EXACT_DB_KTRA_HEADERS",
                 "status": "READ_ONLY_V1_SNAPSHOT_NOT_CURRENT_WORKBOOK",
                 "comparison": result,
                 "facility_wide_with_physical_line_candidates": {

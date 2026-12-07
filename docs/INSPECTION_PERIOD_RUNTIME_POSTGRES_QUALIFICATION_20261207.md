@@ -79,3 +79,19 @@ passed or to use the live rehearsal VM for testing.
 A PASS here qualifies synthetic PostgreSQL behavior of the runtime
 service. It does **not** substitute genuine authenticated browser UAT
 or explicit authorization for historical period restoration.
+
+
+## Batch XXXVII first operator WSL result and fixture correction (07/12/2026)
+
+Exact HEAD `90c89bca209b9327d8e7f813505a11ab8f45b749`:
+
+- **Focused offline QA: 463/463 PASS**, 32.89 seconds; receipt `/home/phuong/gxp-qa-receipts/inspection-period/90c89bca209b-focused-0Skubmvf/receipt.json`.
+- Local isolated Postgres launcher: successfully created a new loopback temporary cluster, correctly selected `gxp_qlcl_test`; 2 legacy materializer Postgres tests passed, **7 runtime integration tests errored at fixture setup**; receipt `/home/phuong/gxp-qa-receipts/inspection-period/90c89bca209b-postgres-C19Y7oSB/receipt.json`.
+- The PostgreSQL cause was **duplicate schema DDL**, not a failed inspection-period service assertion. The pre-existing `disposable_connection` used one `Base.metadata.create_all(checkfirst=False)` to create initial source tables. The newly added runtime fixture then invoked another `create_all(checkfirst=False)` for actor/audit/event tables. Shared SQLAlchemy PostgreSQL `Enum` metadata issued `CREATE TYPE case_state` again and PostgreSQL correctly returned `DuplicateObject`.
+- **No application Case/Outcome/Segment assertion ran in those 7 tests**. Do not claim PostgreSQL runtime verification yet. No rehearsal or production database used or modified.
+
+### Root-owner change (no weakened production guard)
+
+The shared `disposable_connection` creates all required **historical and runtime** tables in one metadata create-all pass, including `AppUser`, `AuditEvent`, and `InspectionEvent`. The `runtime_period_owner` fixture now only seeds its synthetic Case/Outcome/Segment and **never creates database schema**. This preserves `checkfirst=False` for an intentionally fresh disposable test schema. No `CREATE TYPE IF NOT EXISTS` rescue, exception-swallowing or external DB fallback was introduced.
+
+An independent offline guard test now checks that exactly one `create_all` call is present and all runtime tables are in it. Re-run **Postgres qualification once on the corrected exact HEAD**, using the disposable launcher. The previously verified 463 focused tests apply to prior code; the newly introduced offline schema guard also needs qualification if running both suites. The target remains no actual documentary approvals, no migration and PR #754 Draft.

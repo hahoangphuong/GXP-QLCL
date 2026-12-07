@@ -20,7 +20,7 @@ from backend.app.db.base import Base
 from backend.app.db.enums import CaseState, LegacyEntityType
 from backend.app.db.models.phase1 import (
     Company, Site, ProductionLine, Case, LegacyIdMap, InspectionOutcome,
-    InspectionPeriodSegment,
+    InspectionPeriodSegment, AppUser, AuditEvent, InspectionEvent,
 )
 from tools.materialize_inspection_period_segments import (
     PeriodMaterializationConflict, materialize_approved_periods,
@@ -87,6 +87,11 @@ def disposable_connection():
                 Case.__table__,
                 LegacyIdMap.__table__, InspectionOutcome.__table__,
                 InspectionPeriodSegment.__table__,
+                # Runtime service owns audit actor and visit events. Construct
+                # this entire isolated schema in ONE metadata pass: a second
+                # create_all(checkfirst=False) re-emits shared PG ENUM DDL.
+                AppUser.__table__, AuditEvent.__table__,
+                InspectionEvent.__table__,
             ], checkfirst=False)
             conn.commit()
             yield conn
@@ -309,17 +314,10 @@ def test_real_postgres_lineage_only_case_owner(disposable_connection):
 # approved-source materializer. All writes stay inside the ephemeral schema.
 @pytest.fixture
 def runtime_period_owner(disposable_connection):
-    from backend.app.db.models.phase1 import AppUser, AuditEvent, InspectionEvent
-
     conn = disposable_connection
-    # The historical materializer tests deliberately create only the
-    # source-owned tables. Runtime writes additionally own actor/event tables.
-    Base.metadata.create_all(
-        conn,
-        tables=[AppUser.__table__, AuditEvent.__table__, InspectionEvent.__table__],
-        checkfirst=False,
-    )
-    conn.commit()
+    # Base schema, PG enum types, audit actor and inspection event tables were
+    # created in one pass by disposable_connection before this seed.
+    # No secondary metadata.create_all: checkfirst=False would recreate ENUMs.
     with Session(bind=conn, autoflush=False) as db:
         company = Company(legal_name="Synthetic runtime period company")
         db.add(company)

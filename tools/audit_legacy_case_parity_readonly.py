@@ -56,18 +56,37 @@ def database_url_from_runtime_file(path: str) -> URL:
     reads it without printing the raw values. The target is still fenced below.
     """
     from pathlib import Path
-    from backend.app.config import resolve_database_url
     from tools.env_utils import parse_env_file
 
     if path != "/etc/gxp/runtime.env":
         raise ValueError("BLOCKED=RUNTIME_ENV_PATH_NOT_APPROVED")
     source = parse_env_file(Path(path))
-    required = ("DB_NAME", "DB_USER")
-    if any(not source.get(k, "").strip() for k in required):
-        raise ValueError("BLOCKED=DATABASE_SETTINGS_MISSING")
-    raw = resolve_database_url(source)
-    url = make_url(raw)
+    raw = str(source.get("DATABASE_URL") or "").strip()
+    if raw:
+        # A configured full URL is the explicit operator contract; never
+        # silently override its target with DB_* values.
+        url = make_url(raw)
+    else:
+        required = ("DB_NAME", "DB_USER", "DB_PASSWORD")
+        if any(not source.get(key) for key in required):
+            raise ValueError("BLOCKED=DATABASE_SETTINGS_MISSING")
+        port = str(source.get("DB_PORT") or "5432")
+        if not port.isascii() or not port.isdecimal() or not 1 <= int(port) <= 65535:
+            raise ValueError("BLOCKED=DATABASE_PORT_INVALID")
+        # SQLAlchemy URL.create preserves password characters as literal
+        # credentials. urllib.parse.quote_plus is form encoding: its '+' is
+        # not decoded as a space by SQLAlchemy URL passwords.
+        url = URL.create(
+            str(source.get("DB_DRIVER") or "postgresql+psycopg"),
+            username=str(source["DB_USER"]),
+            password=str(source["DB_PASSWORD"]),
+            host=str(source.get("DB_HOST") or "127.0.0.1"),
+            port=int(port),
+            database=str(source["DB_NAME"]),
+        )
     validate_database_url(url)
+    if url.username != "gxp_app" or url.host not in {"127.0.0.1", "localhost", "::1"}:
+        raise ValueError("BLOCKED=NOT_LOCAL_REHEARSAL_DATABASE")
     return url
 
 

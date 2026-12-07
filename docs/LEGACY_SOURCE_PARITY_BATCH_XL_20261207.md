@@ -94,3 +94,20 @@ Certificate records imported from `db.cc`. Regression covers combinations
 of the non-issuance fields with a linked Certificate. A follow-up migration
 must explicitly establish an authoritative temporal state projection,
 not blindly replay this starting state across persisted data.
+
+## Read-only cohort comparison (new diagnostic; no historical apply)
+
+`tools/audit_legacy_case_parity_readonly.py --cohort --runtime-env
+/etc/gxp/runtime.env` compares the frozen V1 source
+`artifacts/phase3c/legacy_snapshot.json` with persisted rehearsal owners
+by original `db.ktra.ID`. It uses the same runtime parser and Alembic /
+database transaction fence as the dossier audit, reports the exact SHA256 of
+the V1 file, classifies field mismatches and blocks duplicate Case source
+identities and mismatched source Site ownership. It deliberately reports
+`historical_corrections_authorized: 0`.
+
+The results are **not** current-workbook proof: the earlier 1455 submission
+date divergence proves the frozen V1 source is not sufficient to backfill
+every missing date. No bulk historical UPDATE, source-to-target replay or
+reconciliation approval is implied. The inspector roster and official
+VBA-derived Case status still require independent evidence.

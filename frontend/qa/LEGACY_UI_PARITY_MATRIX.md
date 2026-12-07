@@ -2497,3 +2497,27 @@ it is no longer confined to a dense master row.
   save and recovery with representative data, native screen reader output,
   NAS/Word binary operation and production UAT. A synthetic browser result
   does not verify these.
+
+## Original-first field audit — 2026-12-05
+
+The earlier operator UX audit is superseded for default field placement by
+[the field-by-field contract](UI_FIELD_PARITY_MATRIX.md). See
+[source and route inventory](LEGACY_UI_GROUND_TRUTH.md),
+[extra fields](UI_EXTRA_FIELDS_AUDIT.md), and
+[missing-field lineage](UI_MISSING_FIELDS_AUDIT.md).
+
+The selected stage precedes supplementary web workflow guidance. The
+inspection view shows actual dates from ordered visits. Cases with only the
+old actual-date columns need backend reconciliation or projection of the
+canonical periods. Planning dates, execution events, QĐKT and report dates
+cannot substitute for an absent actual date. Xử lý tiếp restores the four read fields from the outcome and the
+separate PCT/CT rounds above the event timeline. Existing write owners,
+readiness and document authorization are retained.
+On a stage change the stage viewport starts at the new form. Scope and
+history retain their selection, and targeted shortcuts still focus their
+existing editor. The browser regression reproduced a 126 px inherited
+scroll position before this fix.
+Chromium fixture verifies the primary fields at 1366×768, 1920×1080 and
+390×844, with no page-width overflow or writes on tab round trips. Pending
+items include the remaining mismapped field groups, full legacy runtime
+coverage and authenticated operator acceptance.

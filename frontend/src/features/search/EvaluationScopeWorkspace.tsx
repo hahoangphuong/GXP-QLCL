@@ -239,16 +239,15 @@ export function EvaluationScopeWorkspace({ caseWorkspace, onSave }: {
           <h4>{isHistorical ? "Phạm vi đánh giá lịch sử" : "Phạm vi đánh giá"}</h4>
           {scope.id && scope.editable ? <button className="secondary" disabled={frozen} onClick={() => { if (!frozen) setEditorOwner(caseWorkspace.case_summary.id); }} type="button">Sửa phạm vi</button> : null}
         </header>
-        {scope.read_only_reason ? <p className="workspace-note">{scope.read_only_reason}</p> : null}
+        {scope.read_only_reason ? <p className="workspace-note">Phạm vi này chỉ đọc.</p> : null}
         <pre className="evaluation-scope-summary">{scope.summary_text || "Chưa có nội dung phạm vi đánh giá để hiển thị."}</pre>
-        {scope.summary_source === "legacy_rendered_prose" ? <p className="workspace-note">Hiển thị theo văn bản legacy đã lưu; sau khi chỉnh sửa, summary sẽ được tạo từ aggregate canonical hiện hành.</p> : null}
       </section>
       <section aria-labelledby={`${scopeTabsId}-tab-1`} className="workspace-section scope-information-pane" hidden={activeScope !== 1} id={`${scopeTabsId}-panel-1`} role="tabpanel" tabIndex={0}>
         <header className="workspace-section-header">
           <h4>Phạm vi chứng nhận GPs</h4>
           {certificate?.certificate_number ? <span className="scope-information-source">GCN {certificate.certificate_number}</span> : null}
         </header>
-        <pre className="evaluation-scope-summary">{certificate?.scope_summary || "Chưa có phạm vi chứng nhận GPs canonical liên kết trực tiếp với hồ sơ này."}</pre>
+        <pre className="evaluation-scope-summary">{certificate?.scope_summary || "Chưa có phạm vi chứng nhận GPs cho hồ sơ này."}</pre>
       </section>
     </div>
     {submitted ? <section aria-label="Phạm vi đánh giá đã gửi" className="workspace-section" role="region">

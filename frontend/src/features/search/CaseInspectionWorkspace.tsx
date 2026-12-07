@@ -1,6 +1,6 @@
 import { useCaseCommandLock, useCaseDraftState } from "./CaseDraftSession";
 import { CaseFieldMutationRecoveryError } from "./caseFieldMutationRecovery";
-import { useEffect, useMemo } from "react";
+import { useEffect, useMemo, useState } from "react";
 
 import { formatCompactDate } from "../../lib/presentation";
 import type {
@@ -92,10 +92,17 @@ function buildOutcomeDraft(caseWorkspace: CaseWorkspace): InspectionOutcomeDraft
   };
 }
 
-function formatInspectionPeriods(segments: InspectionPeriodSegmentsUpsertRequest["segments"]): string | null {
-  return segments.length
-    ? segments.map((segment) => `Lần ${segment.ordinal}: ${formatCompactDate(segment.started_on)} - ${formatCompactDate(segment.ended_on)}`).join("\n")
-    : null;
+function formatInspectionRange(start: string, end: string | null) {
+  return end && end !== start ? `${formatCompactDate(start)} - ${formatCompactDate(end)}` : formatCompactDate(start);
+}
+
+function inspectionDateText(inspection: CaseWorkspace["inspection"]): string | null {
+  const segments = inspection.inspection_period_segments ?? [];
+  if (!segments.length) return null;
+  return segments.map(segment => {
+    const dates = formatInspectionRange(segment.started_on, segment.ended_on);
+    return segments.length === 1 ? dates : `Lần ${segment.ordinal}: ${dates}`;
+  }).join("\n");
 }
 
 function InspectionPeriodSection({ caseWorkspace, onSave }: { caseWorkspace: CaseWorkspace; onSave: (payload: InspectionPeriodSegmentsUpsertRequest) => Promise<void> }) {
@@ -121,9 +128,9 @@ function InspectionPeriodSection({ caseWorkspace, onSave }: { caseWorkspace: Cas
     finally { commandLock.release(command); setPending(false); }
   }
   return <section className="workspace-section inspection-period-section" data-case-period tabIndex={-1} aria-label="Khu vực các đợt kiểm tra">
-    <div className="workspace-section-heading"><h4>Các đợt kiểm tra canonical</h4><button disabled={!readiness?.available || frozen || editing} onClick={() => { setDraftVersion(readiness?.expected_version ?? null); setEditing(true); setErrorMessage(null); }} type="button">{readiness?.label ?? "Sửa các đợt kiểm tra"}</button></div>
+    <div className="workspace-section-heading"><h4>Các đợt kiểm tra</h4><button disabled={!readiness?.available || frozen || editing} onClick={() => { setDraftVersion(readiness?.expected_version ?? null); setEditing(true); setErrorMessage(null); }} type="button">{readiness?.label ?? "Sửa các đợt kiểm tra"}</button></div>
     {!readiness?.available && readiness?.reason_code ? <p className="workspace-note">Không thể chỉnh sửa: {caseReadinessReason(readiness.reason_code)}</p> : null}
-    {!editing ? <DetailValue multiline label="Các lần kiểm tra" value={formatInspectionPeriods(segments)} /> : <div className="inspection-period-editor">
+    {editing ? <div className="inspection-period-editor">
       {segments.map((segment, index) => <div className="inspection-team-edit-row" key={segment.ordinal}>
         <span>Lần {index + 1}</span><input aria-label={`Từ ngày lần ${index + 1}`} disabled={pending || commandLock.pending} readOnly={commandLock.requiresReview} onChange={(event) => { if (frozen) return; setSegments((current) => current.map((item, itemIndex) => itemIndex === index ? { ...item, started_on: event.target.value } : item)); }} type="date" value={segment.started_on} />
         <input aria-label={`Đến ngày lần ${index + 1}`} disabled={pending || commandLock.pending} readOnly={commandLock.requiresReview} onChange={(event) => { if (frozen) return; setSegments((current) => current.map((item, itemIndex) => itemIndex === index ? { ...item, ended_on: event.target.value } : item)); }} type="date" value={segment.ended_on} />
@@ -132,7 +139,7 @@ function InspectionPeriodSection({ caseWorkspace, onSave }: { caseWorkspace: Cas
         <button disabled={frozen} onClick={() => { if (frozen) return; setSegments((current) => renumber(current.filter((_, itemIndex) => itemIndex !== index))); }} type="button">Xóa</button>
       </div>)}
       <div className="panel-actions"><button disabled={frozen} onClick={() => { if (frozen) return; setSegments((current) => [...current, { ordinal: current.length + 1, started_on: "", ended_on: "" }]); }} type="button">Thêm lần kiểm tra</button><button disabled={frozen} onClick={() => void save()} type="button">Lưu các đợt kiểm tra</button><button disabled={frozen} onClick={() => { if (!frozen) setEditing(false); }} type="button">Hủy</button></div>
-    </div>}
+    </div> : null}
     {errorMessage || commandLock.requiresReview ? <p className="form-error" role="alert">{errorMessage ?? "Chưa xác minh kết quả lưu. Không gửi lại; tải lại hồ sơ để kiểm tra."}</p> : null}
     {commandLock.requiresReview ? <p className="workspace-note" role="status">Các đợt kiểm tra đã gửi được giữ nguyên để đối chiếu; không sửa, đổi thứ tự, xóa, hủy hoặc gửi lại khi kết quả chưa xác minh.</p> : null}
   </section>;
@@ -149,6 +156,7 @@ function InspectionPlanSection({
   const [draft, setDraft] = useCaseDraftState<InspectionPlanDraft>("plan.draft", currentDraft);
   const [draftVersion, setDraftVersion] = useCaseDraftState("plan.draftVersion", caseWorkspace.inspection.plan_row_version);
   const [editingField, setEditingField] = useCaseDraftState<"plan_start_on" | "plan_end_on" | "planning_sheet_name" | "decision_reference" | "decision_date" | null>("plan.editingField", null);
+  const [restorePlanEditor] = useState(() => editingField === "plan_start_on" || editingField === "plan_end_on" || editingField === "planning_sheet_name");
   const [pending, setPending] = useCaseDraftState("plan.pending", false);
   const commandLock = useCaseCommandLock("inspection.plan");
   const [errorMessage, setErrorMessage] = useCaseDraftState<string | null>("plan.errorMessage", null);
@@ -233,7 +241,8 @@ function InspectionPlanSection({
         </EditableDetailValue>
       </div>
     </section>
-    <section className="workspace-section inspection-plan-additional-section">
+    <details className="workspace-section inspection-plan-additional-section" open={restorePlanEditor}>
+      <summary>Thông tin kế hoạch</summary>
       <div className="detail-grid compact-grid inspection-plan-additional">
         <EditableDetailValue
           editButtonLabel="Sửa Từ ngày kế hoạch"
@@ -275,8 +284,6 @@ function InspectionPlanSection({
             value={draft.planning_sheet_name}
           />
         </EditableDetailValue>
-        <DetailValue label="Gợi ý tài liệu legacy (chỉ đọc)" value={caseWorkspace.inspection.decision_document_hint} />
-
         <EditableDetailValue
           editButtonLabel="Sửa Đến ngày kế hoạch"
           error={!commandLock.requiresReview && editingField === "plan_end_on" ? errorMessage : null}
@@ -299,7 +306,7 @@ function InspectionPlanSection({
           />
         </EditableDetailValue>
       </div>
-    </section>
+    </details>
     </>
   );
 }
@@ -481,6 +488,7 @@ function InspectionOutcomeSection({
   const [editingField, setEditingField] = useCaseDraftState<
     "outcome_result" | "minutes_recorded_on" | "minutes_recorded_time" | "compliance_due_on" | null
   >("outcome.editingField", null);
+  const [restoreOutcomeEditor] = useState(() => editingField === "minutes_recorded_time" || editingField === "compliance_due_on");
   const [pending, setPending] = useCaseDraftState("outcome.pending", false);
   const commandLock = useCaseCommandLock("inspection.outcome");
   const [errorMessage, setErrorMessage] = useCaseDraftState<string | null>("outcome.errorMessage", null);
@@ -540,12 +548,11 @@ function InspectionOutcomeSection({
     <section className="workspace-section inspection-outcome-section" data-case-outcome tabIndex={-1} aria-label="Khu vực kết quả kiểm tra">
       {commandLock.requiresReview ? <p className="form-error" role="alert">Chưa xác minh kết quả lưu. Không gửi lại; sao chép bản nháp rồi tải lại hồ sơ để kiểm tra. {errorMessage}</p> : null}
       <h4 className="sr-only">Thực hiện & kết quả</h4>
-      {!canEdit ? <p className="workspace-note">Không thể cập nhật kết quả kiểm tra: {readiness?.reason_code ? caseReadinessReason(readiness.reason_code) : "Backend chưa cung cấp readiness cho thao tác này."}</p> : null}
       <div className="detail-grid compact-grid detail-form-matrix">
         <div className="inspection-date-fields">
-          <DetailValue label="Ngày kiểm tra" multiline value={formatInspectionPeriods(caseWorkspace.inspection.inspection_period_segments ?? [])} />
-          <EditableDetailValue editButtonLabel="Sửa Ngày biên bản" error={!commandLock.requiresReview && editingField === "minutes_recorded_on" ? minutesDependencyError || errorMessage : null} isEditing={editingField === "minutes_recorded_on"} label="Ngày biên bản/report" onCancel={cancelEdit} onEdit={canEdit ? () => startEdit("minutes_recorded_on") : null} onSave={() => void saveField()} pending={pending} saveDisabled={commandLock.pending || commandLock.requiresReview || !!minutesDependencyError || !canEdit} value={formatCompactDate(caseWorkspace.inspection.minutes_recorded_on)}>
-            <input aria-label="Ngày biên bản/report" disabled={pending} onChange={(event) => setDraft((current) => ({ ...current, minutes_recorded_on: event.target.value }))} type="date" value={draft.minutes_recorded_on} />
+          <DetailValue label="Ngày kiểm tra" multiline value={inspectionDateText(caseWorkspace.inspection)} />
+          <EditableDetailValue editButtonLabel="Sửa Ngày biên bản" error={!commandLock.requiresReview && editingField === "minutes_recorded_on" ? minutesDependencyError || errorMessage : null} isEditing={editingField === "minutes_recorded_on"} label="Ngày viết báo cáo" onCancel={cancelEdit} onEdit={canEdit ? () => startEdit("minutes_recorded_on") : null} onSave={() => void saveField()} pending={pending} saveDisabled={commandLock.pending || commandLock.requiresReview || !!minutesDependencyError || !canEdit} value={formatCompactDate(caseWorkspace.inspection.minutes_recorded_on)}>
+            <input aria-label="Ngày viết báo cáo" disabled={pending} onChange={(event) => setDraft((current) => ({ ...current, minutes_recorded_on: event.target.value }))} type="date" value={draft.minutes_recorded_on} />
           </EditableDetailValue>
         </div>
         <div className="inspection-result-fields">
@@ -574,20 +581,17 @@ function InspectionOutcomeSection({
             />
           </EditableDetailValue>
         </div>
-        <div className="inspection-outcome-additional">
-          <DetailValue label="QĐKT legacy (chỉ đọc)" value={caseWorkspace.inspection.outcome_decision_reference_compatibility} />
-          <DetailValue label="Biên bản legacy (chỉ đọc)" value={caseWorkspace.inspection.bbkt_reference} />
-
-          <DetailValue label="Thời điểm thực hiện" value={formatCompactDate(caseWorkspace.inspection.executed_on)} />
-
-          <EditableDetailValue editButtonLabel="Sửa Giờ biên bản" error={!commandLock.requiresReview && editingField === "minutes_recorded_time" ? minutesDependencyError || errorMessage : null} isEditing={editingField === "minutes_recorded_time"} label="Giờ biên bản/report" onCancel={cancelEdit} onEdit={canEdit ? () => startEdit("minutes_recorded_time") : null} onSave={() => void saveField()} pending={pending} saveDisabled={commandLock.pending || commandLock.requiresReview || !!minutesDependencyError || !canEdit} value={caseWorkspace.inspection.minutes_recorded_time}>
-            <input aria-label="Giờ biên bản/report" disabled={pending} onChange={(event) => setDraft((current) => ({ ...current, minutes_recorded_time: event.target.value }))} type="time" value={draft.minutes_recorded_time} />
+        <details className="inspection-outcome-additional" open={restoreOutcomeEditor}>
+          <summary>Biên bản và hạn tuân thủ</summary>
+          <EditableDetailValue editButtonLabel="Sửa Giờ biên bản" error={!commandLock.requiresReview && editingField === "minutes_recorded_time" ? minutesDependencyError || errorMessage : null} isEditing={editingField === "minutes_recorded_time"} label="Giờ biên bản" onCancel={cancelEdit} onEdit={canEdit ? () => startEdit("minutes_recorded_time") : null} onSave={() => void saveField()} pending={pending} saveDisabled={commandLock.pending || commandLock.requiresReview || !!minutesDependencyError || !canEdit} value={caseWorkspace.inspection.minutes_recorded_time}>
+            <input aria-label="Giờ biên bản" disabled={pending} onChange={(event) => setDraft((current) => ({ ...current, minutes_recorded_time: event.target.value }))} type="time" value={draft.minutes_recorded_time} />
           </EditableDetailValue>
           <EditableDetailValue editButtonLabel="Sửa Hạn tuân thủ" error={!commandLock.requiresReview && editingField === "compliance_due_on" ? errorMessage : null} isEditing={editingField === "compliance_due_on"} label="Hạn tuân thủ/tái kiểm tra" onCancel={cancelEdit} onEdit={canEdit ? () => startEdit("compliance_due_on") : null} onSave={() => void saveField()} pending={pending} saveDisabled={commandLock.pending || commandLock.requiresReview || !canEdit} value={formatCompactDate(caseWorkspace.inspection.compliance_due_on)}>
             <input aria-label="Hạn tuân thủ/tái kiểm tra" disabled={pending} onChange={(event) => setDraft((current) => ({ ...current, compliance_due_on: event.target.value }))} type="date" value={draft.compliance_due_on} />
           </EditableDetailValue>
-        </div>
+        </details>
       </div>
+      {!canEdit ? <p className="workspace-note">Không thể cập nhật kết quả kiểm tra: {readiness?.reason_code ? caseReadinessReason(readiness.reason_code) : "Chưa có thông tin điều kiện chỉnh sửa."}</p> : null}
     </section>
   );
 }

@@ -5,6 +5,7 @@ import { useEffect, useMemo } from "react";
 import { EmptyState } from "../../components/EmptyState";
 import { formatCompactDate } from "../../lib/presentation";
 import type { CaseAssessmentUpsertRequest, CaseWorkspace } from "../../types";
+import { DetailValue } from "./DetailValue";
 import { EditableDetailValue } from "./EditableDetailValue";
 
 type ProcessingDraft = {
@@ -118,6 +119,17 @@ const PROCESSING_EVENT_LABELS: Record<string, string> = {
   certificate_issued: "Cấp chứng nhận",
 };
 
+function submissionReferences(inspection: CaseWorkspace["inspection"], stage: "PCT" | "CT"): string | null {
+  const rounds = (inspection.approval_submissions ?? [])
+    .filter(item => item.stage === stage && (item.reference || item.submitted_on))
+    .sort((left, right) => left.round_no - right.round_no);
+  if (!rounds.length) return null;
+  return rounds.map(item => {
+    const value = [item.reference, item.submitted_on ? formatCompactDate(item.submitted_on) : null].filter(Boolean).join(" · ");
+    return rounds.length > 1 ? `Lần ${item.round_no}: ${value}` : value;
+  }).join("\n");
+}
+
 // Operators can narrow a long canonical Case event history without changing
 // its order, raw evidence or the separately owned assessment editor.
 function CaseEventTimeline({ caseWorkspace, view }: {
@@ -163,7 +175,7 @@ function CaseEventTimeline({ caseWorkspace, view }: {
         {(eventType !== "all" || search) ? <button className="secondary" type="button"
           onClick={() => { setEventType("all"); setSearch(""); }}>Xóa bộ lọc mốc</button> : null}
       </div>
-      <p className="workspace-note" role="status">Hiển thị {visibleEvents.length}/{events.length} mốc xử lý canonical theo thứ tự trả về từ API.</p>
+      <p className="workspace-note" role="status">Hiển thị {visibleEvents.length}/{events.length} mốc xử lý.</p>
       {visibleEvents.length > 0 ? <div
         aria-label={view === "timeline" ? "Cuộn mốc xử lý hành chính" : undefined}
         className="table-scroll table-scroll-history"
@@ -270,6 +282,12 @@ export function CaseProcessingWorkspace({
   return (
     <div className={`event-step-stack${view === "assessment" ? " case-assessment-stack" : view === "timeline" ? " processing-timeline" : ""}`}>
       {requiresReview ? <p className="form-error" role="alert">Chưa xác minh kết quả lưu. Không gửi lại; sao chép bản nháp rồi tải lại hồ sơ.</p> : null}
+      {view === "timeline" ? <section className="workspace-section processing-disposition" aria-label="Kết quả xử lý hồ sơ">
+        <DetailValue label="Đánh giá cuối" value={caseWorkspace.inspection.final_evaluation} />
+        <DetailValue label="Hạn kiểm tra tuân thủ" value={formatCompactDate(caseWorkspace.inspection.compliance_due_on)} />
+        <DetailValue label="Số phiếu trình PCT & ngày" multiline value={submissionReferences(caseWorkspace.inspection, "PCT")} />
+        <DetailValue label="Số phiếu trình CT & ngày" multiline value={submissionReferences(caseWorkspace.inspection, "CT")} />
+      </section> : null}
       {view !== "timeline" ? <section className="workspace-section case-assessment-section" data-case-assessment tabIndex={-1} aria-label="Khu vực thẩm định hồ sơ">
         <h4 className={view === "assessment" ? "sr-only" : undefined}>{view === "assessment" ? "Thẩm định hồ sơ" : "Thông tin xử lý"}</h4>
         <div className="case-assessment-grid">

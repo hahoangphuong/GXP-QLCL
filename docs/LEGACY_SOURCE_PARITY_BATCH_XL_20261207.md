@@ -118,3 +118,30 @@ legacy Site codes `1.2` and `1.3`. These rows are **candidates for
 operator review**, not proven data corruption: Catalog's source-grain rules
 must preserve valid administrative whole-Site certificates. The cohort tool
 reports counts and the limited spotlight, not a bulk mutation.
+
+## Cohort V1 qualification correction — 07 Dec
+
+The first cohort run returned `1492` affected Cases, including
+`outcome_result: SOURCE_MISSING_TARGET_PRESENT=1177` and
+`decision_reference: SOURCE_PRESENT_TARGET_WRONG=1220`. **Do not treat
+those numbers as data-repair counts.** The extracted PR diagnostic was run
+from a temporary file with `PYTHONPATH` pointing to the deployed main
+checkout. Consequently it imported the older `phase2_import.FIELD_ALIASES`
+without new `Đ. giá` mapping, falsely reporting every such source grade
+missing. The QĐ comparison also compared full source text (`số ... ngày ...`)
+with canonical reference-only text, inflating mismatch counts.
+
+The revised audit resolves the frozen original V1 headers **inside the
+standalone diagnostic**, without consulting the deployed importer's aliases.
+It calls the existing fail-closed decision parser to compare the separate
+canonical reference and date fields. Multiple/unresolved source decisions
+remain unsupported instead of being reduced to a single decision. Exact
+committed-source fixture 1455 and stale-importer regression lock the result.
+The new audit schema is `GXP_LEGACY_V1_COHORT_DB_ONLY_AUDIT_V2`.
+
+The first run's 764 missing assessment results and 1143 missing
+inspection end dates remain **diagnostic signals**, not approved historical
+writes; the complete corrected count must come from a fresh single V2
+cohort replay. The initial `1492` affected count must be discarded and
+recomputed. This correction does not change Case, Certificate, or Search
+data in PostgreSQL.

@@ -1806,7 +1806,12 @@ def import_snapshot(
             "scope_code": row.get("scope_code") or None,
             "applicable_standard": row.get("applicable_standard") or None,
             "inspection_type": row.get("inspection_type") or None,
-            "state": CaseState.CERTIFIED if row.get("assessment_result") or row.get("bbkt_reference") else CaseState.APPLICATION_RECEIVED,
+            # db.ktra.Kết quả and B. bản are not issuance evidence. Even
+            # a subsequently imported db.cc certificate must be evaluated by
+            # its Certificate owner, not by a guessed initial Case state.
+            # Preserve APPLICATION_RECEIVED as the import-safe starting state;
+            # historical lifecycle reconciliation requires dated source evidence.
+            "state": CaseState.APPLICATION_RECEIVED,
             "opened_year": submitted_at.year if submitted_at else None,
         }
         entity = _ensure_entity(

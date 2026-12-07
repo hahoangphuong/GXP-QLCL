@@ -128,7 +128,7 @@ def inspect_dossier(*, dossier_code: str, legacy_inspection_id: int | None = Non
                 FROM inspection_team_member AS m
                 JOIN inspection_team AS t ON t.id = m.team_id
                 JOIN "case" AS c ON c.id = t.case_id
-                WHERE c.id = ANY(:case_ids)
+                WHERE c.id = ANY(CAST(:case_ids AS uuid[]))
                 ORDER BY c.legacy_inspection_id, m.sort_order
             """, {"case_ids": case_ids})
             site_ids = list({row["site_id"] for row in cases})

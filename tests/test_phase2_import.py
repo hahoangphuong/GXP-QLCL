@@ -1612,21 +1612,35 @@ def test_real_snapshot_clean_checkout_contract_excludes_all_confirmed_blanked_ro
         } == {}
 
 
-def test_db_ktra_result_populates_only_actual_inspection_outcome_not_dossier_assessment():
+def test_db_ktra_result_and_inspection_grade_use_distinct_source_columns():
     snapshot = sample_snapshot()
     long_result = (
         "Đây là nhận xét chuyên môn rất dài. " * 12
         + "Kết luận cuối cùng vẫn phải được giữ nguyên từng ký tự tiếng Việt."
     )
     snapshot["db.ktra"][0]["Kết quả"] = long_result
+    snapshot["db.ktra"][0]["Đ. giá"] = "A"
     engine = create_engine("sqlite:///:memory:", future=True)
     with Session(engine) as session:
         import_snapshot(session, snapshot)
         session.commit()
         assessment = session.scalars(select(CaseAssessment)).one()
         outcome = session.scalars(select(InspectionOutcome)).one()
-        assert assessment.assessment_result is None
-        assert outcome.outcome_result == long_result
+        assert assessment.assessment_result == long_result
+        assert outcome.outcome_result == "A"
+
+
+def test_original_legacy_snapshot_468_tt47_has_independent_assessment_and_inspection_grade():
+    source = json.loads(Path("artifacts/phase3c/legacy_snapshot.json").read_text(encoding="utf-8"))
+    row, = (item for item in source["db.ktra"] if item.get("Mã hồ sơ") == "468/TT47")
+    assert row["ID"] == "1455"
+    assert row["MÃ DC"] == "B"
+    assert row["Kết quả"] == "Đạt"
+    assert row["Đ. giá"] == "A"
+    assert row["Ngày K.tra"] == "15-17/10/2025"
+    # This committed snapshot does NOT contain the submission date shown by
+    # the operator's VBA screenshot; neither value is silently inferred.
+    assert row["Ngày nộp"] == ""
 
 
 def test_import_preserves_disconnected_inspection_segments_without_a_fake_envelope():

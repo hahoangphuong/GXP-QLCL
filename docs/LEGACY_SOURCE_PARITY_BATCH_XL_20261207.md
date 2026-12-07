@@ -4,11 +4,13 @@
 
 This patch corrects two **proven incorrect contracts** only. It does not write to the rehearsal database, backfill historical inspection periods, adjust certificate/state logic, collapse Search contexts, or authorize a production cutover.
 
-### A. Actual inspection result vs dossier assessment
+### A. Independently verified source mapping: Kết quả vs Đ. giá
 
-The original `db.ktra.Kết quả` column represents the **actual inspection result**, while dossier assessment is a separate business fact. The original VBA screenshot of Imexpharm 1.2B / dossier `468/TT47` shows a dossier assessment of `Đạt` and an inspection evaluation of `A`; therefore they cannot both be populated from one scalar. `phase2_import` previously wrote the `Kết quả` cell to both `CaseAssessment.assessment_result` and `InspectionOutcome.outcome_result`, and the regression test wrongly demanded equality.
+An exact row was found in the committed snapshot `artifacts/phase3c/legacy_snapshot.json` on base `49f49d6416f58e0fad1142c26962368f5e1931de`: `db.ktra` ID `1455`, dossier `468/TT47`, line `B`. Its `Kết quả` is `Đạt` (dossier assessment) and its `Đ. giá` is `A` (inspection evaluation). Other historical rows show distinct vocabularies for these columns, confirming distinct semantics. The prior importer incorrectly wrote the `Kết quả` cell into both `CaseAssessment.assessment_result` and `InspectionOutcome.outcome_result`.
 
-For new source imports, `Kết quả` now populates only `InspectionOutcome.outcome_result`; `CaseAssessment.assessment_result` is NULL because no independently proven source has been connected in this importer. This is **not a recovery** of dossier assessment. Existing persisted contaminated rows are untouched. On a re-import of existing rows, the importer's existing collision guards must remain fail-closed; do not clear values implicitly. The source column `Thẩm định HSĐK` requires VBA/row-level semantic evidence before assigning a typed destination.
+The importer now maps `db.ktra.Kết quả` to `CaseAssessment.assessment_result` and `db.ktra.Đ. giá` to `InspectionOutcome.outcome_result` independently, without fallback between columns. Its length preflight and regression are updated to use each exact source field. `Thẩm định HSĐK` has values such as `Hoàn thành` and `Chờ thẩm định hồ sơ ...`: a *process status*, not a replacement for either result.
+
+The same source row has `Ngày nộp` **empty**, while the operator's original VBA screenshot displays `03-09-2025`. This is a source-version/source-path divergence, not evidence that the web can safely invent a date. Source provenance and original VBA field binding are required before any historical recovery. Existing persisted rows are untouched; a new import can expose collision guards rather than silently repairing old contamination.
 
 ### B. Extra field in legacy dossier screen
 
@@ -24,7 +26,7 @@ The original dossier screen does not show `Người nộp hồ sơ`. The web `Ca
 
 ## Validation
 
-- Regression: `tests/test_phase2_import.py::test_db_ktra_result_populates_only_actual_inspection_outcome_not_dossier_assessment`.
+- Regression: `tests/test_phase2_import.py::test_db_ktra_result_and_inspection_grade_use_distinct_source_columns` and the exact committed 468/TT47 snapshot assertion.
 - Frontend: `CaseApplicationWorkspace.test.tsx`, `CaseRegistrationWorkspace.test.tsx`; TypeScript typecheck/build.
 - No database migrations or rehearsal writes. Do not auto-merge until CI and cross-head checks succeed.
 

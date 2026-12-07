@@ -96,6 +96,7 @@ FIELD_ALIASES = {
     "assessed_at": {"NgÃƒÂ y thÃ¡ÂºÂ©m Ã„â€˜Ã¡Â»â€¹nh", "NgÃƒÆ’Ã‚Â y thÃƒÂ¡Ã‚ÂºÃ‚Â©m Ãƒâ€žÃ¢â‚¬ËœÃƒÂ¡Ã‚Â»Ã¢â‚¬Â¹nh", "NgÃ y tháº©m Ä‘á»‹nh", "Ngày thẩm định"},
     "assessor_name": {"NgÃ†Â°Ã¡Â»Âi thÃ¡ÂºÂ©m Ã„â€˜Ã¡Â»â€¹nh", "NgÃƒâ€ Ã‚Â°ÃƒÂ¡Ã‚Â»Ã‚Âi thÃƒÂ¡Ã‚ÂºÃ‚Â©m Ãƒâ€žÃ¢â‚¬ËœÃƒÂ¡Ã‚Â»Ã¢â‚¬Â¹nh", "NgÆ°á»i tháº©m Ä‘á»‹nh", "Người thẩm định"},
     "assessment_result": {"KÃ¡ÂºÂ¿t quÃ¡ÂºÂ£", "KÃƒÂ¡Ã‚ÂºÃ‚Â¿t quÃƒÂ¡Ã‚ÂºÃ‚Â£", "Káº¿t quáº£", "Kết quả"},
+    "outcome_result": {"Đ. giá"},
     "inspected_at": {"NgÃƒÂ y K.tra", "NgÃƒÆ’Ã‚Â y K.tra", "NgÃ y K.tra", "Ngày K.tra"},
     "decision_reference": {"Q. Ã„â€˜Ã¡Â»â€¹nh", "Q. Ãƒâ€žÃ¢â‚¬ËœÃƒÂ¡Ã‚Â»Ã¢â‚¬Â¹nh", "Q. Ä‘á»‹nh", "Q. định"},
     "bbkt_reference": {"B. bÃ¡ÂºÂ£n", "B. bÃƒÂ¡Ã‚ÂºÃ‚Â£n", "B. báº£n", "B. bản"},
@@ -258,9 +259,10 @@ LENGTH_AUDIT_RULES: tuple[LengthAuditRule, ...] = (
     LengthAuditRule("db.ktra", "LOẠI KIỂM TRA", Case, "inspection_type", "short_label", lambda row: row.get("inspection_type")),
     LengthAuditRule("db.ktra", "Mã hồ sơ", CaseApplication, "dossier_code", "identifier", lambda row: row.get("dossier_code")),
     LengthAuditRule("db.ktra", "Người thẩm định", CaseAssessment, "assessor_name", "person_name", lambda row: row.get("assessor_name")),
+    LengthAuditRule("db.ktra", "Kết quả", CaseAssessment, "assessment_result", "narrative", lambda row: row.get("assessment_result")),
     LengthAuditRule("db.ktra", "Q. định", InspectionOutcome, "decision_reference", "reference", lambda row: row.get("decision_reference")),
     LengthAuditRule("db.ktra", "B. bản", InspectionOutcome, "bbkt_reference", "reference", lambda row: row.get("bbkt_reference")),
-    LengthAuditRule("db.ktra", "Kết quả", InspectionOutcome, "outcome_result", "narrative", lambda row: row.get("assessment_result")),
+    LengthAuditRule("db.ktra", "Đ. giá", InspectionOutcome, "outcome_result", "narrative", lambda row: row.get("outcome_result")),
     LengthAuditRule("db.cc", "LOẠI CC", Certificate, "certificate_type", "short_label", lambda row: row.get("certificate_type")),
     LengthAuditRule("db.cc", "MÃ DC", Certificate, "line_code", "identifier", lambda row: row.get("scope_code")),
     LengthAuditRule("db.cc", "Mã số CC", CertificateVersion, "certificate_number", "identifier", lambda row: row.get("certificate_number")),
@@ -1861,16 +1863,15 @@ def import_snapshot(
                 "case_id": entity.id,
                 "assessed_on": assessed_at,
                 "assessor_name": row.get("assessor_name") or None,
-                # db.ktra.Kết quả is the actual inspection outcome, not the dossier assessment.
-                # No independently proven dossier-result source exists in this importer.
-                "assessment_result": None,
+                # db.ktra.Kết quả is the dossier assessment, distinct from Đ. giá.
+                "assessment_result": row.get("assessment_result") or None,
                 "notes": None,
             },
             build_entity=lambda: CaseAssessment(
                 case_id=entity.id,
                 assessed_on=assessed_at,
                 assessor_name=row.get("assessor_name") or None,
-                assessment_result=None,
+                assessment_result=row.get("assessment_result") or None,
             ),
             options=resolved_options,
         )
@@ -1887,7 +1888,7 @@ def import_snapshot(
                 "inspection_period_state": inspection_period_result.state.value,
                 "decision_reference": row.get("decision_reference") or None,
                 "bbkt_reference": row.get("bbkt_reference") or None,
-                "outcome_result": row.get("assessment_result") or None,
+                "outcome_result": row.get("outcome_result") or None,
             },
             build_entity=lambda: InspectionOutcome(
                 case_id=entity.id,
@@ -1896,7 +1897,7 @@ def import_snapshot(
                 inspection_period_state=inspection_period_result.state.value,
                 decision_reference=row.get("decision_reference") or None,
                 bbkt_reference=row.get("bbkt_reference") or None,
-                outcome_result=row.get("assessment_result") or None,
+                outcome_result=row.get("outcome_result") or None,
             ),
             options=resolved_options,
         )

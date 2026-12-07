@@ -520,3 +520,58 @@ def test_postgres_runtime_valid_write_rollback_restores_owner(
         assert db.scalar(select(func.count(InspectionPeriodSegment.id))) == 1
         assert db.scalar(select(func.count(AuditEvent.id))) == 0
         db.rollback()
+
+
+def test_postgres_runtime_stale_version_denied_before_replace(
+        runtime_period_owner):
+    from fastapi import HTTPException
+    from sqlalchemy import func
+    from backend.app.db.models.phase1 import AuditEvent
+
+    conn, (case_id, outcome_id, segment_id, version) = runtime_period_owner
+    visits = [
+        {"ordinal": 1, "started_on": date(2026, 11, 17),
+         "ended_on": date(2026, 11, 18)},
+    ]
+    with Session(bind=conn, autoflush=False) as db:
+        with pytest.raises(HTTPException) as err:
+            _runtime_replace(db, case_id, version + 1, visits)
+        assert err.value.status_code == 409
+        db.rollback()
+    with Session(bind=conn, autoflush=False) as db:
+        segment = db.get(InspectionPeriodSegment, segment_id)
+        outcome = db.get(InspectionOutcome, outcome_id)
+        assert segment.started_on == date(2026, 11, 11)
+        assert outcome.row_version == version
+        assert db.scalar(select(func.count(AuditEvent.id))) == 0
+        db.rollback()
+
+
+def test_postgres_runtime_source_owned_unknown_state_denied(
+        runtime_period_owner):
+    from fastapi import HTTPException
+    from sqlalchemy import func, update
+    from backend.app.db.models.phase1 import AuditEvent
+
+    conn, (case_id, outcome_id, segment_id, version) = runtime_period_owner
+    conn.execute(update(InspectionOutcome).where(
+        InspectionOutcome.id == outcome_id
+    ).values(inspection_period_state=None))
+    conn.commit()
+    visits = [
+        {"ordinal": 1, "started_on": date(2026, 11, 17),
+         "ended_on": date(2026, 11, 18)},
+    ]
+    with Session(bind=conn) as db:
+        with pytest.raises(HTTPException) as err:
+            _runtime_replace(db, case_id, version, visits)
+        assert err.value.status_code == 409
+        db.rollback()
+    with Session(bind=conn) as db:
+        outcome = db.get(InspectionOutcome, outcome_id)
+        segment = db.get(InspectionPeriodSegment, segment_id)
+        assert outcome.inspection_period_state is None
+        assert outcome.row_version == version
+        assert segment.started_on == date(2026, 11, 11)
+        assert db.scalar(select(func.count(AuditEvent.id))) == 0
+        db.rollback()

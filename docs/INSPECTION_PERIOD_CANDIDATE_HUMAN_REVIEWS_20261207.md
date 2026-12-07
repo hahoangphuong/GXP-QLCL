@@ -126,3 +126,46 @@ register initialization.
 remains the last fully verified source baseline. The 438 PASS/7 FAIL
 run is a failed qualification, not a release. Do not initialize the
 private register or promote/migrate any case until focused QA exits 0.
+
+
+## Batch XXXV — final WSL verification of corrected source binding (07/12/2026)
+
+The operator ran the exact commit
+`4ac61228bbf79626e00742896d1bea339f9c706a`
+on WSL. **447/447 focused offline tests PASS**,
+0 failures, 5.33 seconds. QA receipt:
+`/home/phuong/gxp-qa-receipts/inspection-period/4ac61228bbf7-focused-nWY2S3Wz/receipt.json`.
+
+The post-QA initialization-or-verification step returned a
+valid **empty** private 526-candidate human-review register:
+
+- `candidate_count=526`
+- `reviewed_count=0`, `unreviewed_count=526`
+- `review_conclusion_counts={}`
+- `source_private_candidate_sha256=6ea45fd588a884c3082c64e7c3053193602b4b97aaae4d6cf0ffc58f47cba4a7`
+- `human_register_sha256=8d49cd1615cab2e6820e1b03c6d16da1431d403846e5d1aedb5106c0a9b9a26f`
+- `business_approval_verified=false`
+- `owner_freshness_verified=false`
+- `source_owner_requalification_required=true`
+- `migration_authorized=false`
+- `database_mutated=false`
+
+This confirms the previous 7 failures, caused by the
+import-time default source SHA binding, no longer appear
+in the combined QA. The operational run created or
+verified the private register without any conclusions.
+The output does not distinguish between creation and
+verification of an already existing identical register,
+so it must not be used to claim which branch ran.
+
+This is **not** a documentary review or a business approval,
+and no database writes or migration occurred. All 526
+candidates still await an authorized reviewer; the
+1,007 blocked cases remain blocked. Any later decision
+must be source-linked to the specific Case/Outcome and
+visit ordinal, and any migration would additionally
+require fresh owner requalification and formal approval.
+PR #754 and #752 remain Draft.
+
+This commit is documentation only; the prior 447-pass
+source SHA remains the qualified code commit.

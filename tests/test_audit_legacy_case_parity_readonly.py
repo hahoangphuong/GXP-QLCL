@@ -403,3 +403,35 @@ def test_period_projection_shape_classification_keeps_one_day_and_end_only_disti
     assert result["inspection_period_projection_sample_legacy_ids"]["END_ONLY_LEGACY_PROJECTION"] == [1]
     assert result["inspection_period_projection_sample_legacy_ids"]["SINGLE_DAY_END_MISSING"] == [2]
     assert result["historical_corrections_authorized"] == 0
+
+
+def test_v6_readonly_reconciliation_groups_keep_source_and_target_owners_separate():
+    from tools.audit_legacy_case_parity_readonly import compare_legacy_source_rows
+    sources = [
+        {"ID": "1455", "ID CƠ SỞ": "2", "Kết quả": "Đạt", "Đ. giá": "A",
+         "Ngày K.tra": "15-17/10/2025"},
+        {"ID": "1456", "ID CƠ SỞ": "2", "Kết quả": "-",
+         "Đ. giá": "-", "Ngày K.tra": "???"},
+        {"ID": "1457", "ID CƠ SỞ": "99", "Kết quả": "Đạt", "Đ. giá": "A"},
+    ]
+    targets = [
+        {"legacy_inspection_id": 1455, "legacy_site_id": 2,
+         "assessment_result": None, "outcome_result": "Đạt",
+         "inspected_on": "2025-10-17", "inspected_to_on": None},
+        {"legacy_inspection_id": 1456, "legacy_site_id": 2,
+         "assessment_result": "-", "outcome_result": "-",
+         "inspected_on": None, "inspected_to_on": None},
+        {"legacy_inspection_id": 1457, "legacy_site_id": 2,
+         "assessment_result": None, "outcome_result": None},
+    ]
+    report = compare_legacy_source_rows(sources, targets)
+    groups = report["reconciliation_readonly_groups"]
+    assert groups["PERIOD_END_ONLY_LEGACY_PROJECTION"]["candidate_cases"] == 1
+    assert groups["ASSESSMENT_MISSING_SOURCE_PRESENT"]["sample_legacy_ids"] == [1455]
+    assert groups["OUTCOME_VALUE_DIFFERENT"]["sample_legacy_ids"] == [1455]
+    assert all(group["candidate_cases"] == 1 for group in groups.values())
+    assert all(not example["write_authorized"]
+               for group in groups.values() for example in group["samples"])
+    assert report["mismatch_counts"]["OWNER_MISMATCH"] == 1
+    assert report["reconciliation_policy"]["any_update_authorized"] is False
+    assert report["historical_corrections_authorized"] == 0

@@ -5528,6 +5528,17 @@ class CaseWorkflowService:
             for item in normalized:
                 if item["started_on"] > item["ended_on"]:
                     raise HTTPException(status_code=422, detail="Inspection period segment start date must not be after end date.")
+            # Ordinals are the actual visit sequence, not just a sortable
+            # presentation key. Never persist overlapping or reverse-ordered
+            # visits: each interval must start strictly after the prior end.
+            # This is admission-only, before deleting/creating any segments
+            # or flushing unrelated operator drafts.
+            for prior, current in zip(normalized, normalized[1:]):
+                if current["started_on"] <= prior["ended_on"]:
+                    raise HTTPException(
+                        status_code=422,
+                        detail="Inspection period segments must be strictly ordered and non-overlapping.",
+                    )
             if outcome is None:
                 existing = []
             else:

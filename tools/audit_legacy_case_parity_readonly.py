@@ -119,7 +119,7 @@ def inspect_dossier(*, dossier_code: str, legacy_inspection_id: int | None = Non
                 FROM inspection_period_segment AS p
                 JOIN inspection_outcome AS o ON o.id = p.inspection_outcome_id
                 JOIN "case" AS c ON c.id = o.case_id
-                WHERE c.id = ANY(:case_ids)
+                WHERE c.id = ANY(CAST(:case_ids AS uuid[]))
                 ORDER BY c.legacy_inspection_id, p.ordinal
             """, {"case_ids": case_ids})
             teams = _rows(connection, """
@@ -138,7 +138,7 @@ def inspect_dossier(*, dossier_code: str, legacy_inspection_id: int | None = Non
                        c.inspection_type, c.state::text AS case_state
                 FROM "case" AS c
                 LEFT JOIN production_line AS pl ON pl.id = c.production_line_id
-                WHERE c.site_id = ANY(:site_ids)
+                WHERE c.site_id = ANY(CAST(:site_ids AS uuid[]))
                 ORDER BY c.site_id, c.legacy_inspection_id
                 LIMIT 201
             """, {"site_ids": site_ids})

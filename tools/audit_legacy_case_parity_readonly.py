@@ -147,9 +147,60 @@ def inspect_dossier(*, dossier_code: str, legacy_inspection_id: int | None = Non
             """, {"site_ids": site_ids})
             if len(nearby) > 200:
                 raise ValueError("BLOCKED=SITE_CONTEXT_OVER_200")
+            # Search master rows may originate from certificates or site-only
+            # change requests, not from the Case cohort above. Inspect each
+            # independent source owner before attributing facility-wide rows.
+            source_params = {"site_ids": site_ids}
+            physical_lines = _rows(connection, """
+                SELECT p.id, p.site_id, p.code, p.effective_from, p.effective_to
+                FROM production_line AS p
+                WHERE p.site_id = ANY(CAST(:site_ids AS uuid[]))
+                ORDER BY p.site_id, p.code, p.id
+                LIMIT 201
+            """, source_params)
+            certificate_contexts = _rows(connection, """
+                SELECT ct.id, ct.legacy_certificate_id, ct.site_id,
+                       ct.case_id, linked.legacy_inspection_id AS linked_inspection_id,
+                       ct.production_line_id, pl.code AS canonical_line_code,
+                       ct.line_code, ct.certificate_type, ct.issuance_basis,
+                       ct.latest_flag, ct.latest_legacy_certificate_id,
+                       cv.id AS certificate_version_id, cv.is_latest_version,
+                       cv.issue_date, cv.certificate_number, cv.lifecycle_state
+                FROM certificate AS ct
+                LEFT JOIN "case" AS linked ON linked.id = ct.case_id
+                LEFT JOIN production_line AS pl ON pl.id = ct.production_line_id
+                LEFT JOIN certificate_version AS cv ON cv.certificate_id = ct.id
+                  AND cv.is_latest_version = true
+                WHERE ct.site_id = ANY(CAST(:site_ids AS uuid[]))
+                ORDER BY ct.site_id, ct.legacy_certificate_id, ct.id, cv.id
+                LIMIT 201
+            """, source_params)
+            changes = _rows(connection, """
+                SELECT cr.id, cr.legacy_change_request_id, cr.site_id,
+                       cr.scope_label, cr.state::text AS change_state,
+                       cr.submitted_on, cr.description,
+                       ca.id AS affected_artifact_id,
+                       ca.certificate_id AS affected_certificate_id,
+                       affected.line_code AS affected_line_code,
+                       affected.production_line_id AS affected_production_line_id
+                FROM change_request AS cr
+                LEFT JOIN change_request_affected_artifact AS ca
+                  ON ca.change_request_id = cr.id
+                LEFT JOIN certificate AS affected ON affected.id = ca.certificate_id
+                WHERE cr.site_id = ANY(CAST(:site_ids AS uuid[]))
+                ORDER BY cr.site_id, cr.legacy_change_request_id, cr.id, ca.id
+                LIMIT 201
+            """, source_params)
+            for source_name, rows in (
+                ("PRODUCTION_LINES", physical_lines),
+                ("CERTIFICATE_CONTEXTS", certificate_contexts),
+                ("CHANGE_REQUEST_CONTEXTS", changes),
+            ):
+                if len(rows) > 200:
+                    raise ValueError(f"BLOCKED={source_name}_OVER_200")
             connection.rollback()
             return {
-                "schema": "GXP_LEGACY_CASE_DB_ONLY_AUDIT_V1",
+                "schema": "GXP_LEGACY_CASE_DB_ONLY_AUDIT_V2",
                 "status": "READ_ONLY_DB_EVIDENCE_NOT_SOURCE_PARITY",
                 "database": REHEARSAL_DB,
                 "revision": revision,
@@ -159,6 +210,9 @@ def inspect_dossier(*, dossier_code: str, legacy_inspection_id: int | None = Non
                 "inspection_period_segments": segments,
                 "inspection_team_members": teams,
                 "same_site_case_contexts": nearby,
+                "physical_production_lines": physical_lines,
+                "certificate_contexts": certificate_contexts,
+                "change_request_contexts": changes,
                 "source_workbook_compared": False,
                 "historical_write_authorized": False,
                 "database_writes": 0,

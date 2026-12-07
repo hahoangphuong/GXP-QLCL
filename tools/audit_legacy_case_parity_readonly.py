@@ -15,6 +15,9 @@ from uuid import UUID
 from sqlalchemy import create_engine, text
 from sqlalchemy.engine import URL, make_url
 from sqlalchemy.pool import NullPool
+from sqlalchemy.exc import SQLAlchemyError
+
+AUDIT_STAGE = 'INITIALIZE'
 
 REHEARSAL_DB = "gxp_legacy_rehearsal"
 REQUIRED_REVISION = "20261125_0034"
@@ -66,12 +69,16 @@ def _rows(connection, statement: str, params: dict[str, Any]) -> list[dict[str, 
 
 
 def inspect_dossier(*, dossier_code: str, legacy_inspection_id: int | None = None) -> dict[str, Any]:
+    global AUDIT_STAGE
+    AUDIT_STAGE = 'ENVIRONMENT'
     url = database_url_from_environment()
+    AUDIT_STAGE = 'DATABASE_CONNECT'
     # Creating an engine does not open a database connection. The first
     # transaction statement forces PostgreSQL READ ONLY before any SELECT.
     engine = create_engine(url, poolclass=NullPool, connect_args={"connect_timeout": 8})
     try:
         with engine.connect() as connection:
+            AUDIT_STAGE = "DATABASE_FENCE"
             connection.exec_driver_sql("SET TRANSACTION READ ONLY")
             if connection.exec_driver_sql("SHOW transaction_read_only").scalar_one() != "on":
                 raise ValueError("BLOCKED=TRANSACTION_NOT_READ_ONLY")
@@ -87,6 +94,7 @@ def inspect_dossier(*, dossier_code: str, legacy_inspection_id: int | None = Non
                 where += " AND c.legacy_inspection_id = :legacy_inspection_id"
                 params["legacy_inspection_id"] = legacy_inspection_id
 
+            AUDIT_STAGE = "DOSSIER_QUERY"
             cases = _rows(connection, f"""
                 SELECT c.id AS case_id, c.legacy_inspection_id, c.site_id,
                        c.scope_code, c.production_line_id, pl.code AS canonical_line_code,
@@ -117,6 +125,7 @@ def inspect_dossier(*, dossier_code: str, legacy_inspection_id: int | None = Non
                 raise ValueError("BLOCKED=DOSSIER_NOT_FOUND")
 
             case_ids = [row["case_id"] for row in cases]
+            AUDIT_STAGE = "PERIOD_QUERY"
             segments = _rows(connection, """
                 SELECT c.legacy_inspection_id, p.ordinal, p.started_on, p.ended_on
                 FROM inspection_period_segment AS p
@@ -125,6 +134,7 @@ def inspect_dossier(*, dossier_code: str, legacy_inspection_id: int | None = Non
                 WHERE c.id = ANY(CAST(:case_ids AS uuid[]))
                 ORDER BY c.legacy_inspection_id, p.ordinal
             """, {"case_ids": case_ids})
+            AUDIT_STAGE = "TEAM_QUERY"
             teams = _rows(connection, """
                 SELECT c.legacy_inspection_id, m.sort_order, m.role_code,
                        m.display_name, m.legacy_source_token
@@ -135,6 +145,7 @@ def inspect_dossier(*, dossier_code: str, legacy_inspection_id: int | None = Non
                 ORDER BY c.legacy_inspection_id, m.sort_order
             """, {"case_ids": case_ids})
             site_ids = list({row["site_id"] for row in cases})
+            AUDIT_STAGE = "SITE_CONTEXT_QUERY"
             nearby = _rows(connection, """
                 SELECT c.legacy_inspection_id, c.site_id, c.scope_code,
                        c.production_line_id, pl.code AS canonical_line_code,
@@ -151,6 +162,7 @@ def inspect_dossier(*, dossier_code: str, legacy_inspection_id: int | None = Non
             # change requests, not from the Case cohort above. Inspect each
             # independent source owner before attributing facility-wide rows.
             source_params = {"site_ids": site_ids}
+            AUDIT_STAGE = "PHYSICAL_LINE_QUERY"
             physical_lines = _rows(connection, """
                 SELECT p.id, p.site_id, p.code, p.effective_from, p.effective_to
                 FROM production_line AS p
@@ -158,6 +170,7 @@ def inspect_dossier(*, dossier_code: str, legacy_inspection_id: int | None = Non
                 ORDER BY p.site_id, p.code, p.id
                 LIMIT 201
             """, source_params)
+            AUDIT_STAGE = "CERTIFICATE_QUERY"
             certificate_contexts = _rows(connection, """
                 SELECT ct.id, ct.legacy_certificate_id, ct.site_id,
                        ct.case_id, linked.legacy_inspection_id AS linked_inspection_id,
@@ -175,6 +188,7 @@ def inspect_dossier(*, dossier_code: str, legacy_inspection_id: int | None = Non
                 ORDER BY ct.site_id, ct.legacy_certificate_id, ct.id, cv.id
                 LIMIT 201
             """, source_params)
+            AUDIT_STAGE = "CHANGE_REQUEST_QUERY"
             changes = _rows(connection, """
                 SELECT cr.id, cr.legacy_change_request_id, cr.site_id,
                        cr.scope_label, cr.state::text AS change_state,
@@ -234,11 +248,20 @@ def main() -> int:
             legacy_inspection_id=args.legacy_inspection_id,
         )
     except (ValueError, RuntimeError) as error:
-        # Do not print connection URLs, credentials, SQL data or raw driver errors.
-        print(str(error) if str(error).startswith("BLOCKED=") else "BLOCKED=READ_ONLY_AUDIT_FAILED")
+        message = str(error)
+        if message.startswith("BLOCKED=") and message[8:].replace("_", "").isalnum():
+            print(message)
+        else:
+            print(f"BLOCKED=READ_ONLY_AUDIT_FAILED;STAGE={AUDIT_STAGE};TYPE={type(error).__name__}")
         return 2
-    except Exception:
-        print("BLOCKED=READ_ONLY_AUDIT_FAILED")
+    except SQLAlchemyError as error:
+        original = getattr(error, "orig", None)
+        sqlstate = getattr(original, "sqlstate", None)
+        safe_state = sqlstate if isinstance(sqlstate, str) and len(sqlstate) == 5 and sqlstate.isalnum() else "UNKNOWN"
+        print(f"BLOCKED=DATABASE_OPERATION_FAILED;STAGE={AUDIT_STAGE};SQLSTATE={safe_state}")
+        return 2
+    except Exception as error:
+        print(f"BLOCKED=READ_ONLY_AUDIT_FAILED;STAGE={AUDIT_STAGE};TYPE={type(error).__name__}")
         return 2
     print(json.dumps(result, ensure_ascii=False, indent=2))
     return 0

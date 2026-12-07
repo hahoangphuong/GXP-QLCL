@@ -100,3 +100,18 @@ def test_rehearsal_audit_collects_all_search_source_owners_without_writes(monkey
     assert "ROLLBACK" in executed
     assert not any(query.lstrip().upper().startswith(("UPDATE ", "DELETE ", "INSERT ", "TRUNCATE ")) for query in executed)
     assert result["database_writes"] == 0
+
+def test_sql_failure_diagnostic_is_stage_only_and_never_echoes_credentials(monkeypatch, capsys):
+    from sqlalchemy.exc import OperationalError
+    import tools.audit_legacy_case_parity_readonly as audit
+
+    def raise_secret(**kwargs):
+        raise OperationalError("SELECT secret_password", {"password": "TOPSECRET"}, Exception("TOPSECRET"))
+
+    monkeypatch.setattr(audit, "inspect_dossier", raise_secret)
+    monkeypatch.setattr("sys.argv", ["audit", "--dossier-code", "468/TT47"])
+    assert audit.main() == 2
+    printed = capsys.readouterr().out
+    assert "BLOCKED=DATABASE_OPERATION_FAILED" in printed
+    assert "TOPSECRET" not in printed
+    assert "SELECT secret_password" not in printed

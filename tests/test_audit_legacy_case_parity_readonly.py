@@ -198,3 +198,43 @@ def test_source_cohort_separates_multiple_visits_from_single_scalar_date():
     assert report["field_counts"]["inspected_on"]["UNSUPPORTED_SHAPE"] == 1
     assert report["field_counts"]["inspected_to_on"]["UNSUPPORTED_SHAPE"] == 1
     assert report["historical_corrections_authorized"] == 0
+
+
+def test_cohort_v1_exact_headers_override_stale_deployed_importer(monkeypatch):
+    from backend.app.domain import phase2_import
+    from tools.audit_legacy_case_parity_readonly import compare_legacy_source_rows
+
+    monkeypatch.delitem(phase2_import.FIELD_ALIASES, "outcome_result", raising=False)
+    source = [{
+        "ID": "1455", "ID CƠ SỞ": "2", "Mã hồ sơ": "468/TT47",
+        "Kết quả": "Đạt", "Đ. giá": "A", "Ngày K.tra": "15-17/10/2025",
+        "Q. định": "463/QĐ-QLD ngày 18/9/2025",
+    }]
+    target = [{
+        "legacy_inspection_id": 1455, "legacy_site_id": 2,
+        "dossier_code": "468/TT47", "assessment_result": None,
+        "outcome_result": "Đạt",
+        "inspected_on": "2025-10-17", "inspected_to_on": None,
+        "decision_reference": "463/QĐ-QLD",
+        "decision_date": "2025-09-18",
+    }]
+    report = compare_legacy_source_rows(source, target)
+    assert report["field_counts"]["outcome_result"]["SOURCE_PRESENT_TARGET_WRONG"] == 1
+    assert "SOURCE_MISSING_TARGET_PRESENT" not in report["field_counts"]["outcome_result"]
+    assert report["field_counts"]["decision_reference"]["MATCH"] == 1
+    assert report["field_counts"]["decision_date"]["MATCH"] == 1
+    assert report["field_counts"]["assessment_result"]["SOURCE_PRESENT_TARGET_MISSING"] == 1
+    assert report["historical_corrections_authorized"] == 0
+
+
+def test_cohort_decision_multiplicity_is_unresolved_not_reduced_to_one():
+    from tools.audit_legacy_case_parity_readonly import compare_legacy_source_rows
+    report = compare_legacy_source_rows([{
+        "ID": "100", "ID CƠ SỞ": "10",
+        "Q. định": "12/QĐ-QLD ngày 15/01/2025; 13/QĐ-QLD ngày 20/02/2025",
+    }], [{
+        "legacy_inspection_id": 100, "legacy_site_id": 10,
+        "decision_reference": "12/QĐ-QLD", "decision_date": "2025-01-15",
+    }])
+    assert report["field_counts"]["decision_reference"]["UNSUPPORTED_SHAPE"] == 1
+    assert report["field_counts"]["decision_date"]["UNSUPPORTED_SHAPE"] == 1

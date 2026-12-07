@@ -393,7 +393,7 @@ def compare_legacy_source_rows(source_rows: list[dict[str, Any]], target_rows: l
             supported = (field not in {"inspected_on","inspected_to_on"} or period_supported)
             if field in {"submitted_on", "assessed_on"}:
                 raw_date = source.get("submitted_at" if field == "submitted_on" else "assessed_at")
-                supported = not bool(str(raw_date or "").strip() not in ("", "-")) or wanted is not None
+                supported = str(raw_date or "").strip() in ("", "-") or wanted is not None
             category = classify_source_target(wanted, got, parse_supported=supported)
             field_counts[field][category] += 1
             if category not in {"MATCH", "SOURCE_MISSING_TARGET_MISSING"}:
@@ -492,8 +492,34 @@ def inspect_cohort(*, runtime_env_path: str, source_path: str) -> dict[str, Any]
             """, {})
             if len(rows) >= 20001:
                 raise ValueError("BLOCKED=COHORT_ROW_LIMIT")
+            AUDIT_STAGE = "FACILITY_WIDE_CANDIDATES_QUERY"
+            facility_wide_candidates = _rows(connection, """
+                SELECT s.legacy_site_id, s.legacy_gmp_site_code,
+                       c.id AS certificate_id, c.legacy_certificate_id,
+                       c.issuance_basis, c.certificate_type, c.line_code,
+                       c.production_line_id, cv.certificate_number
+                FROM certificate AS c
+                JOIN site AS s ON s.id = c.site_id
+                JOIN certificate_version AS cv ON cv.certificate_id = c.id
+                    AND cv.is_latest_version = true
+                WHERE c.latest_flag = true
+                    AND c.production_line_id IS NULL
+                    AND c.line_code IS NULL
+                    AND EXISTS (
+                        SELECT 1 FROM production_line AS p
+                        WHERE p.site_id = c.site_id
+                    )
+                ORDER BY s.legacy_site_id, c.legacy_certificate_id, c.id
+                LIMIT 20001
+            """, {})
+            if len(facility_wide_candidates) >= 20001:
+                raise ValueError("BLOCKED=FACILITY_WIDE_CANDIDATE_LIMIT")
             AUDIT_STAGE = "COHORT_COMPARE"
             result = compare_legacy_source_rows(snapshot["db.ktra"], rows)
+            spotlight = [
+                row for row in facility_wide_candidates
+                if row.get("legacy_gmp_site_code") in {"1.2", "1.3"}
+            ]
             connection.rollback()
             return {
                 "schema": "GXP_LEGACY_V1_COHORT_DB_ONLY_AUDIT_V1",
@@ -502,6 +528,12 @@ def inspect_cohort(*, runtime_env_path: str, source_path: str) -> dict[str, Any]
                 "source_sha256": sha256(data).hexdigest(),
                 "status": "READ_ONLY_V1_SNAPSHOT_NOT_CURRENT_WORKBOOK",
                 "comparison": result,
+                "facility_wide_with_physical_line_candidates": {
+                    "certificate_rows": len(facility_wide_candidates),
+                    "distinct_site_count": len({row["legacy_site_id"] for row in facility_wide_candidates}),
+                    "spotlight_legacy_site_codes": spotlight,
+                    "classification": "DIAGNOSTIC_ONLY_NOT_PROVEN_DUPLICATE",
+                },
                 "database_writes": 0,
                 "source_workbook_compared": False,
             }

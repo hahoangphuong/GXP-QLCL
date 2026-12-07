@@ -302,3 +302,25 @@ def test_source_nonplaceholder_values_are_never_falsely_reclassified_as_dash():
     assert report["field_counts"]["outcome_result"]["SOURCE_PRESENT_TARGET_WRONG"] == 1
     assert report["field_counts"]["inspected_on"]["SOURCE_PRESENT_TARGET_WRONG"] == 1
     assert report["field_counts"]["inspected_to_on"]["SOURCE_PRESENT_TARGET_MISSING"] == 1
+
+
+def test_cohort_v3_counts_period_shape_and_explicit_dash_provenance():
+    from tools.audit_legacy_case_parity_readonly import compare_legacy_source_rows
+    sources = [
+        {"ID": "1", "ID CƠ SỞ": "1", "Ngày K.tra": "15-17/10/2025", "Kết quả": "-"},
+        {"ID": "2", "ID CƠ SỞ": "1", "Ngày K.tra": "10/10/2025; 15/10/2025", "Kết quả": "Đạt"},
+    ]
+    targets = [
+        {"legacy_inspection_id": 1, "legacy_site_id": 1, "assessment_result": "-",
+         "inspected_on": "2025-10-15", "inspected_to_on": "2025-10-17"},
+        {"legacy_inspection_id": 2, "legacy_site_id": 1, "assessment_result": None,
+         "inspected_on": "2025-10-10", "inspected_to_on": "2025-10-15"},
+    ]
+    result = compare_legacy_source_rows(sources, targets)
+    assert result["source_field_presence"]["assessment_result"]["SOURCE_PLACEHOLDER_DASH"] == 1
+    assert result["source_field_presence"]["assessment_result"]["SOURCE_HAS_VALUE"] == 1
+    assert result["field_counts"]["assessment_result"]["SOURCE_PLACEHOLDER_TARGET_LITERAL"] == 1
+    assert result["field_counts"]["assessment_result"]["SOURCE_PRESENT_TARGET_MISSING"] == 1
+    assert sum(result["inspection_period_source_shapes"].values()) == 2
+    assert result["field_counts"]["inspected_to_on"]["UNSUPPORTED_SHAPE"] == 1
+    assert result["historical_corrections_authorized"] == 0

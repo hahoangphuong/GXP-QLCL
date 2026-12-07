@@ -27,3 +27,76 @@ def test_source_audit_serialization_preserves_calendar_precision():
     assert _json_safe(datetime(2025, 10, 17, 16, 30)) == "2025-10-17T16:30:00"
     assert _json_safe(UUID("00000000-0000-4000-8000-000000000001")) == "00000000-0000-4000-8000-000000000001"
     assert _json_safe(None) is None
+
+
+def test_rehearsal_audit_collects_all_search_source_owners_without_writes(monkeypatch):
+    """A single dossier audit must inspect independent search contributors."""
+    import tools.audit_legacy_case_parity_readonly as audit
+
+    executed = []
+
+    class Result:
+        def __init__(self, rows=(), scalar=None):
+            self.rows, self.scalar = list(rows), scalar
+
+        def scalar_one(self):
+            return self.scalar
+
+        def mappings(self):
+            return self
+
+        def all(self):
+            return self.rows
+
+    class Connection:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def exec_driver_sql(self, statement):
+            executed.append(statement)
+            if statement == "SHOW transaction_read_only":
+                return Result(scalar="on")
+            if statement == "SELECT current_database()":
+                return Result(scalar=audit.REHEARSAL_DB)
+            if statement == "SELECT version_num FROM alembic_version":
+                return Result(scalar=audit.REQUIRED_REVISION)
+            assert statement == "SET TRANSACTION READ ONLY"
+            return Result()
+
+        def execute(self, statement, params):
+            sql = str(statement)
+            executed.append(sql)
+            if 'FROM case_application AS a' in sql:
+                return Result([{
+                    "case_id": UUID("00000000-0000-4000-8000-000000000001"),
+                    "site_id": UUID("00000000-0000-4000-8000-000000000002"),
+                    "legacy_inspection_id": 1455,
+                }])
+            return Result()
+
+        def rollback(self):
+            executed.append("ROLLBACK")
+
+    class Engine:
+        def connect(self):
+            return Connection()
+
+        def dispose(self):
+            executed.append("DISPOSE")
+
+    monkeypatch.setattr(audit, "database_url_from_environment", lambda: None)
+    monkeypatch.setattr(audit, "create_engine", lambda *a, **kw: Engine())
+    result = audit.inspect_dossier(dossier_code="468/TT47")
+    assert result["schema"] == "GXP_LEGACY_CASE_DB_ONLY_AUDIT_V2"
+    assert result["case_count"] == 1
+    for key in ("physical_production_lines", "certificate_contexts", "change_request_contexts"):
+        assert result[key] == []
+    for owner in ("FROM production_line AS p", "FROM certificate AS ct", "FROM change_request AS cr"):
+        assert any(owner in query for query in executed)
+    assert executed[0] == "SET TRANSACTION READ ONLY"
+    assert "ROLLBACK" in executed
+    assert not any(query.lstrip().upper().startswith(("UPDATE ", "DELETE ", "INSERT ", "TRUNCATE ")) for query in executed)
+    assert result["database_writes"] == 0

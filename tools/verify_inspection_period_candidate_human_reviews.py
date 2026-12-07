@@ -13,7 +13,7 @@ from pathlib import Path
 import sys
 
 from tools.build_inspection_period_decision_dossier import _hash, _exclusive_private_output
-from tools.build_inspection_period_candidate_review import _guard
+from tools.build_inspection_period_candidate_review import _guard, PINNED_CANDIDATES, PINNED_SEGMENTS
 from tools.analyze_inspection_period_candidate_shapes import (
     PINNED_PRIVATE_REVIEW_SHA, analyze_candidate_shapes,
 )
@@ -45,8 +45,8 @@ def empty_register(source_sha=PINNED_PRIVATE_REVIEW_SHA):
 def validate_candidate_reviews(packet, summary, register):
     triage = analyze_candidate_shapes(packet, summary)
     _guard(_hash(packet) == PINNED_PRIVATE_REVIEW_SHA and
-           triage["candidate_count"] == 526 and
-           triage["source_segment_count"] == 532 and
+           triage["candidate_count"] == PINNED_CANDIDATES and
+           triage["source_segment_count"] == PINNED_SEGMENTS and
            summary.get("private_review_sha256") == PINNED_PRIVATE_REVIEW_SHA,
            "REVIEW_PINNED_SOURCE")
     _guard(type(register) is dict and
@@ -58,7 +58,7 @@ def validate_candidate_reviews(packet, summary, register):
            type(register.get("entries")) is list,
            "REVIEW_SCHEMA")
     by_id = {row["legacy_inspection_id"]: row for row in packet["entries"]}
-    _guard(len(by_id) == 526, "REVIEW_IDENTITY")
+    _guard(len(by_id) == PINNED_CANDIDATES, "REVIEW_IDENTITY")
     counts = Counter()
     reviewed = set()
     for entry in register["entries"]:
@@ -128,9 +128,9 @@ def validate_candidate_reviews(packet, summary, register):
         "schema_version": "gxp-inspection-period-candidate-human-review-audit/v1",
         "source_private_candidate_sha256": PINNED_PRIVATE_REVIEW_SHA,
         "human_register_sha256": _hash(register),
-        "candidate_count": 526,
+        "candidate_count": PINNED_CANDIDATES,
         "reviewed_count": len(reviewed),
-        "unreviewed_count": 526 - len(reviewed),
+        "unreviewed_count": PINNED_CANDIDATES - len(reviewed),
         "review_conclusion_counts": dict(sorted(counts.items())),
         "business_approval_verified": False,
         "owner_freshness_verified": False,

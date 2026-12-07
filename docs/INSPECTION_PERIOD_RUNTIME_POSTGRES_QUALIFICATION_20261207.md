@@ -95,3 +95,38 @@ Exact HEAD `90c89bca209b9327d8e7f813505a11ab8f45b749`:
 The shared `disposable_connection` creates all required **historical and runtime** tables in one metadata create-all pass, including `AppUser`, `AuditEvent`, and `InspectionEvent`. The `runtime_period_owner` fixture now only seeds its synthetic Case/Outcome/Segment and **never creates database schema**. This preserves `checkfirst=False` for an intentionally fresh disposable test schema. No `CREATE TYPE IF NOT EXISTS` rescue, exception-swallowing or external DB fallback was introduced.
 
 An independent offline guard test now checks that exactly one `create_all` call is present and all runtime tables are in it. Re-run **Postgres qualification once on the corrected exact HEAD**, using the disposable launcher. The previously verified 463 focused tests apply to prior code; the newly introduced offline schema guard also needs qualification if running both suites. The target remains no actual documentary approvals, no migration and PR #754 Draft.
+
+
+## Batch XXXVII — final operator WSL verification (07/12/2026)
+
+The operator executed the full two-stage qualification on exact source SHA
+`f01937c60c25ee3cd01dc215e42c92a3f7ee0ad6`, after the single-pass
+PostgreSQL enum/schema fixture correction.
+
+| Gate | Verified result | Receipt |
+|---|---|---|
+| Focused backend offline | **464 PASS, 0 FAIL**, 36.30 seconds | `/home/phuong/gxp-qa-receipts/inspection-period/f01937c60c25-focused-8krvp6wQ/receipt.json` |
+| Disposable local PostgreSQL | **9 PASS, 0 FAIL**, 4.73 seconds | `/home/phuong/gxp-qa-receipts/inspection-period/f01937c60c25-postgres-JulL3YFq/receipt.json` |
+
+The PostgreSQL launcher reported
+`DISPOSABLE_POSTGRES=TEMP_CLUSTER_LOOPBACK_ONLY`,
+`DISPOSABLE_DATABASE=gxp_qlcl_test`, and
+`POSTGRES_QUALIFICATION=COMPLETE; TEMP_CLUSTER_REMOVED_ON_EXIT`.
+This is a successful **synthetic isolated PostgreSQL integration test**
+for both the source-bound materializer and the authenticated runtime period
+service, including actual database transaction, rollback and audit checks.
+
+The operator also reported `REHEARSAL_WRITES=NONE`,
+`MIGRATION_PERFORMED=NO`, and `DEPLOYMENT_PERFORMED=NO`.
+No live browser UAT or deployed Cloud Run build was verified by this run.
+
+**Source qualification is complete for Batch XXXVII, but business approval
+is not.** All 526 candidate Cases still require documentary review and
+formal authorization; all 1,007 blocked cases remain blocked. The 532
+historical segments have not been written to rehearsal. PR #754 and
+UI PR #752 remain Draft. A future database write would require independent
+owner freshness verification, a separately approved scope and controlled
+transactional execution.
+
+This appendix is documentation only. It does not require repeating the
+464+9 tests for the already qualified code SHA.

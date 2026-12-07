@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+from datetime import date
 
 import pytest
 from sqlalchemy import create_engine, func, select
@@ -45,8 +46,8 @@ def endpoint(tmp_path):
         db.flush()
         db.add(InspectionPeriodSegment(
             inspection_outcome_id=outcome.id, ordinal=1,
-            started_on=__import__("datetime").date(2026, 11, 11),
-            ended_on=__import__("datetime").date(2026, 11, 11),
+            started_on=date(2026, 11, 11),
+            ended_on=date(2026, 11, 11),
         ))
         db.commit()
         case_id, outcome_id, version = case.id, outcome.id, outcome.row_version
@@ -183,6 +184,47 @@ def test_asgi_invalid_date_shape_rejected_by_request_contract(endpoint):
         ]),
     )
     assert status == 422
+    with Session(engine) as db:
+        assert db.get(InspectionOutcome, outcome_id).row_version == version
+        assert db.scalar(select(func.count(AuditEvent.id))) == 0
+
+
+def test_asgi_reader_permission_denies_period_write(endpoint):
+    engine, case_id, outcome_id, version, call = endpoint
+    status, response = call(
+        "PUT", f"/cases/{case_id}/outcome/period-segments",
+        payload(version, VALID), role="reader",
+    )
+    assert status == 403, response
+    with Session(engine) as db:
+        assert db.get(InspectionOutcome, outcome_id).row_version == version
+        assert db.scalar(select(func.count(AuditEvent.id))) == 0
+
+
+def test_asgi_unknown_case_does_not_create_ghost_outcome(endpoint):
+    from uuid import uuid4
+    engine, case_id, outcome_id, version, call = endpoint
+    status, response = call(
+        "PUT", f"/cases/{uuid4()}/outcome/period-segments",
+        payload(version, VALID),
+    )
+    assert status == 404, response
+    with Session(engine) as db:
+        assert db.scalar(select(func.count(InspectionOutcome.id))) == 1
+        assert db.scalar(select(func.count(InspectionPeriodSegment.id))) == 1
+        assert db.scalar(select(func.count(AuditEvent.id))) == 0
+
+
+def test_asgi_rejects_noncontiguous_ordinals_without_write(endpoint):
+    engine, case_id, outcome_id, version, call = endpoint
+    status, response = call(
+        "PUT", f"/cases/{case_id}/outcome/period-segments",
+        payload(version, [
+            {"ordinal": 1, "started_on": "2026-11-12", "ended_on": "2026-11-13"},
+            {"ordinal": 3, "started_on": "2026-11-14", "ended_on": "2026-11-15"},
+        ]),
+    )
+    assert status == 422, response
     with Session(engine) as db:
         assert db.get(InspectionOutcome, outcome_id).row_version == version
         assert db.scalar(select(func.count(AuditEvent.id))) == 0

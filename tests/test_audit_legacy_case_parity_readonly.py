@@ -115,3 +115,50 @@ def test_sql_failure_diagnostic_is_stage_only_and_never_echoes_credentials(monke
     assert "BLOCKED=DATABASE_OPERATION_FAILED" in printed
     assert "TOPSECRET" not in printed
     assert "SELECT secret_password" not in printed
+
+
+def test_runtime_file_uses_shared_parser_and_rehearsal_database_fence(monkeypatch):
+    import tools.audit_legacy_case_parity_readonly as audit
+    import tools.env_utils as env_utils
+
+    seen = []
+    def parsed(path):
+        seen.append(str(path))
+        return {
+            "DB_NAME": "gxp_legacy_rehearsal",
+            "DB_USER": "gxp_app",
+            "DB_PASSWORD": "secret with `backtick and = equals",
+            "DB_HOST": "127.0.0.1",
+            "DB_PORT": "5432",
+            "DB_MODE": "local_postgres",
+        }
+
+    monkeypatch.setattr(env_utils, "parse_env_file", parsed)
+    url = audit.database_url_from_runtime_file("/etc/gxp/runtime.env")
+    assert url.database == "gxp_legacy_rehearsal"
+    assert url.password == "secret with `backtick and = equals"
+    assert seen == ["/etc/gxp/runtime.env"]
+
+    with pytest.raises(ValueError, match="BLOCKED=RUNTIME_ENV_PATH_NOT_APPROVED"):
+        audit.database_url_from_runtime_file("/tmp/runtime.env")
+
+    monkeypatch.setattr(env_utils, "parse_env_file", lambda path: {
+        **parsed(path), "DATABASE_URL": "postgresql+psycopg://gxp_app:pass@127.0.0.1/gxp_qlcl"
+    })
+    with pytest.raises(ValueError, match="BLOCKED=NOT_EXACT_REHEARSAL_DATABASE"):
+        audit.database_url_from_runtime_file("/etc/gxp/runtime.env")
+
+
+def test_safe_connection_classification_has_no_secret_echo():
+    from sqlalchemy.exc import OperationalError
+    from tools.audit_legacy_case_parity_readonly import safe_connect_failure
+
+    for raw_message, expected in [
+        ("password authentication failed for user gxp_app", "PASSWORD_AUTH_FAILED"),
+        ("connection refused at 127.0.0.1", "CONNECTION_REFUSED"),
+        ("could not translate host name", "HOST_RESOLUTION_FAILED"),
+        ("connection timed out", "CONNECT_TIMEOUT"),
+        ("sensitive unexpected libpq exception", "UNKNOWN"),
+    ]:
+        error = OperationalError("SELECT secret", {"password": "secret"}, RuntimeError(raw_message))
+        assert safe_connect_failure(error) == expected

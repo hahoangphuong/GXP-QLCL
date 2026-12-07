@@ -52,3 +52,45 @@ cd /opt/gxp/src/GXP-QLCL
 This command is **not yet valid on a checkout without this PR** and must not be
 used as a substitute for authenticated source V2 provenance or authorization to
 modify any historical row.
+
+## Rehearsal owner audit — 07 Dec 2026 (source snapshot comparison still pending)
+
+Read-only V2 audit of dossier `468/TT47` / legacy inspection `1455` succeeded
+with the pinned rehearsal schema `20261125_0034`; working HEAD unchanged,
+no historical writes. The Case has scope B and the one physical ProductionLine
+B (`af8023a9-610e-5925-900c-9214bd7002d3`). All nine same-Site Cases
+use this identity. The Site also contains four historical administrative
+Certificates with **both** production_line_id and line_code NULL; two of
+these are current latest flags (legacy certificate IDs 1241 and 1598). Those
+current administrative certificates are precisely classified into separate
+`facility_wide` GMP search contexts by
+`CatalogReadService._search_facilities_by_production_line`. Legacy change
+request 189 is site-wide, with no affected-certificate link, but its
+presence **does not create** the extra row for this Site: the search
+algorithm only inserts its change-only fallback when no Case/Certificate
+context exists for the entire Site.
+
+**Do not remove administrative certificates** or broadly suppress all
+facility-wide rows with physical lines; valid whole-Site issuance remains
+possible. Original VBA's treatment of administrative foreign-issued
+certificates versus physical GMP line history is not yet proven. A safe
+projection fix needs an independent source/UI classification test, including
+a site that legitimately has a facility-wide certificate plus line-specific
+certificates. No search grouping mutation is approved from this DB-only audit.
+
+Case 1455 is linked to two `db.cc` Certificate identities: 1491
+(`776/GCN-QLD`, issued 19 Dec 2025) and 1518 (`93/GCN-QLD`, issued
+06 Feb 2026). Thus currently persisted CERTIFIED may have historical
+certificate evidence; the screenshot's waiting-CAPA state can refer to
+an earlier moment. This does not justify converting any historical
+Case state without dated VBA state expression, issuance evidence and
+Case audit chronology.
+
+Prospective importer fix: `db.ktra.Kết quả` and `B. bản` no longer
+induce `CaseState.CERTIFIED`; imported Case starts
+`APPLICATION_RECEIVED` pending authoritative lifecycle reconciliation.
+This does not write existing Cases and does not deny the existence of
+Certificate records imported from `db.cc`. Regression covers combinations
+of the non-issuance fields with a linked Certificate. A follow-up migration
+must explicitly establish an authoritative temporal state projection,
+not blindly replay this starting state across persisted data.

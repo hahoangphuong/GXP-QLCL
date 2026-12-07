@@ -162,3 +162,14 @@ def test_safe_connection_classification_has_no_secret_echo():
     ]:
         error = OperationalError("SELECT secret", {"password": "secret"}, RuntimeError(raw_message))
         assert safe_connect_failure(error) == expected
+
+def test_source_cohort_field_differences_are_never_approved_for_apply():
+    from tools.audit_legacy_case_parity_readonly import compare_legacy_source_rows
+    source = [{"ID": "1455", "ID CƠ SỞ": "2", "Ngày K.tra": "15-17/10/2025", "Kết quả": "Đạt", "Đ. giá": "A"}]
+    target = [{"legacy_inspection_id": 1455, "legacy_site_id": 2,
+               "inspected_on": "2025-10-17", "inspected_to_on": None,
+               "assessment_result": None, "outcome_result": "Đạt"}]
+    report = compare_legacy_source_rows(source, target)
+    assert report["field_counts"]["outcome_result"]["SOURCE_PRESENT_TARGET_WRONG"] == 1
+    assert report["field_counts"]["inspected_on"]["SOURCE_PRESENT_TARGET_WRONG"] == 1
+    assert report["historical_corrections_authorized"] == 0

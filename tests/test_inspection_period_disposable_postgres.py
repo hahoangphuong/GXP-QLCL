@@ -303,3 +303,220 @@ def test_real_postgres_lineage_only_case_owner(disposable_connection):
     txn.rollback()
     assert _inspect(conn)["visits"] == []
     conn.rollback()
+
+
+# Real authenticated runtime inspection-period writer, not the historical
+# approved-source materializer. All writes stay inside the ephemeral schema.
+@pytest.fixture
+def runtime_period_owner(disposable_connection):
+    from backend.app.db.models.phase1 import AppUser, AuditEvent, InspectionEvent
+
+    conn = disposable_connection
+    # The historical materializer tests deliberately create only the
+    # source-owned tables. Runtime writes additionally own actor/event tables.
+    Base.metadata.create_all(
+        conn,
+        tables=[AppUser.__table__, AuditEvent.__table__, InspectionEvent.__table__],
+        checkfirst=False,
+    )
+    conn.commit()
+    with Session(bind=conn, autoflush=False) as db:
+        company = Company(legal_name="Synthetic runtime period company")
+        db.add(company)
+        db.flush()
+        site = Site(company_id=company.id, site_name="Synthetic runtime period site")
+        db.add(site)
+        db.flush()
+        case = Case(
+            site_id=site.id, gxp_type="GMP",
+            state=CaseState.INSPECTION_COMPLETED,
+        )
+        db.add(case)
+        db.flush()
+        outcome = InspectionOutcome(
+            case_id=case.id,
+            inspection_period_state="KNOWN",
+            inspected_on=date(2026, 11, 11),
+            inspected_to_on=date(2026, 11, 11),
+        )
+        db.add(outcome)
+        db.flush()
+        original = InspectionPeriodSegment(
+            inspection_outcome_id=outcome.id, ordinal=1,
+            started_on=date(2026, 11, 11),
+            ended_on=date(2026, 11, 11),
+        )
+        db.add(original)
+        db.flush()
+        identity = (case.id, outcome.id, original.id, outcome.row_version)
+        # Seed owns ONLY this freshly generated ephemeral cluster/schema.
+        conn.commit()
+    return conn, identity
+
+
+def _runtime_replace(db, case_id, version, visits):
+    from backend.app.auth import build_authenticated_user
+    from backend.app.services.workflow import CaseWorkflowService
+
+    user = build_authenticated_user(
+        "ephemeral-period-operator", "manager",
+        permissions={"inspection.edit"},
+    )
+    return CaseWorkflowService().upsert_inspection_period_segments(
+        db, case_id=case_id, expected_version=version,
+        segments=visits, reason="Disposable Postgres runtime visit check",
+        user=user,
+    )
+
+
+@pytest.mark.parametrize("invalid", [
+    [
+        {"ordinal": 1, "started_on": date(2026, 11, 12),
+         "ended_on": date(2026, 11, 13)},
+        {"ordinal": 2, "started_on": date(2026, 11, 13),
+         "ended_on": date(2026, 11, 14)},
+    ],
+    [
+        {"ordinal": 1, "started_on": date(2026, 11, 12),
+         "ended_on": date(2026, 11, 15)},
+        {"ordinal": 2, "started_on": date(2026, 11, 13),
+         "ended_on": date(2026, 11, 14)},
+    ],
+    [
+        {"ordinal": 1, "started_on": date(2026, 11, 15),
+         "ended_on": date(2026, 11, 15)},
+        {"ordinal": 2, "started_on": date(2026, 11, 12),
+         "ended_on": date(2026, 11, 13)},
+    ],
+])
+def test_postgres_runtime_rejects_overlapping_visits_before_write(
+        runtime_period_owner, invalid):
+    from fastapi import HTTPException
+    from sqlalchemy import event, func
+    from backend.app.db.models.phase1 import AuditEvent, InspectionEvent
+
+    conn, (case_id, outcome_id, segment_id, version) = runtime_period_owner
+    with Session(bind=conn, autoflush=True) as db:
+        pending = Company(legal_name="Pending unrelated Company draft")
+        db.add(pending)
+        executed = []
+        flushed = []
+
+        def capture_sql(_conn, _cursor, statement, _params, _ctx, _many):
+            executed.append(statement.lstrip().split(None, 1)[0].upper())
+
+        def capture_flush(_session, _ctx, _instances):
+            flushed.append(True)
+
+        event.listen(conn, "before_cursor_execute", capture_sql)
+        event.listen(db, "before_flush", capture_flush)
+        try:
+            with pytest.raises(HTTPException) as err:
+                _runtime_replace(db, case_id, version, invalid)
+        finally:
+            event.remove(conn, "before_cursor_execute", capture_sql)
+            event.remove(db, "before_flush", capture_flush)
+        assert err.value.status_code == 422
+        assert "non-overlapping" in str(err.value.detail)
+        assert not flushed and set(executed) <= {"SELECT"}
+        assert pending in db.new
+        db.rollback()
+
+    with Session(bind=conn) as db:
+        outcome = db.get(InspectionOutcome, outcome_id)
+        segment = db.get(InspectionPeriodSegment, segment_id)
+        assert outcome.row_version == version
+        assert outcome.inspected_on == date(2026, 11, 11)
+        assert outcome.inspected_to_on == date(2026, 11, 11)
+        assert segment.started_on == date(2026, 11, 11)
+        assert segment.ended_on == date(2026, 11, 11)
+        assert db.scalar(select(func.count(AuditEvent.id))) == 0
+        assert db.scalar(select(func.count(InspectionEvent.id))) == 0
+        assert db.scalar(select(func.count(Company.id))) == 1
+        db.rollback()
+
+
+def test_postgres_runtime_valid_distinct_visits_commit_and_audit(
+        runtime_period_owner):
+    import json
+    from sqlalchemy import func
+    from backend.app.db.models.phase1 import AuditEvent, InspectionEvent
+
+    conn, (case_id, outcome_id, _, version) = runtime_period_owner
+    visits = [
+        {"ordinal": 1, "started_on": date(2026, 11, 12),
+         "ended_on": date(2026, 11, 13)},
+        {"ordinal": 2, "started_on": date(2026, 11, 14),
+         "ended_on": date(2026, 11, 15)},
+    ]
+    with Session(bind=conn, autoflush=False) as db:
+        result = _runtime_replace(db, case_id, version, visits)
+        assert result["row_version"] > version
+        assert result["inspection_period_state"] == "KNOWN"
+        assert result["inspected_on"] is None
+        assert result["inspected_to_on"] is None
+        # External connection owns test-schema commit, mirroring the
+        # existing disposable materializer transaction contract.
+        conn.commit()
+    with Session(bind=conn, autoflush=False) as db:
+        outcome = db.get(InspectionOutcome, outcome_id)
+        actual = list(db.scalars(select(InspectionPeriodSegment).where(
+            InspectionPeriodSegment.inspection_outcome_id == outcome_id,
+        ).order_by(InspectionPeriodSegment.ordinal)))
+        assert outcome.row_version > version
+        assert outcome.inspection_period_state == "KNOWN"
+        assert outcome.inspected_on is None and outcome.inspected_to_on is None
+        assert [(x.ordinal, x.started_on, x.ended_on) for x in actual] == [
+            (x["ordinal"], x["started_on"], x["ended_on"]) for x in visits
+        ]
+        audit = db.scalar(select(AuditEvent).where(
+            AuditEvent.action == "inspection_period_segments.replace",
+        ))
+        assert audit is not None
+        assert json.loads(audit.old_values_json)["segments"] == [
+            {"ordinal": 1, "started_on": "2026-11-11",
+             "ended_on": "2026-11-11"},
+        ]
+        assert json.loads(audit.new_values_json)["segments"] == [
+            {"ordinal": 1, "started_on": "2026-11-12",
+             "ended_on": "2026-11-13"},
+            {"ordinal": 2, "started_on": "2026-11-14",
+             "ended_on": "2026-11-15"},
+        ]
+        assert db.scalar(select(func.count(AuditEvent.id))) == 1
+        assert db.scalar(select(func.count(InspectionEvent.id))) == 0
+        db.rollback()
+
+
+def test_postgres_runtime_valid_write_rollback_restores_owner(
+        runtime_period_owner):
+    from sqlalchemy import func
+    from backend.app.db.models.phase1 import AuditEvent
+
+    conn, (case_id, outcome_id, segment_id, version) = runtime_period_owner
+    visits = [
+        {"ordinal": 1, "started_on": date(2026, 11, 12),
+         "ended_on": date(2026, 11, 12)},
+        {"ordinal": 2, "started_on": date(2026, 11, 15),
+         "ended_on": date(2026, 11, 15)},
+    ]
+    txn = conn.begin()
+    with Session(bind=conn, autoflush=False) as db:
+        changed = _runtime_replace(db, case_id, version, visits)
+        assert changed["row_version"] > version
+        assert len(list(db.scalars(select(InspectionPeriodSegment).where(
+            InspectionPeriodSegment.inspection_outcome_id == outcome_id,
+        )))) == 2
+    txn.rollback()
+    with Session(bind=conn) as db:
+        original = db.get(InspectionPeriodSegment, segment_id)
+        assert original is not None
+        assert original.started_on == date(2026, 11, 11)
+        assert original.ended_on == date(2026, 11, 11)
+        outcome = db.get(InspectionOutcome, outcome_id)
+        assert outcome.row_version == version
+        assert outcome.inspected_on == date(2026, 11, 11)
+        assert outcome.inspected_to_on == date(2026, 11, 11)
+        assert db.scalar(select(func.count(InspectionPeriodSegment.id))) == 1
+        assert db.scalar(select(func.count(AuditEvent.id))) == 0
+        db.rollback()

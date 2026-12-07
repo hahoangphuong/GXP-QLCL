@@ -242,3 +242,28 @@ PR #754/#752 must not be merged from this evidence alone.
 
 This commit updates **documentation only** and does not require
 another run of focused QA.
+
+
+## Batch XXXIV — preparing the 526-case evidence review by exact scalar shape
+
+The exact-head operator WSL qualification for Batch XXXIII
+(`aa4a5ec72124c7b2993fd1d13ca1d7c6201da15d`)
+returned **388/388 focused regression PASS** and a fresh
+IAP READ ONLY rehearsal comparison **MATCHED**.
+The separate private candidate shape counts are
+**269 exact intervals, 250 start-only, 1 both-null single,
+and 6 both-null multi-visit**.
+
+The next source-only batch adds four non-overlapping,
+independently pinned worklists and four separate private
+Markdown worksheets, detailed at
+`docs/INSPECTION_PERIOD_CANDIDATE_WORKLISTS_20261207.md`.
+The 257 candidate cases lacking scalar date completeness
+(250 + 1 + 6) are prioritized for documentary review;
+the 269 exact matches also require independent confirmation.
+
+This is not a workflow for granting migration access.
+The worklists are prepared without any populated reviewer
+conclusion; no blocked record is promoted and the
+owner remains untouched. The local outputs require
+WSL focused QA on the current exact commit before use.

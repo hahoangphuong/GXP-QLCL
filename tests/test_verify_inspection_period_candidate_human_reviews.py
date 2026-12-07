@@ -366,3 +366,54 @@ def test_legacy_conflict_and_candidate_review_registers_remain_disjoint():
     assert "candidate" in human.SCHEMA
     assert human.SUPPORTED == "SOURCE_VISITS_SUPPORTED"
     assert "APPROVED" not in human.DECISIONS
+
+
+def test_register_default_source_digest_is_resolved_at_call_time(monkeypatch):
+    """Regression for a captured module-level SHA in Python default args.
+
+    Initialization and successor must use the same validated source cohort,
+    including isolated synthetic cohorts, rather than a stale import-time SHA.
+    """
+    packet, summary, _ = sample(monkeypatch)
+    sha = _hash(packet)
+    assert human.empty_register()["source_private_candidate_sha256"] == sha
+    changed = "d" * 64
+    monkeypatch.setattr(human, "PINNED_PRIVATE_REVIEW_SHA", changed)
+    assert human.empty_register()["source_private_candidate_sha256"] == changed
+    assert human.empty_register(sha)["source_private_candidate_sha256"] == sha
+    assert human.empty_register()["entries"] == []
+
+
+def test_initialize_then_successor_use_identical_live_source_binding(
+        monkeypatch, tmp_path):
+    packet, summary, _ = sample(monkeypatch)
+    tmp_path.chmod(0o700)
+    a, b, base, additions, successor = [
+        tmp_path / x for x in (
+            "packets.json", "summary.json", "base.json",
+            "additions.json", "successor.json"
+        )
+    ]
+    for path, data in ((a, packet), (b, summary)):
+        path.write_text(json.dumps(data))
+        path.chmod(0o600)
+    initial = human.run(a, b, base, initialize=True)
+    assert initial["reviewed_count"] == 0
+    original = json.loads(base.read_text())
+    assert original["source_private_candidate_sha256"] == _hash(packet)
+    manual = {
+        "schema_version":
+            "gxp-inspection-period-candidate-human-review-additions/v1",
+        "source_private_candidate_sha256": _hash(packet),
+        "base_register_sha256": _hash(original),
+        "entries": [conclusion(packet["entries"][1])],
+    }
+    additions.write_text(json.dumps(manual))
+    additions.chmod(0o600)
+    result = human.run(a, b, base, successor=successor, additions=additions)
+    assert result["reviewed_count"] == 1
+    new = json.loads(successor.read_text())
+    assert new["source_private_candidate_sha256"] == _hash(packet)
+    assert new["entries"][0]["legacy_inspection_id"] == 2
+    assert json.loads(base.read_text()) == original
+    assert result["migration_authorized"] is False

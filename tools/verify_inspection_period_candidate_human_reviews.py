@@ -35,7 +35,15 @@ EVIDENCE_KEYS = frozenset({"type", "reference", "location", "observed_on",
 VISIT_KEYS = frozenset({"ordinal", "started_on", "ended_on"})
 
 
-def empty_register(source_sha=PINNED_PRIVATE_REVIEW_SHA):
+def empty_register(source_sha=None):
+    """Resolve the pinned source at call time, not at function definition time.
+
+    Synthetic offline fixtures substitute a pinned, independently verified
+    source cohort; a stale default argument must never silently select a
+    different cohort for either initialization or successor creation.
+    """
+    if source_sha is None:
+        source_sha = PINNED_PRIVATE_REVIEW_SHA
     return {
         "schema_version": SCHEMA,
         "source_private_candidate_sha256": source_sha,

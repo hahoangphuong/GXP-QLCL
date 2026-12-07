@@ -523,3 +523,26 @@ def test_v7_multiple_qd_events_are_excluded_from_scalar_restore_group():
     assert report["reconciliation_readonly_groups"] == {}
     assert report["field_counts"]["decision_reference"]["UNSUPPORTED_SHAPE"] == 1
     assert report["historical_corrections_authorized"] == 0
+
+
+def test_v8_group_owner_counts_include_all_candidates_not_only_twelve_samples():
+    from tools.audit_legacy_case_parity_readonly import compare_legacy_source_rows
+    source = [
+        {"ID": str(i), "ID CƠ SỞ": "2", "Kết quả": "Đạt"}
+        for i in range(1, 18)
+    ]
+    target = [
+        {"legacy_inspection_id": i, "legacy_site_id": 2,
+         "case_id": f"case-{i}" if i != 17 else None,
+         "assessment_id": f"assessment-{i}" if i != 16 else None,
+         "assessment_result": None}
+        for i in range(1, 18)
+    ]
+    summary = compare_legacy_source_rows(source, target)
+    group = summary["reconciliation_readonly_groups"]["ASSESSMENT_MISSING_SOURCE_PRESENT"]
+    assert group["candidate_cases"] == 17
+    assert len(group["samples"]) == 12
+    assert group["owner_identity_evidence_counts"] == {
+        "CASE_AND_CHILD_ID_PRESENT": 15, "CASE_OR_CHILD_ID_MISSING": 2,
+    }
+    assert summary["historical_corrections_authorized"] == 0

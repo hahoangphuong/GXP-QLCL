@@ -363,6 +363,8 @@ def compare_legacy_source_rows(source_rows: list[dict[str, Any]], target_rows: l
 
     field_counts: dict[str, Counter[str]] = defaultdict(Counter)
     all_counts: Counter[str] = Counter()
+    period_shape_counts: Counter[str] = Counter()
+    source_field_presence: dict[str, Counter[str]] = defaultdict(Counter)
     affected: set[int] = set()
     samples: list[dict[str, Any]] = []
     eligible_rows = 0
@@ -389,6 +391,7 @@ def compare_legacy_source_rows(source_rows: list[dict[str, Any]], target_rows: l
             continue
         eligible_rows += 1
         source_period = parse_legacy_inspection_periods(source.get("inspected_at"))
+        period_shape_counts[f"{source_period.state.value}:{len(source_period.segments)}_SEGMENTS"] += 1
         period_supported = source_period.state in {
             InspectionPeriodSourceState.KNOWN,
             InspectionPeriodSourceState.MISSING,
@@ -449,6 +452,12 @@ def compare_legacy_source_rows(source_rows: list[dict[str, Any]], target_rows: l
                 source_raw=source.get(raw_key),
             )
             field_counts[field][category] += 1
+            if wanted is not None:
+                source_field_presence[field]["SOURCE_HAS_VALUE"] += 1
+            elif source.get(raw_key) is not None and str(source.get(raw_key)).strip() == "-":
+                source_field_presence[field]["SOURCE_PLACEHOLDER_DASH"] += 1
+            else:
+                source_field_presence[field]["SOURCE_BLANK_OR_ABSENT"] += 1
             if category not in {
                 "MATCH", "SOURCE_MISSING_TARGET_MISSING",
                 "SOURCE_PLACEHOLDER_TARGET_LITERAL", "SOURCE_PLACEHOLDER_TARGET_NULL",
@@ -481,6 +490,10 @@ def compare_legacy_source_rows(source_rows: list[dict[str, Any]], target_rows: l
         "source_id_missing": len(blocked_source),
         "affected_case_count": len(affected),
         "field_counts": {key: dict(sorted(value.items())) for key, value in sorted(field_counts.items())},
+        "source_field_presence": {
+            key: dict(sorted(value.items())) for key, value in sorted(source_field_presence.items())
+        },
+        "inspection_period_source_shapes": dict(sorted(period_shape_counts.items())),
         "mismatch_counts": dict(sorted(all_counts.items())),
         "samples": samples,
         "historical_corrections_authorized": 0,
@@ -567,7 +580,7 @@ def inspect_cohort(*, runtime_env_path: str, source_path: str) -> dict[str, Any]
             ]
             connection.rollback()
             return {
-                "schema": "GXP_LEGACY_V1_COHORT_DB_ONLY_AUDIT_V2",
+                "schema": "GXP_LEGACY_V1_COHORT_DB_ONLY_AUDIT_V3",
                 "database": REHEARSAL_DB,
                 "revision": revision,
                 "source_sha256": sha256(data).hexdigest(),

@@ -383,6 +383,8 @@ def compare_legacy_source_rows(source_rows: list[dict[str, Any]], target_rows: l
     field_counts: dict[str, Counter[str]] = defaultdict(Counter)
     all_counts: Counter[str] = Counter()
     period_shape_counts: Counter[str] = Counter()
+    period_correction_shapes: Counter[str] = Counter()
+    period_correction_sample_ids: dict[str, list[int]] = defaultdict(list)
     source_field_presence: dict[str, Counter[str]] = defaultdict(Counter)
     field_impact_ids: dict[str, set[int]] = defaultdict(set)
     mismatch_class_ids: dict[str, set[int]] = defaultdict(set)
@@ -424,6 +426,26 @@ def compare_legacy_source_rows(source_rows: list[dict[str, Any]], target_rows: l
         period_start = source_period.segments[0].started_on.isoformat() if period_supported and len(source_period.segments) == 1 else None
         period_end = source_period.segments[0].ended_on.isoformat() if period_supported and len(source_period.segments) == 1 else None
         period_supported = period_supported and len(source_period.segments) <= 1
+        if period_supported and source_period.segments:
+            raw_start = actual.get("inspected_on")
+            raw_end = actual.get("inspected_to_on")
+            persisted_start = raw_start[:10] if raw_start is not None else None
+            persisted_end = raw_end[:10] if raw_end is not None else None
+            if persisted_start == period_start and persisted_end == period_end:
+                period_category = "FULL_PERIOD_MATCH"
+            elif persisted_start == period_end and persisted_end is None and period_start != period_end:
+                period_category = "END_ONLY_LEGACY_PROJECTION"
+            elif persisted_start == period_start and persisted_end is None and period_start == period_end:
+                period_category = "SINGLE_DAY_END_MISSING"
+            elif persisted_start == period_start and persisted_end is None:
+                period_category = "MULTIDAY_END_MISSING"
+            elif persisted_start is None and persisted_end is None:
+                period_category = "BOTH_DATES_MISSING"
+            else:
+                period_category = "OTHER_PERIOD_MISMATCH"
+            period_correction_shapes[period_category] += 1
+            if len(period_correction_sample_ids[period_category]) < 30:
+                period_correction_sample_ids[period_category].append(identity)
         def calendar(field: str) -> str | None:
             value = parse_dt(source.get(field, ""))
             return None if value is None else value.date().isoformat()
@@ -530,6 +552,10 @@ def compare_legacy_source_rows(source_rows: list[dict[str, Any]], target_rows: l
             key: dict(sorted(value.items())) for key, value in sorted(source_field_presence.items())
         },
         "inspection_period_source_shapes": dict(sorted(period_shape_counts.items())),
+        "inspection_period_projection_shapes": dict(sorted(period_correction_shapes.items())),
+        "inspection_period_projection_sample_legacy_ids": {
+            key: value for key, value in sorted(period_correction_sample_ids.items())
+        },
         "mismatch_counts": dict(sorted(all_counts.items())),
         "samples": samples,
         "historical_corrections_authorized": 0,
@@ -616,7 +642,7 @@ def inspect_cohort(*, runtime_env_path: str, source_path: str) -> dict[str, Any]
             ]
             connection.rollback()
             return {
-                "schema": "GXP_LEGACY_V1_COHORT_DB_ONLY_AUDIT_V4",
+                "schema": "GXP_LEGACY_V1_COHORT_DB_ONLY_AUDIT_V5",
                 "database": REHEARSAL_DB,
                 "revision": revision,
                 "source_sha256": sha256(data).hexdigest(),

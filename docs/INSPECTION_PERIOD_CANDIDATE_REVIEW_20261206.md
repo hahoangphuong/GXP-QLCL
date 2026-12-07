@@ -185,3 +185,60 @@ authorization or migration design.
 
 **Not yet executed on WSL.** The current verified baseline
 remains 366 PASS; no new database write, merge or deploy.
+
+
+## Batch XXXIII — verified WSL candidate shape triage and fresh READ ONLY owner comparison
+
+Operator WSL exact-head run at
+`aa4a5ec72124c7b2993fd1d13ca1d7c6201da15d`
+completed **388/388 focused regression PASS**, 0 failures,
+in **25.72 seconds**. QA receipt:
+`/home/phuong/gxp-qa-receipts/inspection-period/aa4a5ec72124-focused-JhSuD3Xh/receipt.json`.
+
+The independent private candidate shape analyzer returned:
+
+| Shape | Case count |
+|---|---:|
+| `SCALAR_EXACT_SOURCE_INTERVAL` | 269 |
+| `SCALAR_SOURCE_START_ONLY` | 250 |
+| `SCALAR_BOTH_NULL` | 1 |
+| `MULTI_SCALAR_BOTH_NULL` | 6 |
+| **Total** | **526** |
+
+There are **532 source visits**, comprising 520 single-visit
+candidates and six two-visit candidates. Private review packet
+SHA-256 remained
+`6ea45fd588a884c3082c64e7c3053193602b4b97aaae4d6cf0ffc58f47cba4a7`;
+candidate cohort SHA-256 remained
+`0dd0eef17b2359fc843778c96a85b8673b17f73dca7625b040eaf70ef81541f6`.
+
+The same run performed a fresh remote IAP **READ ONLY** rehearsal
+comparison against the pinned snapshot and baseline, yielding
+`rehearsal_baseline_check=MATCHED`.
+Recorded projected owner counts: **1,496 canonical Case**,
+**1,496 InspectionOutcome**, **1,496 legacy Case mappings**,
+**0 InspectionPeriodSegment**, **1,533 source rows**. Pinned
+candidate/owner/all-plan evidence SHA-256 values remained:
+
+- Candidate evidence: `3c2445afbec5bf9608e660b2306cf35291e772ed622b96288cd73534a5717168`.
+- Owner evidence: `06c431591a6ae87738630c8a7bb74a9a0f986632413e3544240d0b3c4fc7febb`.
+- All-plan evidence: `06014d8f5b51d2cb4be67f8e56285b9b25cd66e23f2d388c67ffe7e7e95a19c3`.
+
+**Interpretation:** no drift was detected within the captured
+read-only owner projection at the audit time. The separate
+offline triage output correctly says
+`owner_freshness_verified=false` because that output did not
+itself contact the rehearsal DB; the subsequent IAP operation
+supplied the independent fresh baseline check. Neither operation
+has proven documentary business dates or authority for data
+changes.
+
+There remain **0 business reviews, 0 approvals, no DB writes and no
+migration**. The 1,007 blocked records remain blocked; all 526
+candidates remain `PENDING_HUMAN_APPROVAL`. Fresh owner
+requalification and explicit authorized business approval would
+still be required before any future write transaction. Draft
+PR #754/#752 must not be merged from this evidence alone.
+
+This commit updates **documentation only** and does not require
+another run of focused QA.

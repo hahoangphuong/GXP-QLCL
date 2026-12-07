@@ -174,6 +174,8 @@ def inspect_dossier(*, dossier_code: str, legacy_inspection_id: int | None = Non
                        o.id AS outcome_id, o.inspected_on, o.inspected_to_on,
                        o.inspection_period_state, o.outcome_result,
                        o.bbkt_reference, o.minutes_recorded_on,
+                       ip.id AS inspection_plan_id,
+                       ip.updated_at AS inspection_plan_updated_at,
                        ip.decision_reference, ip.decision_date,
                        t.display_text AS inspection_team_display
                 FROM case_application AS a
@@ -429,8 +431,16 @@ def compare_legacy_source_rows(source_rows: list[dict[str, Any]], target_rows: l
         def owner_evidence(owner: str) -> dict[str, Any]:
             # A source Case match is insufficient by itself. Require exact
             # persisted child identity to plan any future guarded repair.
-            owner_id_key = "assessment_id" if owner == "case_assessment" else "outcome_id"
-            updated_key = "assessment_updated_at" if owner == "case_assessment" else "outcome_updated_at"
+            owner_id_key = {
+                "case_assessment": "assessment_id",
+                "inspection_outcome": "outcome_id",
+                "inspection_plan": "inspection_plan_id",
+            }[owner]
+            updated_key = {
+                "case_assessment": "assessment_updated_at",
+                "inspection_outcome": "outcome_updated_at",
+                "inspection_plan": "inspection_plan_updated_at",
+            }[owner]
             verified = actual.get("case_id") is not None and actual.get(owner_id_key) is not None
             owner_verification_counts[owner]["OWNER_VERIFIED" if verified else "OWNER_UNVERIFIED"] += 1
             return {
@@ -513,6 +523,26 @@ def compare_legacy_source_rows(source_rows: list[dict[str, Any]], target_rows: l
             key: (value[:10] if key in {"submitted_on","assessed_on","inspected_on","inspected_to_on","decision_date"} and value is not None else value)
             for key, value in actual.items() if key in expected
         }
+        if (
+            decision_supported
+            and expected["decision_reference"] is not None
+            and expected["decision_date"] is not None
+            and observed.get("decision_reference") is None
+            and observed.get("decision_date") is None
+        ):
+            group = "DECISION_REFERENCE_AND_DATE_BOTH_MISSING"
+            review_groups[group].add(identity)
+            if len(review_examples[group]) < 12:
+                review_examples[group].append({
+                    "legacy_inspection_id": identity,
+                    "source_reference": expected["decision_reference"],
+                    "source_date": expected["decision_date"],
+                    "target_reference": None,
+                    "target_date": None,
+                    "proposed_owner": "inspection_plan",
+                    "owner_snapshot": owner_evidence("inspection_plan"),
+                    "write_authorized": False,
+                })
         if expected["assessment_result"] is not None and observed.get("assessment_result") is None:
             group = "ASSESSMENT_MISSING_SOURCE_PRESENT"
             review_groups[group].add(identity)
@@ -610,7 +640,7 @@ def compare_legacy_source_rows(source_rows: list[dict[str, Any]], target_rows: l
                   "samples": review_examples[key]}
             for key, value in sorted(review_groups.items())
         },
-        "owner_evidence_presence": {
+        "sampled_owner_evidence_presence": {
             key: dict(sorted(value.items()))
             for key, value in sorted(owner_verification_counts.items())
         },

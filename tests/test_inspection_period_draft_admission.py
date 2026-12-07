@@ -138,6 +138,9 @@ def test_dirty_owner_is_rejected_without_overwriting_draft(seeded, dirty):
     ("empty", 422),
     ("ordinal_gap", 422),
     ("reverse_dates", 422),
+    ("overlap_same_day", 422),
+    ("overlap_nesting", 422),
+    ("reverse_ordinal_sequence", 422),
 ])
 def test_rejected_replace_does_not_flush_unrelated_pending_draft(seeded, kind, status):
     engine, (case_id, _, _, version) = seeded
@@ -145,6 +148,18 @@ def test_rejected_replace_does_not_flush_unrelated_pending_draft(seeded, kind, s
         "empty": [],
         "ordinal_gap": [{"ordinal": 2, "started_on": date(2026, 11, 12), "ended_on": date(2026, 11, 12)}],
         "reverse_dates": [{"ordinal": 1, "started_on": date(2026, 11, 13), "ended_on": date(2026, 11, 12)}],
+        "overlap_same_day": [
+            {"ordinal": 1, "started_on": date(2026, 11, 12), "ended_on": date(2026, 11, 13)},
+            {"ordinal": 2, "started_on": date(2026, 11, 13), "ended_on": date(2026, 11, 14)},
+        ],
+        "overlap_nesting": [
+            {"ordinal": 1, "started_on": date(2026, 11, 12), "ended_on": date(2026, 11, 15)},
+            {"ordinal": 2, "started_on": date(2026, 11, 13), "ended_on": date(2026, 11, 14)},
+        ],
+        "reverse_ordinal_sequence": [
+            {"ordinal": 1, "started_on": date(2026, 11, 15), "ended_on": date(2026, 11, 16)},
+            {"ordinal": 2, "started_on": date(2026, 11, 12), "ended_on": date(2026, 11, 13)},
+        ],
     }
     with Session(engine, autoflush=True) as db:
         pending = Company(legal_name="Pending operator Company")
@@ -182,3 +197,56 @@ def test_clean_replace_preserves_version_period_and_single_audit(seeded):
         assert segments[0].started_on == date(2026, 11, 12)
         assert segments[0].ended_on == date(2026, 11, 13)
         assert db.scalar(select(func.count(AuditEvent.id))) == 1
+
+
+def test_nonoverlapping_two_visit_period_is_saved_without_envelope(seeded):
+    """Real runtime service accepts distinct visit days but not a fake scalar range."""
+    engine, (case_id, outcome_id, _, version) = seeded
+    valid = [
+        {"ordinal": 1, "started_on": date(2026, 11, 12), "ended_on": date(2026, 11, 13)},
+        {"ordinal": 2, "started_on": date(2026, 11, 14), "ended_on": date(2026, 11, 15)},
+    ]
+    with Session(engine) as db:
+        result = replace(db, case_id, version, valid)
+        assert result["inspection_period_state"] == "KNOWN"
+        assert result["inspected_on"] is None
+        assert result["inspected_to_on"] is None
+        db.commit()
+    with Session(engine) as db:
+        actual = list(db.scalars(
+            select(InspectionPeriodSegment)
+            .where(InspectionPeriodSegment.inspection_outcome_id == outcome_id)
+            .order_by(InspectionPeriodSegment.ordinal)
+        ))
+        assert [(v.ordinal, v.started_on, v.ended_on) for v in actual] == [
+            (v["ordinal"], v["started_on"], v["ended_on"]) for v in valid
+        ]
+        saved = db.get(InspectionOutcome, outcome_id)
+        assert saved.inspected_on is None and saved.inspected_to_on is None
+        assert db.scalar(select(func.count(AuditEvent.id))) == 1
+
+
+@pytest.mark.parametrize("bad", [
+    [
+        {"ordinal": 1, "started_on": date(2026, 11, 12), "ended_on": date(2026, 11, 13)},
+        {"ordinal": 2, "started_on": date(2026, 11, 13), "ended_on": date(2026, 11, 14)},
+    ],
+    [
+        {"ordinal": 1, "started_on": date(2026, 11, 15), "ended_on": date(2026, 11, 15)},
+        {"ordinal": 2, "started_on": date(2026, 11, 14), "ended_on": date(2026, 11, 14)},
+    ],
+])
+def test_invalid_visit_geometry_does_not_mutate_owner_or_audit(seeded, bad):
+    engine, (case_id, outcome_id, segment_id, version) = seeded
+    with Session(engine) as db:
+        with pytest.raises(HTTPException) as exc:
+            replace(db, case_id, version, bad)
+        assert exc.value.status_code == 422
+        assert "non-overlapping" in str(exc.value.detail)
+        db.rollback()
+    with Session(engine) as db:
+        assert db.get(InspectionOutcome, outcome_id).row_version == version
+        saved = db.get(InspectionPeriodSegment, segment_id)
+        assert saved.started_on == date(2026, 11, 11)
+        assert saved.ended_on == date(2026, 11, 11)
+        assert db.scalar(select(func.count(AuditEvent.id))) == 0

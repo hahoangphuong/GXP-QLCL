@@ -58,3 +58,33 @@ only, with explicit test authorization.
 remain unapproved; 1,007 historical source rows remain blocked.
 No mutation of rehearsal or production, no migration or deployment,
 no merge. PR #754 remains Draft.
+
+
+## Batch XXXVIII — operator WSL verification (07/12/2026)
+
+Exact tested code commit: `9e17ce48a464ce188b98cde733b971607ccf03a8`.
+
+| Gate | Result | Private local receipt |
+|---|---|---|
+| Offline backend + actual FastAPI ASGI HTTP contract | **472 PASS / 0 FAIL**, 46.96 seconds | `/home/phuong/gxp-qa-receipts/inspection-period/9e17ce48a464-focused-fZucsZ0g/receipt.json` |
+| Disposable isolated PostgreSQL integration | **9 PASS / 0 FAIL**, 5.48 seconds | `/home/phuong/gxp-qa-receipts/inspection-period/9e17ce48a464-postgres-3kjd8GAN/receipt.json` |
+
+The disposable PostgreSQL runner attested the temporary loopback-only
+`gxp_qlcl_test` database and reported
+`POSTGRES_QUALIFICATION=COMPLETE; TEMP_CLUSTER_REMOVED_ON_EXIT`.
+The operator reported `REHEARSAL_WRITES=NONE`,
+`MIGRATION_PERFORMED=NO`, and `DEPLOYMENT_PERFORMED=NO`.
+
+This is **481 successful test executions across two suites**, not a
+481-case historical migration or any business-document approval.
+The ASGI tests exercise the real backend HTTP route using synthetic
+SQLite data and development header-stub authentication; the separate
+PostgreSQL tests exercise isolated transaction/audit behavior.
+The combined results do **not** prove that UI PR #752 has been built
+against this backend, that Google OIDC works, or that a browser UAT
+has been executed on Cloud Run.
+
+526 source-qualified candidate Cases remain unapproved; 1,007 blocked
+historical rows stay blocked. Both PRs remain Draft.
+This verification appendix is a documentation-only commit. The
+qualified code SHA above does not need requalification for this note.

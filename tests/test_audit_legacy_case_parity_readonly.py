@@ -238,3 +238,29 @@ def test_cohort_decision_multiplicity_is_unresolved_not_reduced_to_one():
     }])
     assert report["field_counts"]["decision_reference"]["UNSUPPORTED_SHAPE"] == 1
     assert report["field_counts"]["decision_date"]["UNSUPPORTED_SHAPE"] == 1
+
+
+def test_committed_v1_case_1455_exact_result_grade_and_decision_contract():
+    import json
+    from pathlib import Path
+    from tools.audit_legacy_case_parity_readonly import compare_legacy_source_rows
+
+    source = json.loads(Path("artifacts/phase3c/legacy_snapshot.json").read_text(encoding="utf-8"))
+    row, = (item for item in source["db.ktra"] if item.get("ID") == "1455")
+    assert row["Kết quả"] == "Đạt"
+    assert row["Đ. giá"] == "A"
+    assert row["Ngày K.tra"] == "15-17/10/2025"
+
+    report = compare_legacy_source_rows([row], [{
+        "legacy_inspection_id": 1455,
+        "legacy_site_id": 2,
+        "assessment_result": None,
+        "outcome_result": "Đạt",
+        "inspected_on": "2025-10-17",
+        "inspected_to_on": None,
+        "decision_reference": "463/QĐ-QLD",
+        "decision_date": "2025-09-18",
+    }])
+    assert report["field_counts"]["outcome_result"]["SOURCE_PRESENT_TARGET_WRONG"] == 1
+    assert report["field_counts"]["decision_reference"]["MATCH"] == 1
+    assert report["field_counts"]["decision_date"]["MATCH"] == 1

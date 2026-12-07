@@ -264,3 +264,41 @@ def test_committed_v1_case_1455_exact_result_grade_and_decision_contract():
     assert report["field_counts"]["outcome_result"]["SOURCE_PRESENT_TARGET_WRONG"] == 1
     assert report["field_counts"]["decision_reference"]["MATCH"] == 1
     assert report["field_counts"]["decision_date"]["MATCH"] == 1
+
+
+def test_source_dash_placeholders_are_not_false_positive_mismatches():
+    from tools.audit_legacy_case_parity_readonly import (
+        classify_source_target, compare_legacy_source_rows,
+    )
+    assert classify_source_target(None, "-", source_raw="-") == "SOURCE_PLACEHOLDER_TARGET_LITERAL"
+    assert classify_source_target(None, None, source_raw="-") == "SOURCE_PLACEHOLDER_TARGET_NULL"
+    assert classify_source_target(None, "-", source_raw="") == "SOURCE_MISSING_TARGET_PRESENT"
+    assert classify_source_target("A", "-", source_raw="A") == "SOURCE_PRESENT_TARGET_WRONG"
+    report = compare_legacy_source_rows([
+        {"ID": "2", "ID CƠ SỞ": "1", "Mã hồ sơ": "-",
+         "Người thẩm định": "-", "Kết quả": "-"}
+    ], [{
+        "legacy_inspection_id": 2, "legacy_site_id": 1,
+        "dossier_code": "-", "assessor_name": "-", "assessment_result": "-",
+    }])
+    assert report["affected_case_count"] == 0
+    for field in ("dossier_code", "assessor_name", "assessment_result"):
+        assert report["field_counts"][field]["SOURCE_PLACEHOLDER_TARGET_LITERAL"] == 1
+    assert report["historical_corrections_authorized"] == 0
+
+
+def test_source_nonplaceholder_values_are_never_falsely_reclassified_as_dash():
+    from tools.audit_legacy_case_parity_readonly import compare_legacy_source_rows
+    report = compare_legacy_source_rows([
+        {"ID": "1455", "ID CƠ SỞ": "2", "Kết quả": "Đạt",
+         "Đ. giá": "A", "Ngày K.tra": "15-17/10/2025"}
+    ], [{
+        "legacy_inspection_id": 1455, "legacy_site_id": 2,
+        "assessment_result": None, "outcome_result": "Đạt",
+        "inspected_on": "2025-10-17", "inspected_to_on": None,
+    }])
+    assert report["affected_case_count"] == 1
+    assert report["field_counts"]["assessment_result"]["SOURCE_PRESENT_TARGET_MISSING"] == 1
+    assert report["field_counts"]["outcome_result"]["SOURCE_PRESENT_TARGET_WRONG"] == 1
+    assert report["field_counts"]["inspected_on"]["SOURCE_PRESENT_TARGET_WRONG"] == 1
+    assert report["field_counts"]["inspected_to_on"]["SOURCE_PRESENT_TARGET_MISSING"] == 1

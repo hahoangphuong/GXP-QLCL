@@ -228,3 +228,78 @@ def test_asgi_rejects_noncontiguous_ordinals_without_write(endpoint):
     with Session(engine) as db:
         assert db.get(InspectionOutcome, outcome_id).row_version == version
         assert db.scalar(select(func.count(AuditEvent.id))) == 0
+
+
+def test_asgi_write_then_workspace_readback_is_canonical_and_ordered(endpoint):
+    """The frontend reads the same authoritative visits after a successful write."""
+    engine, case_id, outcome_id, version, call = endpoint
+    before_status, before = call("GET", f"/cases/{case_id}/workspace")
+    assert before_status == 200, before
+    original = before["inspection"]
+    assert original["inspection_period_edit_readiness"]["available"] is True
+    assert original["inspection_period_edit_readiness"]["expected_version"] == version
+
+    status, updated = call("PUT", f"/cases/{case_id}/outcome/period-segments",
+                           payload(version, VALID))
+    assert status == 200, updated
+
+    read_status, restored = call("GET", f"/cases/{case_id}/workspace")
+    assert read_status == 200, restored
+    actual = restored["inspection"]
+    assert actual["outcome_row_version"] == updated["row_version"]
+    assert actual["inspection_period_edit_readiness"]["available"] is True
+    assert actual["inspection_period_edit_readiness"]["expected_version"] == updated["row_version"]
+    assert actual["inspection_period_state"] == "KNOWN"
+    assert actual["inspected_on"] is None
+    assert actual["inspected_to_on"] is None
+    assert [(v["ordinal"], v["started_on"], v["ended_on"])
+            for v in actual["inspection_period_segments"]] == [
+        (v["ordinal"], v["started_on"], v["ended_on"]) for v in VALID
+    ]
+    assert len({v["id"] for v in actual["inspection_period_segments"]}) == 2
+
+
+def test_asgi_unclassified_historical_period_is_readonly_even_with_scalar(endpoint):
+    """Do not present legacy scalar-only dates as an editable canonical visit."""
+    from sqlalchemy import update
+
+    engine, case_id, outcome_id, version, call = endpoint
+    with Session(engine) as db:
+        db.execute(update(InspectionOutcome)
+                   .where(InspectionOutcome.id == outcome_id)
+                   .values(inspection_period_state=None,
+                           inspected_on=date(2018, 1, 24),
+                           inspected_to_on=None))
+        db.execute(InspectionPeriodSegment.__table__.delete().where(
+            InspectionPeriodSegment.inspection_outcome_id == outcome_id))
+        db.commit()
+
+    status, workspace = call("GET", f"/cases/{case_id}/workspace")
+    assert status == 200, workspace
+    inspection = workspace["inspection"]
+    assert inspection["inspection_period_state"] is None
+    assert inspection["inspected_on"] == "2018-01-24"
+    assert inspection["inspection_period_segments"] == []
+    readiness = inspection["inspection_period_edit_readiness"]
+    assert readiness["available"] is False
+    assert readiness["reason_code"] == "legacy_period_state_unclassified"
+
+    status, response = call("PUT", f"/cases/{case_id}/outcome/period-segments",
+                            payload(version, VALID))
+    assert status == 409, response
+    with Session(engine) as db:
+        stage = db.get(InspectionOutcome, outcome_id)
+        assert stage.row_version == version
+        assert stage.inspection_period_state is None
+        assert db.scalar(select(func.count(InspectionPeriodSegment.id))) == 0
+        assert db.scalar(select(func.count(AuditEvent.id))) == 0
+
+
+def test_asgi_readonly_role_gets_unavailable_edit_readiness(endpoint):
+    engine, case_id, _, _, call = endpoint
+    status, workspace = call("GET", f"/cases/{case_id}/workspace", role="reader")
+    assert status == 200, workspace
+    readiness = workspace["inspection"]["inspection_period_edit_readiness"]
+    assert readiness["available"] is False
+    assert readiness["reason_code"] == "missing_permission"
+    assert readiness["required_permissions"] == ["inspection.edit"]

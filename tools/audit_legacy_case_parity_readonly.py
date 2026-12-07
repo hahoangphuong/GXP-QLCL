@@ -365,6 +365,8 @@ def compare_legacy_source_rows(source_rows: list[dict[str, Any]], target_rows: l
     all_counts: Counter[str] = Counter()
     period_shape_counts: Counter[str] = Counter()
     source_field_presence: dict[str, Counter[str]] = defaultdict(Counter)
+    field_impact_ids: dict[str, set[int]] = defaultdict(set)
+    mismatch_class_ids: dict[str, set[int]] = defaultdict(set)
     affected: set[int] = set()
     samples: list[dict[str, Any]] = []
     eligible_rows = 0
@@ -372,14 +374,17 @@ def compare_legacy_source_rows(source_rows: list[dict[str, Any]], target_rows: l
         actual = target_by_id.get(identity)
         if identity in ambiguous_target:
             all_counts["AMBIGUOUS_IDENTITY"] += 1
+            mismatch_class_ids["AMBIGUOUS_IDENTITY"].add(identity)
             affected.add(identity)
             continue
         if actual is None:
             all_counts["SOURCE_WITHOUT_TARGET_CASE"] += 1
+            mismatch_class_ids["SOURCE_WITHOUT_TARGET_CASE"].add(identity)
             continue
         source_site_id = parse_int(source.get("site_legacy_id_ref"))
         if source_site_id is not None and source_site_id != actual.get("legacy_site_id"):
             all_counts["OWNER_MISMATCH"] += 1
+            mismatch_class_ids["OWNER_MISMATCH"].add(identity)
             affected.add(identity)
             if len(samples) < 12 or identity == 1455:
                 samples.append({
@@ -470,6 +475,8 @@ def compare_legacy_source_rows(source_rows: list[dict[str, Any]], target_rows: l
                     "target_value": got,
                 })
                 all_counts[category] += 1
+                field_impact_ids[field].add(identity)
+                mismatch_class_ids[category].add(identity)
         if problems:
             affected.add(identity)
             if len(samples) < 12 or identity == 1455:
@@ -490,6 +497,16 @@ def compare_legacy_source_rows(source_rows: list[dict[str, Any]], target_rows: l
         "source_id_missing": len(blocked_source),
         "affected_case_count": len(affected),
         "field_counts": {key: dict(sorted(value.items())) for key, value in sorted(field_counts.items())},
+        "field_impact_case_counts": {
+            key: len(value) for key, value in sorted(field_impact_ids.items())
+        },
+        "field_impact_sample_legacy_ids": {
+            key: sorted(value)[:30] for key, value in sorted(field_impact_ids.items())
+        },
+        "mismatch_class_distinct_case_counts": {
+            key: len(value) for key, value in sorted(mismatch_class_ids.items())
+        },
+        "missing_target_legacy_ids": sorted(mismatch_class_ids["SOURCE_WITHOUT_TARGET_CASE"])[:100],
         "source_field_presence": {
             key: dict(sorted(value.items())) for key, value in sorted(source_field_presence.items())
         },
@@ -580,7 +597,7 @@ def inspect_cohort(*, runtime_env_path: str, source_path: str) -> dict[str, Any]
             ]
             connection.rollback()
             return {
-                "schema": "GXP_LEGACY_V1_COHORT_DB_ONLY_AUDIT_V3",
+                "schema": "GXP_LEGACY_V1_COHORT_DB_ONLY_AUDIT_V4",
                 "database": REHEARSAL_DB,
                 "revision": revision,
                 "source_sha256": sha256(data).hexdigest(),

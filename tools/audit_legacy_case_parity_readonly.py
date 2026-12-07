@@ -48,6 +48,55 @@ def database_url_from_environment() -> URL:
     return url
 
 
+
+def database_url_from_runtime_file(path: str) -> URL:
+    """Use the canonical GXP env parser, never Bash/source or systemd tokenization.
+
+    This file is an operator-authorized local runtime secret. The audit process
+    reads it without printing the raw values. The target is still fenced below.
+    """
+    from pathlib import Path
+    from backend.app.config import resolve_database_url
+    from tools.env_utils import parse_env_file
+
+    if path != "/etc/gxp/runtime.env":
+        raise ValueError("BLOCKED=RUNTIME_ENV_PATH_NOT_APPROVED")
+    source = parse_env_file(Path(path))
+    required = ("DB_NAME", "DB_USER")
+    if any(not source.get(k, "").strip() for k in required):
+        raise ValueError("BLOCKED=DATABASE_SETTINGS_MISSING")
+    raw = resolve_database_url(source)
+    url = make_url(raw)
+    validate_database_url(url)
+    return url
+
+
+def safe_connect_failure(error: SQLAlchemyError) -> str:
+    """Return nonsecret diagnosis, never the DB exception text or connection URL."""
+    original = getattr(error, "orig", None)
+    sqlstate = getattr(original, "sqlstate", None)
+    if isinstance(sqlstate, str) and len(sqlstate) == 5 and sqlstate.isalnum():
+        return f"SQLSTATE_{sqlstate}"
+    # A psycopg connection error has no server SQLSTATE in many cases.
+    message = str(original or "").lower()
+    if "password authentication failed" in message:
+        return "PASSWORD_AUTH_FAILED"
+    if "no pg_hba.conf entry" in message:
+        return "PG_HBA_DENIED"
+    if "connection refused" in message:
+        return "CONNECTION_REFUSED"
+    if "could not translate host name" in message or "name or service not known" in message:
+        return "HOST_RESOLUTION_FAILED"
+    if "timeout expired" in message or "connection timed out" in message:
+        return "CONNECT_TIMEOUT"
+    if "permission denied" in message:
+        return "CONNECTION_PERMISSION_DENIED"
+    if "role " in message and " does not exist" in message:
+        return "ROLE_MISSING"
+    if "database " in message and " does not exist" in message:
+        return "DATABASE_MISSING"
+    return "UNKNOWN"
+
 def validate_database_url(url: URL) -> None:
     if url.drivername != "postgresql+psycopg" or url.database != REHEARSAL_DB:
         raise ValueError("BLOCKED=NOT_EXACT_REHEARSAL_DATABASE")
@@ -68,10 +117,11 @@ def _rows(connection, statement: str, params: dict[str, Any]) -> list[dict[str, 
     ]
 
 
-def inspect_dossier(*, dossier_code: str, legacy_inspection_id: int | None = None) -> dict[str, Any]:
+def inspect_dossier(*, dossier_code: str, legacy_inspection_id: int | None = None, runtime_env_path: str | None = None) -> dict[str, Any]:
     global AUDIT_STAGE
     AUDIT_STAGE = 'ENVIRONMENT'
-    url = database_url_from_environment()
+    url = (database_url_from_runtime_file(runtime_env_path) if runtime_env_path is not None
+           else database_url_from_environment())
     AUDIT_STAGE = 'DATABASE_CONNECT'
     # Creating an engine does not open a database connection. The first
     # transaction statement forces PostgreSQL READ ONLY before any SELECT.
@@ -239,6 +289,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(description="Inspect persisted legacy dossier without DB writes")
     parser.add_argument("--dossier-code", required=True)
     parser.add_argument("--legacy-inspection-id", type=int)
+    parser.add_argument("--runtime-env", choices=["/etc/gxp/runtime.env"])
     args = parser.parse_args()
     if not args.dossier_code.strip() or len(args.dossier_code) > 128:
         raise SystemExit("BLOCKED=INVALID_DOSSIER_CODE")
@@ -246,6 +297,7 @@ def main() -> int:
         result = inspect_dossier(
             dossier_code=args.dossier_code.strip(),
             legacy_inspection_id=args.legacy_inspection_id,
+            **({'runtime_env_path': args.runtime_env} if args.runtime_env else {}),
         )
     except (ValueError, RuntimeError) as error:
         message = str(error)
@@ -258,7 +310,7 @@ def main() -> int:
         original = getattr(error, "orig", None)
         sqlstate = getattr(original, "sqlstate", None)
         safe_state = sqlstate if isinstance(sqlstate, str) and len(sqlstate) == 5 and sqlstate.isalnum() else "UNKNOWN"
-        print(f"BLOCKED=DATABASE_OPERATION_FAILED;STAGE={AUDIT_STAGE};SQLSTATE={safe_state}")
+        print(f"BLOCKED=DATABASE_OPERATION_FAILED;STAGE={AUDIT_STAGE};SQLSTATE={safe_state};CATEGORY={safe_connect_failure(error)}")
         return 2
     except Exception as error:
         print(f"BLOCKED=READ_ONLY_AUDIT_FAILED;STAGE={AUDIT_STAGE};TYPE={type(error).__name__}")

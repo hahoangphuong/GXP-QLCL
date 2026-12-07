@@ -488,3 +488,38 @@ def test_v7_missing_child_identity_cannot_be_mistaken_for_verified_owner():
     assert sample["owner_snapshot"]["owner_id"] is None
     assert sample["owner_snapshot"]["owner_identity_verified"] is False
     assert result["historical_corrections_authorized"] == 0
+
+
+def test_v7_missing_qd_reference_and_date_keeps_inspection_plan_identity():
+    from tools.audit_legacy_case_parity_readonly import compare_legacy_source_rows
+    result = compare_legacy_source_rows(
+        [{"ID": "76", "ID CƠ SỞ": "2",
+          "Q. định": "463/QĐ-QLD ngày 18/9/2025"}],
+        [{"legacy_inspection_id": 76, "legacy_site_id": 2,
+          "case_id": "case-id", "inspection_plan_id": "plan-id",
+          "inspection_plan_updated_at": "2026-01-01T00:00:00Z",
+          "decision_reference": None, "decision_date": None}],
+    )
+    proof, = result["reconciliation_readonly_groups"][
+        "DECISION_REFERENCE_AND_DATE_BOTH_MISSING"
+    ]["samples"]
+    assert proof["owner_snapshot"]["owner_id"] == "plan-id"
+    assert proof["owner_snapshot"]["owner_identity_verified"] is True
+    assert proof["source_reference"] == "463/QĐ-QLD"
+    assert proof["source_date"] == "2025-09-18"
+    assert proof["write_authorized"] is False
+    assert result["historical_corrections_authorized"] == 0
+
+
+def test_v7_multiple_qd_events_are_excluded_from_scalar_restore_group():
+    from tools.audit_legacy_case_parity_readonly import compare_legacy_source_rows
+    report = compare_legacy_source_rows(
+        [{"ID": "76", "ID CƠ SỞ": "2",
+          "Q. định": "1/QĐ-QLD ngày 01/01/2025; 2/QĐ-QLD ngày 02/01/2025"}],
+        [{"legacy_inspection_id": 76, "legacy_site_id": 2,
+          "case_id": "case-id", "inspection_plan_id": "plan-id",
+          "decision_reference": None, "decision_date": None}],
+    )
+    assert report["reconciliation_readonly_groups"] == {}
+    assert report["field_counts"]["decision_reference"]["UNSUPPORTED_SHAPE"] == 1
+    assert report["historical_corrections_authorized"] == 0

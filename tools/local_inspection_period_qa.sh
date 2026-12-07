@@ -73,6 +73,7 @@ TEST_ARGS=(
   tests/test_analyze_inspection_period_candidate_shapes.py
   tests/test_build_inspection_period_candidate_worklists.py
   tests/test_render_inspection_period_candidate_worklists.py
+  tests/test_verify_inspection_period_candidate_human_reviews.py
 )
 if [[ "$MODE" == "postgres" ]]; then
   if [[ "${GXP_QA_DISPOSABLE_POSTGRES:-}" != "YES_DISPOSABLE_ONLY" ]]; then

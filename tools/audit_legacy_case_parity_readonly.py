@@ -1,0 +1,191 @@
+"""Bounded, strictly read-only rehearsal diagnosis for a legacy dossier.
+
+This inspects the persisted canonical owner tables ONLY. It does not claim parity
+with the original Excel/VBA source or authorize reconciliation writes.
+"""
+from __future__ import annotations
+
+import argparse
+from datetime import date, datetime
+import json
+import os
+from typing import Any
+
+from sqlalchemy import create_engine, text
+from sqlalchemy.engine import URL, make_url
+from sqlalchemy.pool import NullPool
+
+REHEARSAL_DB = "gxp_legacy_rehearsal"
+REQUIRED_REVISION = "20261125_0034"
+
+
+def database_url_from_environment() -> URL:
+    """Prefer a configured DATABASE_URL, else precisely specified DB_* settings."""
+    raw = os.environ.get("DATABASE_URL", "").strip()
+    if raw:
+        url = make_url(raw)
+    else:
+        required = ("DB_HOST", "DB_PORT", "DB_USER", "DB_PASSWORD", "DB_NAME")
+        missing = [key for key in required if not os.environ.get(key)]
+        if missing:
+            raise ValueError("BLOCKED=DATABASE_SETTINGS_MISSING")
+        port = os.environ["DB_PORT"]
+        if not port.isascii() or not port.isdecimal():
+            raise ValueError("BLOCKED=DATABASE_PORT_INVALID")
+        url = URL.create(
+            "postgresql+psycopg",
+            username=os.environ["DB_USER"],
+            password=os.environ["DB_PASSWORD"],
+            host=os.environ["DB_HOST"],
+            port=int(port),
+            database=os.environ["DB_NAME"],
+        )
+    validate_database_url(url)
+    return url
+
+
+def validate_database_url(url: URL) -> None:
+    if url.drivername != "postgresql+psycopg" or url.database != REHEARSAL_DB:
+        raise ValueError("BLOCKED=NOT_EXACT_REHEARSAL_DATABASE")
+
+
+def _json_safe(value: Any) -> Any:
+    if isinstance(value, (date, datetime)):
+        return value.isoformat()
+    return value
+
+
+def _rows(connection, statement: str, params: dict[str, Any]) -> list[dict[str, Any]]:
+    return [
+        {key: _json_safe(value) for key, value in row.items()}
+        for row in connection.execute(text(statement), params).mappings().all()
+    ]
+
+
+def inspect_dossier(*, dossier_code: str, legacy_inspection_id: int | None = None) -> dict[str, Any]:
+    url = database_url_from_environment()
+    # Creating an engine does not open a database connection. The first
+    # transaction statement forces PostgreSQL READ ONLY before any SELECT.
+    engine = create_engine(url, poolclass=NullPool, connect_args={"connect_timeout": 8})
+    try:
+        with engine.connect() as connection:
+            connection.exec_driver_sql("SET TRANSACTION READ ONLY")
+            if connection.exec_driver_sql("SHOW transaction_read_only").scalar_one() != "on":
+                raise ValueError("BLOCKED=TRANSACTION_NOT_READ_ONLY")
+            if connection.exec_driver_sql("SELECT current_database()").scalar_one() != REHEARSAL_DB:
+                raise ValueError("BLOCKED=RUNTIME_DATABASE_MISMATCH")
+            revision = connection.exec_driver_sql("SELECT version_num FROM alembic_version").scalar_one()
+            if revision != REQUIRED_REVISION:
+                raise ValueError("BLOCKED=ALEMBIC_REVISION_DRIFT")
+
+            where = "a.dossier_code = :dossier_code"
+            params: dict[str, Any] = {"dossier_code": dossier_code}
+            if legacy_inspection_id is not None:
+                where += " AND c.legacy_inspection_id = :legacy_inspection_id"
+                params["legacy_inspection_id"] = legacy_inspection_id
+
+            cases = _rows(connection, f"""
+                SELECT c.id AS case_id, c.legacy_inspection_id, c.site_id,
+                       c.scope_code, c.production_line_id, pl.code AS canonical_line_code,
+                       c.inspection_type, c.state::text AS case_state,
+                       s.legacy_site_id, s.legacy_gmp_site_code, s.site_name,
+                       a.dossier_code, a.submitted_on, a.applicant_name,
+                       aa.assessed_on, aa.assessor_name, aa.assessment_result,
+                       o.id AS outcome_id, o.inspected_on, o.inspected_to_on,
+                       o.inspection_period_state, o.outcome_result,
+                       o.bbkt_reference, o.minutes_recorded_on,
+                       ip.decision_reference, ip.decision_date,
+                       t.display_text AS inspection_team_display
+                FROM case_application AS a
+                JOIN "case" AS c ON c.id = a.case_id
+                JOIN site AS s ON s.id = c.site_id
+                LEFT JOIN production_line AS pl ON pl.id = c.production_line_id
+                LEFT JOIN case_assessment AS aa ON aa.case_id = c.id
+                LEFT JOIN inspection_outcome AS o ON o.case_id = c.id
+                LEFT JOIN inspection_plan AS ip ON ip.case_id = c.id
+                LEFT JOIN inspection_team AS t ON t.case_id = c.id
+                WHERE {where}
+                ORDER BY c.legacy_inspection_id, c.id
+                LIMIT 21
+            """, params)
+            if len(cases) > 20:
+                raise ValueError("BLOCKED=DOSSIER_IDENTITY_AMBIGUOUS_OVER_20")
+            if not cases:
+                raise ValueError("BLOCKED=DOSSIER_NOT_FOUND")
+
+            case_ids = [row["case_id"] for row in cases]
+            segments = _rows(connection, """
+                SELECT c.legacy_inspection_id, p.ordinal, p.started_on, p.ended_on
+                FROM inspection_period_segment AS p
+                JOIN inspection_outcome AS o ON o.id = p.inspection_outcome_id
+                JOIN "case" AS c ON c.id = o.case_id
+                WHERE c.id = ANY(:case_ids)
+                ORDER BY c.legacy_inspection_id, p.ordinal
+            """, {"case_ids": case_ids})
+            teams = _rows(connection, """
+                SELECT c.legacy_inspection_id, m.sort_order, m.role_code,
+                       m.display_name, m.legacy_source_token
+                FROM inspection_team_member AS m
+                JOIN inspection_team AS t ON t.id = m.team_id
+                JOIN "case" AS c ON c.id = t.case_id
+                WHERE c.id = ANY(:case_ids)
+                ORDER BY c.legacy_inspection_id, m.sort_order
+            """, {"case_ids": case_ids})
+            site_ids = list({row["site_id"] for row in cases})
+            nearby = _rows(connection, """
+                SELECT c.legacy_inspection_id, c.site_id, c.scope_code,
+                       c.production_line_id, pl.code AS canonical_line_code,
+                       c.inspection_type, c.state::text AS case_state
+                FROM "case" AS c
+                LEFT JOIN production_line AS pl ON pl.id = c.production_line_id
+                WHERE c.site_id = ANY(:site_ids)
+                ORDER BY c.site_id, c.legacy_inspection_id
+                LIMIT 201
+            """, {"site_ids": site_ids})
+            if len(nearby) > 200:
+                raise ValueError("BLOCKED=SITE_CONTEXT_OVER_200")
+            connection.rollback()
+            return {
+                "schema": "GXP_LEGACY_CASE_DB_ONLY_AUDIT_V1",
+                "status": "READ_ONLY_DB_EVIDENCE_NOT_SOURCE_PARITY",
+                "database": REHEARSAL_DB,
+                "revision": revision,
+                "dossier": dossier_code,
+                "case_count": len(cases),
+                "cases": cases,
+                "inspection_period_segments": segments,
+                "inspection_team_members": teams,
+                "same_site_case_contexts": nearby,
+                "source_workbook_compared": False,
+                "historical_write_authorized": False,
+                "database_writes": 0,
+            }
+    finally:
+        engine.dispose()
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="Inspect persisted legacy dossier without DB writes")
+    parser.add_argument("--dossier-code", required=True)
+    parser.add_argument("--legacy-inspection-id", type=int)
+    args = parser.parse_args()
+    if not args.dossier_code.strip() or len(args.dossier_code) > 128:
+        raise SystemExit("BLOCKED=INVALID_DOSSIER_CODE")
+    try:
+        result = inspect_dossier(
+            dossier_code=args.dossier_code.strip(),
+            legacy_inspection_id=args.legacy_inspection_id,
+        )
+    except (ValueError, RuntimeError) as error:
+        # Do not print connection URLs, credentials, SQL data or raw driver errors.
+        print(str(error) if str(error).startswith("BLOCKED=") else "BLOCKED=READ_ONLY_AUDIT_FAILED")
+        return 2
+    except Exception:
+        print("BLOCKED=READ_ONLY_AUDIT_FAILED")
+        return 2
+    print(json.dumps(result, ensure_ascii=False, indent=2))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

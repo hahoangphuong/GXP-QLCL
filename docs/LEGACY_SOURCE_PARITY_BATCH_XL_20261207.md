@@ -27,3 +27,26 @@ The original dossier screen does not show `Người nộp hồ sơ`. The web `Ca
 - Regression: `tests/test_phase2_import.py::test_db_ktra_result_populates_only_actual_inspection_outcome_not_dossier_assessment`.
 - Frontend: `CaseApplicationWorkspace.test.tsx`, `CaseRegistrationWorkspace.test.tsx`; TypeScript typecheck/build.
 - No database migrations or rehearsal writes. Do not auto-merge until CI and cross-head checks succeed.
+
+## DB-only evidence probe (strictly read-only)
+
+The new `tools/audit_legacy_case_parity_readonly.py` joins persisted Case, Site,
+Application, Assessment, Outcome, Plan, Team and actual period segments for a
+caller-selected dossier and its same-Site Case contexts. It does not connect to
+Excel and explicitly reports `READ_ONLY_DB_EVIDENCE_NOT_SOURCE_PARITY`. It
+requires the exact `gxp_legacy_rehearsal` database and Alembic
+`20261125_0034`, asserts `transaction_read_only = on` before queries, bounds
+all results, and does not use migration or workflow APIs. It never prints a
+database URL or password.
+
+From an authorized local VM shell with the **existing** runtime DB settings
+already exported in the environment (no credentials pasted into chat):
+
+```bash
+cd /opt/gxp/src/GXP-QLCL
+/opt/gxp/current-venv/bin/python -m tools.audit_legacy_case_parity_readonly --dossier-code '468/TT47'
+```
+
+This command is **not yet valid on a checkout without this PR** and must not be
+used as a substitute for authenticated source V2 provenance or authorization to
+modify any historical row.

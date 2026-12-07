@@ -369,3 +369,37 @@ def test_runtime_url_preserves_encoded_symbols_and_rejects_remote_database(monke
     })
     with pytest.raises(ValueError, match="BLOCKED=NOT_LOCAL_REHEARSAL_DATABASE"):
         audit.database_url_from_runtime_file("/etc/gxp/runtime.env")
+
+
+def test_period_projection_shape_classification_keeps_one_day_and_end_only_distinct():
+    from tools.audit_legacy_case_parity_readonly import compare_legacy_source_rows
+    src = [
+        {"ID": "1", "ID CƠ SỞ": "1", "Ngày K.tra": "15-17/10/2025"},
+        {"ID": "2", "ID CƠ SỞ": "1", "Ngày K.tra": "20/10/2025"},
+        {"ID": "3", "ID CƠ SỞ": "1", "Ngày K.tra": "21-22/10/2025"},
+        {"ID": "4", "ID CƠ SỞ": "1", "Ngày K.tra": "23-24/10/2025"},
+        {"ID": "5", "ID CƠ SỞ": "1", "Ngày K.tra": "26-27/10/2025"},
+    ]
+    target = [
+        {"legacy_inspection_id": 1, "legacy_site_id": 1,
+         "inspected_on": "2025-10-17", "inspected_to_on": None},
+        {"legacy_inspection_id": 2, "legacy_site_id": 1,
+         "inspected_on": "2025-10-20", "inspected_to_on": None},
+        {"legacy_inspection_id": 3, "legacy_site_id": 1,
+         "inspected_on": "2025-10-21", "inspected_to_on": None},
+        {"legacy_inspection_id": 4, "legacy_site_id": 1,
+         "inspected_on": None, "inspected_to_on": None},
+        {"legacy_inspection_id": 5, "legacy_site_id": 1,
+         "inspected_on": "2025-10-26", "inspected_to_on": "2025-10-27"},
+    ]
+    result = compare_legacy_source_rows(src, target)
+    assert result["inspection_period_projection_shapes"] == {
+        "BOTH_DATES_MISSING": 1,
+        "END_ONLY_LEGACY_PROJECTION": 1,
+        "FULL_PERIOD_MATCH": 1,
+        "MULTIDAY_END_MISSING": 1,
+        "SINGLE_DAY_END_MISSING": 1,
+    }
+    assert result["inspection_period_projection_sample_legacy_ids"]["END_ONLY_LEGACY_PROJECTION"] == [1]
+    assert result["inspection_period_projection_sample_legacy_ids"]["SINGLE_DAY_END_MISSING"] == [2]
+    assert result["historical_corrections_authorized"] == 0

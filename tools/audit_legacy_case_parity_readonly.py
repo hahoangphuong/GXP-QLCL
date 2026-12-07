@@ -391,6 +391,7 @@ def compare_legacy_source_rows(source_rows: list[dict[str, Any]], target_rows: l
     # to mutate any source or target row. Gate every group on exact source owner.
     review_groups: dict[str, set[int]] = defaultdict(set)
     review_examples: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    group_owner_status: dict[str, Counter[str]] = defaultdict(Counter)
     owner_verification_counts: dict[str, Counter[str]] = defaultdict(Counter)
     source_field_presence: dict[str, Counter[str]] = defaultdict(Counter)
     field_impact_ids: dict[str, set[int]] = defaultdict(set)
@@ -451,6 +452,17 @@ def compare_legacy_source_rows(source_rows: list[dict[str, Any]], target_rows: l
                 "write_authorized": False,
             }
 
+        def count_group_owner(group: str, owner: str) -> None:
+            owner_id_key = {
+                "case_assessment": "assessment_id",
+                "inspection_outcome": "outcome_id",
+                "inspection_plan": "inspection_plan_id",
+            }[owner]
+            proven = actual.get("case_id") is not None and actual.get(owner_id_key) is not None
+            group_owner_status[group][
+                "CASE_AND_CHILD_ID_PRESENT" if proven else "CASE_OR_CHILD_ID_MISSING"
+            ] += 1
+
         source_period = parse_legacy_inspection_periods(source.get("inspected_at"))
         period_shape_counts[f"{source_period.state.value}:{len(source_period.segments)}_SEGMENTS"] += 1
         period_supported = source_period.state in {
@@ -486,6 +498,7 @@ def compare_legacy_source_rows(source_rows: list[dict[str, Any]], target_rows: l
                 # Require one provable source visit; no cross-owner merge.
                 group = "PERIOD_" + period_category
                 review_groups[group].add(identity)
+                count_group_owner(group, "inspection_outcome")
                 if len(review_examples[group]) < 12:
                     review_examples[group].append({
                         "legacy_inspection_id": identity,
@@ -532,6 +545,7 @@ def compare_legacy_source_rows(source_rows: list[dict[str, Any]], target_rows: l
         ):
             group = "DECISION_REFERENCE_AND_DATE_BOTH_MISSING"
             review_groups[group].add(identity)
+            count_group_owner(group, "inspection_plan")
             if len(review_examples[group]) < 12:
                 review_examples[group].append({
                     "legacy_inspection_id": identity,
@@ -546,6 +560,7 @@ def compare_legacy_source_rows(source_rows: list[dict[str, Any]], target_rows: l
         if expected["assessment_result"] is not None and observed.get("assessment_result") is None:
             group = "ASSESSMENT_MISSING_SOURCE_PRESENT"
             review_groups[group].add(identity)
+            count_group_owner(group, "case_assessment")
             if len(review_examples[group]) < 12:
                 review_examples[group].append({
                     "legacy_inspection_id": identity,
@@ -561,6 +576,7 @@ def compare_legacy_source_rows(source_rows: list[dict[str, Any]], target_rows: l
                 group = ("OUTCOME_MISSING" if observed_outcome is None
                          else "OUTCOME_VALUE_DIFFERENT")
                 review_groups[group].add(identity)
+                count_group_owner(group, "inspection_outcome")
                 if len(review_examples[group]) < 12:
                     review_examples[group].append({
                         "legacy_inspection_id": identity,
@@ -637,6 +653,7 @@ def compare_legacy_source_rows(source_rows: list[dict[str, Any]], target_rows: l
         "affected_case_count": len(affected),
         "reconciliation_readonly_groups": {
             key: {"candidate_cases": len(value), "sample_legacy_ids": sorted(value)[:30],
+                  "owner_identity_evidence_counts": dict(sorted(group_owner_status[key].items())),
                   "samples": review_examples[key]}
             for key, value in sorted(review_groups.items())
         },
@@ -759,7 +776,7 @@ def inspect_cohort(*, runtime_env_path: str, source_path: str) -> dict[str, Any]
             ]
             connection.rollback()
             return {
-                "schema": "GXP_LEGACY_V1_COHORT_DB_ONLY_AUDIT_V7",
+                "schema": "GXP_LEGACY_V1_COHORT_DB_ONLY_AUDIT_V8",
                 "database": REHEARSAL_DB,
                 "revision": revision,
                 "source_sha256": sha256(data).hexdigest(),

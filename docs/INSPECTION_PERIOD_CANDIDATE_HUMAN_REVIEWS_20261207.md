@@ -88,3 +88,41 @@ python -B -m tools.verify_inspection_period_candidate_human_reviews \
 No approval action, apply option, DB query, migration script, or external connection is implemented. Any later migration would need **separate explicit business authorization**, a fresh owner requalification, and a different transaction safety design.
 
 PR #754 and Codex UI PR #752 stay Draft; no deploy or merge occurs in this batch.
+
+
+## Batch XXXV — WSL first qualification failure and owner-level fix (07/12/2026)
+
+The operator ran exact HEAD `1ec09a2d7f3f759aa7827747f89a28b56142b605`.
+The focused QA result was **438 PASS / 7 FAIL** (`QA_TEST_EXIT=1`).
+The failure occurred **before** initialization of the real private candidate
+review register, so there is no evidence of any newly created human
+review record, successor register, database write or migration.
+
+**Root cause:** Python evaluated
+`def empty_register(source_sha=PINNED_PRIVATE_REVIEW_SHA)` at function
+definition time. Test fixtures replace the cohort's pinned SHA at runtime,
+but `empty_register()` continued to stamp the original production SHA
+into synthetic registers. That caused the preflight
+`BLOCKED=PERIOD_CANDIDATE_REVIEW_SCHEMA` and seven cascading failures
+in initialization/successor/negative tests. It was a **wrong source
+binding in the register owner**, not evidence that the seven records
+were incorrectly adjudicated (there are no actual reviewer records).
+
+**Fix:** `empty_register(source_sha=None)` resolves
+`PINNED_PRIVATE_REVIEW_SHA` at invocation time unless an explicit
+SHA is provided. The unchanged real production pin remains
+`6ea45fd588a884c3082c64e7c3053193602b4b97aaae4d6cf0ffc58f47cba4a7`.
+No fallback, weakened source verification, hardcoded test SHA,
+database changes or automatic review has been introduced.
+
+Two additional regression tests explicitly check live default SHA
+binding and an end-to-end synthetic initialization → human additions
+→ immutable successor flow with multi-visit source evidence.
+The preexisting seven tests remain present and must be rerun as part
+of **one focused QA suite on the final exact commit** before any real
+register initialization.
+
+**New code is not yet verified on WSL**. The 405-test Batch XXXIV
+remains the last fully verified source baseline. The 438 PASS/7 FAIL
+run is a failed qualification, not a release. Do not initialize the
+private register or promote/migrate any case until focused QA exits 0.

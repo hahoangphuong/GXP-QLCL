@@ -435,3 +435,56 @@ def test_v6_readonly_reconciliation_groups_keep_source_and_target_owners_separat
     assert report["mismatch_counts"]["OWNER_MISMATCH"] == 1
     assert report["reconciliation_policy"]["any_update_authorized"] is False
     assert report["historical_corrections_authorized"] == 0
+
+
+def test_v7_source_site_id_missing_blocks_owner_grouping():
+    from tools.audit_legacy_case_parity_readonly import compare_legacy_source_rows
+    rows = [{"ID": "7", "ID CƠ SỞ": "", "Kết quả": "Đạt",
+             "Đ. giá": "A", "Ngày K.tra": "10-12/10/2025"}]
+    target = [{"legacy_inspection_id": 7, "legacy_site_id": 1,
+               "assessment_result": None, "outcome_result": "Đạt",
+               "inspected_on": "2025-10-12", "inspected_to_on": None}]
+    result = compare_legacy_source_rows(rows, target)
+    assert result["mismatch_counts"]["SOURCE_SITE_ID_UNRESOLVED"] == 1
+    assert result["eligible_matched_cases"] == 0
+    assert result["reconciliation_readonly_groups"] == {}
+    assert result["historical_corrections_authorized"] == 0
+
+
+def test_v7_owner_snapshots_are_exact_and_never_allow_writes():
+    from tools.audit_legacy_case_parity_readonly import compare_legacy_source_rows
+    source = [{"ID": "1455", "ID CƠ SỞ": "2", "Kết quả": "Đạt",
+               "Đ. giá": "A", "Ngày K.tra": "15-17/10/2025"}]
+    target = [{"legacy_inspection_id": 1455, "legacy_site_id": 2,
+               "case_id": "case-uuid", "assessment_id": "assessment-uuid",
+               "assessment_updated_at": "2025-10-18T12:00:00+00:00",
+               "outcome_id": "outcome-uuid",
+               "outcome_updated_at": "2025-10-18T13:00:00+00:00",
+               "assessment_result": None, "outcome_result": "Đạt",
+               "inspected_on": "2025-10-17", "inspected_to_on": None}]
+    groups = compare_legacy_source_rows(source, target)["reconciliation_readonly_groups"]
+    for group_name, expected_owner in [
+        ("ASSESSMENT_MISSING_SOURCE_PRESENT", "assessment-uuid"),
+        ("OUTCOME_VALUE_DIFFERENT", "outcome-uuid"),
+        ("PERIOD_END_ONLY_LEGACY_PROJECTION", "outcome-uuid"),
+    ]:
+        proof, = groups[group_name]["samples"]
+        assert proof["owner_snapshot"]["case_id"] == "case-uuid"
+        assert proof["owner_snapshot"]["owner_id"] == expected_owner
+        assert proof["owner_snapshot"]["owner_identity_verified"] is True
+        assert proof["owner_snapshot"]["write_authorized"] is False
+        assert proof["write_authorized"] is False
+
+
+def test_v7_missing_child_identity_cannot_be_mistaken_for_verified_owner():
+    from tools.audit_legacy_case_parity_readonly import compare_legacy_source_rows
+    result = compare_legacy_source_rows(
+        [{"ID": "1", "ID CƠ SỞ": "1", "Kết quả": "Đạt"}],
+        [{"legacy_inspection_id": 1, "legacy_site_id": 1,
+          "case_id": "case-uuid", "assessment_result": None}],
+    )
+    group = result["reconciliation_readonly_groups"]["ASSESSMENT_MISSING_SOURCE_PRESENT"]
+    sample, = group["samples"]
+    assert sample["owner_snapshot"]["owner_id"] is None
+    assert sample["owner_snapshot"]["owner_identity_verified"] is False
+    assert result["historical_corrections_authorized"] == 0

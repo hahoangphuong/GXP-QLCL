@@ -405,6 +405,33 @@ def test_import_snapshot_loads_primary_entities():
         assert reconciliation["mismatches"] == {}
 
 
+@pytest.mark.parametrize("assessment_result,minutes_reference", [
+    ("Đạt", ""),
+    ("", "2025-10-17 00:00:00"),
+    ("Đạt", "2025-10-17 00:00:00"),
+    ("", ""),
+])
+def test_import_does_not_infer_certified_from_ktra_non_issuance_fields(
+    assessment_result, minutes_reference
+):
+    # A real db.cc row in this fixture proves only its own certificate record,
+    # not a complete historic Case-state timeline for the imported db.ktra.
+    from backend.app.db.enums import CaseState
+
+    snapshot = sample_snapshot()
+    snapshot["db.ktra"][0]["Kết quả"] = assessment_result
+    snapshot["db.ktra"][0]["B. bản"] = minutes_reference
+    snapshot["db.ktra"][0]["Đ. giá"] = "A"
+    engine = create_engine("sqlite:///:memory:", future=True)
+    with Session(engine) as session:
+        import_snapshot(session, snapshot)
+        case = session.scalars(select(Case)).one()
+        assert case.state == CaseState.APPLICATION_RECEIVED
+        assert session.scalar(select(Certificate).where(Certificate.case_id == case.id)) is not None
+        assert session.scalars(select(InspectionOutcome)).one().outcome_result == "A"
+        assert session.scalars(select(CaseAssessment)).one().assessment_result == (assessment_result or None)
+
+
 def test_legacy_inspection_period_parser_is_deterministic_and_fail_closed():
     assert parse_legacy_inspection_period("20/10/2011") is not None
     assert tuple(value.isoformat() for value in parse_legacy_inspection_period("20/10/2011")) == ("2011-10-20", "2011-10-20")

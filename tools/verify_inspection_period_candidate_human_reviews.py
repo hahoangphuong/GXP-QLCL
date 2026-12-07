@@ -30,7 +30,8 @@ ENTRY_KEYS = frozenset({
     "confirmed_visits", "reviewer_reference", "reviewed_on",
     "rationale", "evidence",
 })
-EVIDENCE_KEYS = frozenset({"type", "reference", "location", "observed_on"})
+EVIDENCE_KEYS = frozenset({"type", "reference", "location", "observed_on",
+                           "visit_ordinal"})
 VISIT_KEYS = frozenset({"ordinal", "started_on", "ended_on"})
 
 
@@ -83,7 +84,7 @@ def validate_candidate_reviews(packet, summary, register):
         evidence = entry["evidence"]
         _guard(type(evidence) is list and 1 <= len(evidence) <= 20,
                "REVIEW_EVIDENCE")
-        references, kinds = set(), set()
+        references, kinds, primary_visits = set(), set(), set()
         for item in evidence:
             _guard(type(item) is dict and set(item) == EVIDENCE_KEYS and
                    type(item["type"]) is str and item["type"] in TYPES,
@@ -94,7 +95,14 @@ def validate_candidate_reviews(packet, summary, register):
                        "REVIEW_EVIDENCE_REFERENCE")
             if item["observed_on"] is not None:
                 _iso(item["observed_on"])
-            key = (item["type"], item["reference"], item["location"])
+            ordinal = item["visit_ordinal"]
+            _guard(ordinal is None or
+                   (type(ordinal) is int and
+                    1 <= ordinal <= len(original["source_visits"])),
+                   "REVIEW_EVIDENCE_VISIT_ORDINAL")
+            if item["type"] in {"INSPECTION_MINUTES", "VISIT_RECORD"} and ordinal is not None:
+                primary_visits.add(ordinal)
+            key = (item["type"], item["reference"], item["location"], ordinal)
             _guard(key not in references, "REVIEW_EVIDENCE_DUPLICATE")
             references.add(key)
             kinds.add(item["type"])
@@ -121,6 +129,8 @@ def validate_candidate_reviews(packet, summary, register):
             _guard("INSPECTION_MINUTES" in kinds or "VISIT_RECORD" in kinds,
                    "REVIEW_PRIMARY_VISIT_EVIDENCE")
             _guard(len(kinds) >= 2, "REVIEW_INDEPENDENT_EVIDENCE")
+            _guard(primary_visits == set(range(1, len(visits) + 1)),
+                   "REVIEW_EACH_VISIT_PRIMARY_EVIDENCE")
         else:
             _guard(visits is None, "REVIEW_UNRESOLVED_VISITS")
         counts[decision] += 1

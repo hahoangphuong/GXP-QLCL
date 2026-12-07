@@ -173,3 +173,28 @@ def test_source_cohort_field_differences_are_never_approved_for_apply():
     assert report["field_counts"]["outcome_result"]["SOURCE_PRESENT_TARGET_WRONG"] == 1
     assert report["field_counts"]["inspected_on"]["SOURCE_PRESENT_TARGET_WRONG"] == 1
     assert report["historical_corrections_authorized"] == 0
+
+
+def test_source_cohort_blocks_cross_site_owner_and_duplicate_source_ids():
+    from tools.audit_legacy_case_parity_readonly import compare_legacy_source_rows
+    src = [{"ID": "21", "ID CƠ SỞ": "2", "Ngày K.tra": "15-17/10/2025"}]
+    target = [{"legacy_inspection_id": 21, "legacy_site_id": 3}]
+    report = compare_legacy_source_rows(src, target)
+    assert report["eligible_matched_cases"] == 0
+    assert report["mismatch_counts"]["OWNER_MISMATCH"] == 1
+    with pytest.raises(ValueError, match="BLOCKED=DUPLICATE_LEGACY_SOURCE_ID"):
+        compare_legacy_source_rows(src + src, target)
+
+
+def test_source_cohort_separates_multiple_visits_from_single_scalar_date():
+    from tools.audit_legacy_case_parity_readonly import compare_legacy_source_rows
+    src = [{"ID": "22", "ID CƠ SỞ": "2", "Ngày K.tra": "10/10/2025; 15/10/2025"}]
+    report = compare_legacy_source_rows(src, [{
+        "legacy_inspection_id": 22,
+        "legacy_site_id": 2,
+        "inspected_on": "2025-10-10",
+        "inspected_to_on": "2025-10-15",
+    }])
+    assert report["field_counts"]["inspected_on"]["UNSUPPORTED_SHAPE"] == 1
+    assert report["field_counts"]["inspected_to_on"]["UNSUPPORTED_SHAPE"] == 1
+    assert report["historical_corrections_authorized"] == 0

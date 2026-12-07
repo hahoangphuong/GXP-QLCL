@@ -346,9 +346,25 @@ def compare_legacy_source_rows(source_rows: list[dict[str, Any]], target_rows: l
         if actual is None:
             all_counts["SOURCE_WITHOUT_TARGET_CASE"] += 1
             continue
+        source_site_id = parse_int(source.get("site_legacy_id_ref"))
+        if source_site_id is not None and source_site_id != actual.get("legacy_site_id"):
+            all_counts["OWNER_MISMATCH"] += 1
+            affected.add(identity)
+            if len(samples) < 12 or identity == 1455:
+                samples.append({
+                    "legacy_inspection_id": identity,
+                    "source_site_legacy_id": source_site_id,
+                    "target_site_legacy_id": actual.get("legacy_site_id"),
+                    "mismatches": [{"classification": "OWNER_MISMATCH", "field": "site_id"}],
+                })
+            continue
         eligible_rows += 1
         source_period = parse_legacy_inspection_periods(source.get("inspected_at"))
-        period_supported = source_period.state == InspectionPeriodSourceState.KNOWN or not str(source.get("inspected_at") or "").strip()
+        period_supported = source_period.state in {
+            InspectionPeriodSourceState.KNOWN,
+            InspectionPeriodSourceState.MISSING,
+            InspectionPeriodSourceState.NOT_APPLICABLE,
+        }
         period_start = source_period.segments[0].started_on.isoformat() if period_supported and len(source_period.segments) == 1 else None
         period_end = source_period.segments[0].ended_on.isoformat() if period_supported and len(source_period.segments) == 1 else None
         period_supported = period_supported and len(source_period.segments) <= 1
@@ -377,11 +393,28 @@ def compare_legacy_source_rows(source_rows: list[dict[str, Any]], target_rows: l
             supported = (field not in {"inspected_on","inspected_to_on"} or period_supported)
             if field in {"submitted_on", "assessed_on"}:
                 raw_date = source.get("submitted_at" if field == "submitted_on" else "assessed_at")
-                supported = not bool(str(raw_date or "").strip()) or wanted is not None
+                supported = not bool(str(raw_date or "").strip() not in ("", "-")) or wanted is not None
             category = classify_source_target(wanted, got, parse_supported=supported)
             field_counts[field][category] += 1
             if category not in {"MATCH", "SOURCE_MISSING_TARGET_MISSING"}:
-                problems.append({"field": field, "classification": category, "source_normalized": wanted, "target_value": got})
+                raw_key = {
+                    "submitted_on": "submitted_at",
+                    "dossier_code": "dossier_code",
+                    "assessed_on": "assessed_at",
+                    "assessor_name": "assessor_name",
+                    "assessment_result": "assessment_result",
+                    "outcome_result": "outcome_result",
+                    "inspected_on": "inspected_at",
+                    "inspected_to_on": "inspected_at",
+                    "decision_reference": "decision_reference",
+                }[field]
+                problems.append({
+                    "field": field,
+                    "classification": category,
+                    "source_raw": source.get(raw_key),
+                    "source_normalized": wanted,
+                    "target_value": got,
+                })
                 all_counts[category] += 1
         if problems:
             affected.add(identity)

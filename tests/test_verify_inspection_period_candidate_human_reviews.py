@@ -65,10 +65,16 @@ def conclusion(row,code="SOURCE_VISITS_SUPPORTED"):
         "rationale":"Signed original inspection records support this exact visit.",
         "evidence":[
             {"type":"INSPECTION_MINUTES","reference":"MIN-1",
-             "location":"p. 1", "observed_on":"2020-01-12"},
+             "location":"p. 1", "observed_on":"2020-01-12",
+             "visit_ordinal":1},
             {"type":"INSPECTION_DECISION","reference":"DEC-2",
-             "location":"p. 2", "observed_on":None},
-        ],
+             "location":"p. 2", "observed_on":None,
+             "visit_ordinal":None},
+        ] + ([
+            {"type":"VISIT_RECORD","reference":"VISIT-2",
+             "location":"p. 3", "observed_on":"2020-02-12",
+             "visit_ordinal":2}
+        ] if len(row["source_visits"]) > 1 else []),
     }
 
 
@@ -124,6 +130,9 @@ def test_unresolved_conclusions_do_not_assume_dates(monkeypatch,decision):
     ("source_mismatch","REVIEW_SOURCE_MISMATCH"),
     ("one_kind","REVIEW_INDEPENDENT_EVIDENCE"),
     ("no_minutes","REVIEW_PRIMARY_VISIT_EVIDENCE"),
+    ("missing_visit_ordinal","REVIEW_EVIDENCE_TYPE"),
+    ("bad_visit_ordinal","REVIEW_EVIDENCE_VISIT_ORDINAL"),
+    ("unbound_primary","REVIEW_EACH_VISIT_PRIMARY_EVIDENCE"),
     ("unresolved_dates","REVIEW_UNRESOLVED_VISITS"),
 ])
 def test_bad_conclusions_rejected(monkeypatch,defect,gate):
@@ -162,6 +171,12 @@ def test_bad_conclusions_rejected(monkeypatch,defect,gate):
         entry["evidence"][1]["type"]="INSPECTION_MINUTES"
     elif defect=="no_minutes":
         entry["evidence"][0]["type"]="FORMAL_AMENDMENT"
+    elif defect=="missing_visit_ordinal":
+        del entry["evidence"][0]["visit_ordinal"]
+    elif defect=="bad_visit_ordinal":
+        entry["evidence"][0]["visit_ordinal"]=3
+    elif defect=="unbound_primary":
+        entry["evidence"][0]["visit_ordinal"]=None
     elif defect=="unresolved_dates":
         entry["decision"]="INSUFFICIENT_EVIDENCE"
     with pytest.raises(DossierIntegrityError,match=gate):
@@ -263,3 +278,24 @@ def test_no_database_or_apply_code():
     for banned in ("subprocess.run(","create_engine(","Session(","gcloud",
                    "INSERT INTO","UPDATE inspection","DELETE FROM","--apply"):
         assert banned not in code
+
+
+def test_multivisit_primary_reference_must_cover_both_visits(monkeypatch):
+    packet,summary,register=sample(monkeypatch)
+    entry=conclusion(packet["entries"][1])
+    entry["evidence"]=[e for e in entry["evidence"]
+                       if e["visit_ordinal"] != 2]
+    register["entries"]=[entry]
+    with pytest.raises(DossierIntegrityError,
+                       match="REVIEW_EACH_VISIT_PRIMARY_EVIDENCE"):
+        human.validate_candidate_reviews(packet,summary,register)
+
+
+def test_multivisit_primary_document_cannot_be_misattributed(monkeypatch):
+    packet,summary,register=sample(monkeypatch)
+    entry=conclusion(packet["entries"][1])
+    entry["evidence"][-1]["visit_ordinal"]=1
+    register["entries"]=[entry]
+    with pytest.raises(DossierIntegrityError,
+                       match="REVIEW_EACH_VISIT_PRIMARY_EVIDENCE"):
+        human.validate_candidate_reviews(packet,summary,register)

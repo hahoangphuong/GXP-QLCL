@@ -299,3 +299,70 @@ def test_multivisit_primary_document_cannot_be_misattributed(monkeypatch):
     with pytest.raises(DossierIntegrityError,
                        match="REVIEW_EACH_VISIT_PRIMARY_EVIDENCE"):
         human.validate_candidate_reviews(packet,summary,register)
+
+
+@pytest.mark.parametrize("bad,expected",[
+    ("duplicate_existing","REVIEW_DUPLICATE_EXISTING"),
+    ("out_of_cohort","REVIEW_CASE"),
+    ("wrong_owner","REVIEW_OWNER_DRIFT"),
+    ("unsupported_conclusion","REVIEW_DECISION"),
+    ("missing_evidence","REVIEW_EVIDENCE"),
+    ("duplicate_new","REVIEW_CASE"),
+])
+def test_adversarial_successor_additions_cannot_bypass_original_owner(
+        monkeypatch,tmp_path,bad,expected):
+    packet,summary,register=sample(monkeypatch)
+    tmp_path.chmod(0o700)
+    a,b,c,d,e=[tmp_path / n for n in
+               ("packet.json","summary.json","base.json","additions.json","next.json")]
+    if bad=="duplicate_existing":
+        register["entries"]=[conclusion(packet["entries"][0])]
+    for path,object_ in ((a,packet),(b,summary),(c,register)):
+        path.write_text(json.dumps(object_));path.chmod(0o600)
+    one=conclusion(packet["entries"][0])
+    if bad=="out_of_cohort":
+        one["legacy_inspection_id"]=99
+    elif bad=="wrong_owner":
+        one["case_id"]="different-case"
+    elif bad=="unsupported_conclusion":
+        one["decision"]="APPROVED"
+    elif bad=="missing_evidence":
+        one["evidence"]=[]
+    addition={
+        "schema_version":"gxp-inspection-period-candidate-human-review-additions/v1",
+        "source_private_candidate_sha256":_hash(packet),
+        "base_register_sha256":_hash(register),
+        "entries":[one,copy.deepcopy(one)] if bad=="duplicate_new" else [one],
+    }
+    d.write_text(json.dumps(addition));d.chmod(0o600)
+    with pytest.raises(DossierIntegrityError,match=expected):
+        human.run(a,b,c,successor=e,additions=d)
+    assert not e.exists()
+    assert json.loads(c.read_text())==register
+
+
+def test_successor_caps_one_batch_at_sixty_manual_findings(monkeypatch,tmp_path):
+    packet,summary,reg=sample(monkeypatch)
+    tmp_path.chmod(0o700)
+    a,b,c,d,e=[tmp_path/n for n in
+                ("pack.json","summary.json","reg.json","add.json","out.json")]
+    for path,obj in ((a,packet),(b,summary),(c,reg)):
+        path.write_text(json.dumps(obj));path.chmod(0o600)
+    addition={
+        "schema_version":"gxp-inspection-period-candidate-human-review-additions/v1",
+        "source_private_candidate_sha256":_hash(packet),
+        "base_register_sha256":_hash(reg),
+        "entries":[conclusion(packet["entries"][0])]*61,
+    }
+    d.write_text(json.dumps(addition));d.chmod(0o600)
+    with pytest.raises(DossierIntegrityError,
+                       match="REVIEW_STALE_OR_INVALID_ADDITIONS"):
+        human.run(a,b,c,successor=e,additions=d)
+    assert not e.exists()
+
+
+def test_legacy_conflict_and_candidate_review_registers_remain_disjoint():
+    assert human.SCHEMA == "gxp-inspection-period-private-candidate-human-reviews/v1"
+    assert "candidate" in human.SCHEMA
+    assert human.SUPPORTED == "SOURCE_VISITS_SUPPORTED"
+    assert "APPROVED" not in human.DECISIONS

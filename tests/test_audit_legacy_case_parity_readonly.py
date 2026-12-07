@@ -324,3 +324,26 @@ def test_cohort_v3_counts_period_shape_and_explicit_dash_provenance():
     assert sum(result["inspection_period_source_shapes"].values()) == 2
     assert result["field_counts"]["inspected_to_on"]["UNSUPPORTED_SHAPE"] == 1
     assert result["historical_corrections_authorized"] == 0
+
+
+def test_cohort_v4_distinct_case_impacts_and_missing_target_ids():
+    from tools.audit_legacy_case_parity_readonly import compare_legacy_source_rows
+    source = [
+        {"ID": "1", "ID CƠ SỞ": "1", "Kết quả": "Đạt", "Đ. giá": "A"},
+        {"ID": "2", "ID CƠ SỞ": "1", "Kết quả": "Đạt"},
+        {"ID": "3", "ID CƠ SỞ": "1", "Kết quả": "Đạt"},
+    ]
+    target = [
+        {"legacy_inspection_id": 1, "legacy_site_id": 1, "assessment_result": None,
+         "outcome_result": "Đạt"},
+        {"legacy_inspection_id": 2, "legacy_site_id": 1, "assessment_result": None},
+    ]
+    result = compare_legacy_source_rows(source, target)
+    assert result["field_impact_case_counts"]["assessment_result"] == 2
+    assert result["field_impact_case_counts"]["outcome_result"] == 1
+    assert result["field_impact_sample_legacy_ids"]["assessment_result"] == [1, 2]
+    assert result["missing_target_legacy_ids"] == [3]
+    assert result["mismatch_class_distinct_case_counts"]["SOURCE_PRESENT_TARGET_MISSING"] == 2
+    assert result["mismatch_class_distinct_case_counts"]["SOURCE_WITHOUT_TARGET_CASE"] == 1
+    assert result["affected_case_count"] == 2
+    assert result["historical_corrections_authorized"] == 0

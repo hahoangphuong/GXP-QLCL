@@ -10,6 +10,7 @@ from datetime import date, datetime
 import json
 import os
 from typing import Any
+from uuid import UUID
 
 from sqlalchemy import create_engine, text
 from sqlalchemy.engine import URL, make_url
@@ -52,6 +53,8 @@ def validate_database_url(url: URL) -> None:
 def _json_safe(value: Any) -> Any:
     if isinstance(value, (date, datetime)):
         return value.isoformat()
+    if isinstance(value, UUID):
+        return str(value)
     return value
 
 

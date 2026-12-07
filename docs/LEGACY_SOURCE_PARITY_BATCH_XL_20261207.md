@@ -145,3 +145,31 @@ writes; the complete corrected count must come from a fresh single V2
 cohort replay. The initial `1492` affected count must be discarded and
 recomputed. This correction does not change Case, Certificate, or Search
 data in PostgreSQL.
+
+## Post-V2 correction: placeholder provenance and actionable impact
+
+The V2 cohort run returned 1,478 affected Case identities. Some V2
+warnings are not defects: literal legacy `-` placeholders in fields
+such as dossier code, assessor name and assessment result were reported
+as `SOURCE_MISSING_TARGET_PRESENT` when the canonical owner preserved
+the same literal `-`. The revised audit distinguishes
+`SOURCE_PLACEHOLDER_TARGET_LITERAL` versus
+`SOURCE_PLACEHOLDER_TARGET_NULL` without treating either as a
+historical repair candidate. It does **not** change the canonical
+representation or silently normalize away source evidence.
+
+The newest read-only cohort contract reports independently:
+field-level mismatch occurrence counts; DISTINCT impacted Case counts
+per field and category; first 30 impacted legacy IDs per field;
+the source-only legacy IDs; source-value / placeholder / blank totals;
+and grammar-shape counts for inspection dates. The bounded
+whole-Site Certificate candidate audit and the Case 1455 source witness
+are retained. This remains a frozen V1 snapshot comparison, with
+`historical_corrections_authorized=0`; no write or merge eligibility
+follows simply from these counts.
+
+Do not use either the V1 count of 1,492 or V2 count of 1,478 to
+approve a historical data patch. Both predate the placeholder
+classification and lack current-workbook acceptance for missing
+source dates or Case timeline. Qualification must pin the final
+candidate SHA and re-run the V4 cohort report once.

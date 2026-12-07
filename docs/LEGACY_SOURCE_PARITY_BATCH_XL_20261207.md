@@ -111,3 +111,10 @@ date divergence proves the frozen V1 source is not sufficient to backfill
 every missing date. No bulk historical UPDATE, source-to-target replay or
 reconciliation approval is implied. The inspector roster and official
 VBA-derived Case status still require independent evidence.
+
+The cohort pass additionally reports every latest facility-wide Certificate
+that coexists with any physical ProductionLine, with a focused listing for
+legacy Site codes `1.2` and `1.3`. These rows are **candidates for
+operator review**, not proven data corruption: Catalog's source-grain rules
+must preserve valid administrative whole-Site certificates. The cohort tool
+reports counts and the limited spotlight, not a bulk mutation.

@@ -59,3 +59,52 @@ Manual review must still independently check the original decision, minutes, vis
 The batch adds regression coverage for independent group accounting, disjointness across all 526 cases, source-shape tampering, duplicate owner identities, false reviewer states, audit hash drift, output permission 0700/0600, exact four-sheet validation, nonoverwriting behavior and sanitized errors.
 
 **Status of this batch:** source implementation committed; **not yet qualified by WSL**. Last operator-verified baseline remains **388 PASS**. PR #754 and #752 remain Draft. No merge, migration, deployment or database write has occurred.
+
+
+## Batch XXXIV — verified operator WSL qualification (07/12/2026)
+
+Exact HEAD `6c2e3f368d02f0dc851d4501f71dc005250d2abb` was
+qualified on WSL: **405/405 focused regression tests PASS**,
+0 failures, 4.85 seconds. Receipt:
+`/home/phuong/gxp-qa-receipts/inspection-period/6c2e3f368d02-focused-7tV9ErFI/receipt.json`.
+
+The same exact-head run created four private candidate worklists
+and four private Markdown reviewer worksheets. Verified
+cohort accounting: `candidate_count=526`,
+`segment_count=532`, with shapes
+`SCALAR_EXACT_SOURCE_INTERVAL=269`,
+`SCALAR_SOURCE_START_ONLY=250`,
+`SCALAR_BOTH_NULL=1`,
+`MULTI_SCALAR_BOTH_NULL=6`.
+The pinned candidate packet SHA-256 remains
+`6ea45fd588a884c3082c64e7c3053193602b4b97aaae4d6cf0ffc58f47cba4a7`.
+
+The four private worklist SHA-256 values, independently
+returned by the worklist builder and Markdown renderer, are:
+
+| Worklist group | SHA-256 |
+|---|---|
+| `SCALAR_EXACT_SOURCE_INTERVAL` | `32e167107d9c49c52208c3a17fb7134b80856ee437b72aa3e5c638542307a4e8` |
+| `SCALAR_SOURCE_START_ONLY` | `7b9f48e98e4bcd414ac00139c19f934857105b7e58a992dd6aeb5613575ff64d` |
+| `SCALAR_BOTH_NULL` | `364b18be9a0ab65db6c8bbec84088ae82df0b21467298c7eb20eacc196bbfb3d` |
+| `MULTI_SCALAR_BOTH_NULL` | `168e623bd342773bad13eda20eacd3e1a2539e352c18cc01a5319910e562f9df` |
+
+The run explicitly returned `approved_count=0`,
+`reviewed_count=0`,
+`business_approval_verified=false`,
+`migration_authorized=false`, and `database_mutated=false`.
+
+**Completion is limited to preparation:** files are ready for
+documentary inspection by authorized reviewers, not reviewed
+or approved. Existing 1,007 blocked cases stay blocked,
+all 526 candidates still await human authorization, and no
+write/migration has been performed. The last fresh IAP
+READ ONLY rehearsal owner baseline was `MATCHED` in
+Batch XXXIII; this Batch XXXIV execution did **not**
+repeat that live owner check. Before any future migration
+authorization the current owner data must be requalified
+again. Do not expose private cases/worksheets on GitHub or
+chat. PR #754 and #752 remain Draft.
+
+This commit records documentation only, so the already
+verified source SHA does not need new WSL regression.

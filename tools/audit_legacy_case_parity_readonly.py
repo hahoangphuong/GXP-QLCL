@@ -389,6 +389,7 @@ def compare_legacy_source_rows(source_rows: list[dict[str, Any]], target_rows: l
     # to mutate any source or target row. Gate every group on exact source owner.
     review_groups: dict[str, set[int]] = defaultdict(set)
     review_examples: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    owner_verification_counts: dict[str, Counter[str]] = defaultdict(Counter)
     source_field_presence: dict[str, Counter[str]] = defaultdict(Counter)
     field_impact_ids: dict[str, set[int]] = defaultdict(set)
     mismatch_class_ids: dict[str, set[int]] = defaultdict(set)
@@ -407,7 +408,12 @@ def compare_legacy_source_rows(source_rows: list[dict[str, Any]], target_rows: l
             mismatch_class_ids["SOURCE_WITHOUT_TARGET_CASE"].add(identity)
             continue
         source_site_id = parse_int(source.get("site_legacy_id_ref"))
-        if source_site_id is not None and source_site_id != actual.get("legacy_site_id"):
+        if source_site_id is None:
+            all_counts["SOURCE_SITE_ID_UNRESOLVED"] += 1
+            mismatch_class_ids["SOURCE_SITE_ID_UNRESOLVED"].add(identity)
+            affected.add(identity)
+            continue
+        if source_site_id != actual.get("legacy_site_id"):
             all_counts["OWNER_MISMATCH"] += 1
             mismatch_class_ids["OWNER_MISMATCH"].add(identity)
             affected.add(identity)
@@ -420,6 +426,21 @@ def compare_legacy_source_rows(source_rows: list[dict[str, Any]], target_rows: l
                 })
             continue
         eligible_rows += 1
+        def owner_evidence(owner: str) -> dict[str, Any]:
+            # A source Case match is insufficient by itself. Require exact
+            # persisted child identity to plan any future guarded repair.
+            owner_id_key = "assessment_id" if owner == "case_assessment" else "outcome_id"
+            updated_key = "assessment_updated_at" if owner == "case_assessment" else "outcome_updated_at"
+            verified = actual.get("case_id") is not None and actual.get(owner_id_key) is not None
+            owner_verification_counts[owner]["OWNER_VERIFIED" if verified else "OWNER_UNVERIFIED"] += 1
+            return {
+                "case_id": str(actual["case_id"]) if actual.get("case_id") is not None else None,
+                "owner_id": str(actual[owner_id_key]) if actual.get(owner_id_key) is not None else None,
+                "owner_updated_at": _json_safe(actual.get(updated_key)),
+                "owner_identity_verified": verified,
+                "write_authorized": False,
+            }
+
         source_period = parse_legacy_inspection_periods(source.get("inspected_at"))
         period_shape_counts[f"{source_period.state.value}:{len(source_period.segments)}_SEGMENTS"] += 1
         period_supported = source_period.state in {
@@ -461,6 +482,7 @@ def compare_legacy_source_rows(source_rows: list[dict[str, Any]], target_rows: l
                         "source_start": period_start, "source_end": period_end,
                         "target_start": persisted_start, "target_end": persisted_end,
                         "proposed_owner": "inspection_outcome",
+                        "owner_snapshot": owner_evidence("inspection_outcome"),
                         "write_authorized": False,
                     })
             if len(period_correction_sample_ids[period_category]) < 30:
@@ -500,6 +522,7 @@ def compare_legacy_source_rows(source_rows: list[dict[str, Any]], target_rows: l
                     "source_value": expected["assessment_result"],
                     "target_value": None,
                     "proposed_owner": "case_assessment",
+                    "owner_snapshot": owner_evidence("case_assessment"),
                     "write_authorized": False,
                 })
         if expected["outcome_result"] is not None:
@@ -514,6 +537,7 @@ def compare_legacy_source_rows(source_rows: list[dict[str, Any]], target_rows: l
                         "source_value": expected["outcome_result"],
                         "target_value": observed_outcome,
                         "proposed_owner": "inspection_outcome",
+                        "owner_snapshot": owner_evidence("inspection_outcome"),
                         "write_authorized": False,
                     })
         problems = []
@@ -586,6 +610,10 @@ def compare_legacy_source_rows(source_rows: list[dict[str, Any]], target_rows: l
                   "samples": review_examples[key]}
             for key, value in sorted(review_groups.items())
         },
+        "owner_evidence_presence": {
+            key: dict(sorted(value.items()))
+            for key, value in sorted(owner_verification_counts.items())
+        },
         "reconciliation_policy": {
             "source": "FROZEN_V1_NOT_CURRENT_WORKBOOK",
             "requires_current_workbook_or_explicit_historical_authorization": True,
@@ -652,6 +680,9 @@ def inspect_cohort(*, runtime_env_path: str, source_path: str) -> dict[str, Any]
             AUDIT_STAGE = "COHORT_QUERY"
             rows = _rows(connection, """
                 SELECT c.legacy_inspection_id, s.legacy_site_id,
+                       c.id AS case_id, c.updated_at AS case_updated_at,
+                       aa.id AS assessment_id, aa.updated_at AS assessment_updated_at,
+                       o.id AS outcome_id, o.updated_at AS outcome_updated_at,
                        a.submitted_on, a.dossier_code, aa.assessed_on,
                        aa.assessor_name, aa.assessment_result,
                        o.outcome_result, o.inspected_on, o.inspected_to_on,
@@ -698,7 +729,7 @@ def inspect_cohort(*, runtime_env_path: str, source_path: str) -> dict[str, Any]
             ]
             connection.rollback()
             return {
-                "schema": "GXP_LEGACY_V1_COHORT_DB_ONLY_AUDIT_V6",
+                "schema": "GXP_LEGACY_V1_COHORT_DB_ONLY_AUDIT_V7",
                 "database": REHEARSAL_DB,
                 "revision": revision,
                 "source_sha256": sha256(data).hexdigest(),

@@ -285,20 +285,218 @@ def inspect_dossier(*, dossier_code: str, legacy_inspection_id: int | None = Non
         engine.dispose()
 
 
+
+def classify_source_target(expected: Any, actual: Any, *, parse_supported: bool = True) -> str:
+    """Classify an owner-field comparison, without proposing a historical write."""
+    if not parse_supported:
+        return "UNSUPPORTED_SHAPE"
+    if expected is None and actual is None:
+        return "SOURCE_MISSING_TARGET_MISSING"
+    if expected is None:
+        return "SOURCE_MISSING_TARGET_PRESENT"
+    if actual is None:
+        return "SOURCE_PRESENT_TARGET_MISSING"
+    return "MATCH" if expected == actual else "SOURCE_PRESENT_TARGET_WRONG"
+
+
+def compare_legacy_source_rows(source_rows: list[dict[str, Any]], target_rows: list[dict[str, Any]]) -> dict[str, Any]:
+    """Pure, deterministic cohort comparison of persisted canonical owners.
+
+    V1 legacy snapshot is a frozen historical source, not necessarily the
+    current workbook. This is read-only mismatch *discovery*, not an apply plan.
+    """
+    from collections import Counter, defaultdict
+    from backend.app.domain.phase2_import import normalize_row, parse_dt, parse_int
+    from backend.app.domain.inspection_periods import (
+        InspectionPeriodSourceState, parse_legacy_inspection_periods,
+    )
+
+    source_by_id: dict[int, dict[str, Any]] = {}
+    blocked_source: list[dict[str, Any]] = []
+    for raw in source_rows:
+        row = normalize_row(raw)
+        identity = parse_int(row.get("ID"))
+        if identity is None:
+            blocked_source.append({"reason": "SOURCE_ID_MISSING"})
+            continue
+        if identity in source_by_id:
+            raise ValueError("BLOCKED=DUPLICATE_LEGACY_SOURCE_ID")
+        source_by_id[identity] = row
+
+    target_by_id: dict[int, dict[str, Any]] = {}
+    ambiguous_target: set[int] = set()
+    for row in target_rows:
+        identity = row["legacy_inspection_id"]
+        if identity in target_by_id:
+            ambiguous_target.add(identity)
+        else:
+            target_by_id[identity] = row
+
+    field_counts: dict[str, Counter[str]] = defaultdict(Counter)
+    all_counts: Counter[str] = Counter()
+    affected: set[int] = set()
+    samples: list[dict[str, Any]] = []
+    eligible_rows = 0
+    for identity, source in sorted(source_by_id.items()):
+        actual = target_by_id.get(identity)
+        if identity in ambiguous_target:
+            all_counts["AMBIGUOUS_IDENTITY"] += 1
+            affected.add(identity)
+            continue
+        if actual is None:
+            all_counts["SOURCE_WITHOUT_TARGET_CASE"] += 1
+            continue
+        eligible_rows += 1
+        source_period = parse_legacy_inspection_periods(source.get("inspected_at"))
+        period_supported = source_period.state == InspectionPeriodSourceState.KNOWN or not str(source.get("inspected_at") or "").strip()
+        period_start = source_period.segments[0].started_on.isoformat() if period_supported and len(source_period.segments) == 1 else None
+        period_end = source_period.segments[0].ended_on.isoformat() if period_supported and len(source_period.segments) == 1 else None
+        period_supported = period_supported and len(source_period.segments) <= 1
+        def calendar(field: str) -> str | None:
+            value = parse_dt(source.get(field, ""))
+            return None if value is None else value.date().isoformat()
+
+        expected = {
+            "submitted_on": calendar("submitted_at"),
+            "dossier_code": source.get("dossier_code") or None,
+            "assessed_on": calendar("assessed_at"),
+            "assessor_name": source.get("assessor_name") or None,
+            "assessment_result": source.get("assessment_result") or None,
+            "outcome_result": source.get("outcome_result") or None,
+            "inspected_on": period_start,
+            "inspected_to_on": period_end,
+            "decision_reference": source.get("decision_reference") or None,
+        }
+        observed = {
+            key: (value[:10] if key in {"submitted_on","assessed_on","inspected_on","inspected_to_on"} and value is not None else value)
+            for key, value in actual.items() if key in expected
+        }
+        problems = []
+        for field, wanted in expected.items():
+            got = observed.get(field)
+            supported = (field not in {"inspected_on","inspected_to_on"} or period_supported)
+            if field in {"submitted_on", "assessed_on"}:
+                raw_date = source.get("submitted_at" if field == "submitted_on" else "assessed_at")
+                supported = not bool(str(raw_date or "").strip()) or wanted is not None
+            category = classify_source_target(wanted, got, parse_supported=supported)
+            field_counts[field][category] += 1
+            if category not in {"MATCH", "SOURCE_MISSING_TARGET_MISSING"}:
+                problems.append({"field": field, "classification": category, "source_normalized": wanted, "target_value": got})
+                all_counts[category] += 1
+        if problems:
+            affected.add(identity)
+            if len(samples) < 12 or identity == 1455:
+                samples.append({
+                    "legacy_inspection_id": identity,
+                    "source_site_legacy_id": source.get("site_legacy_id_ref"),
+                    "target_site_legacy_id": actual.get("legacy_site_id"),
+                    "mismatches": problems,
+                })
+    return {
+        "source_rows": len(source_rows),
+        "source_unique_ids": len(source_by_id),
+        "target_rows": len(target_rows),
+        "target_unique_ids": len(target_by_id),
+        "eligible_matched_cases": eligible_rows,
+        "unmatched_source_cases": all_counts["SOURCE_WITHOUT_TARGET_CASE"],
+        "duplicate_target_ids": len(ambiguous_target),
+        "source_id_missing": len(blocked_source),
+        "affected_case_count": len(affected),
+        "field_counts": {key: dict(sorted(value.items())) for key, value in sorted(field_counts.items())},
+        "mismatch_counts": dict(sorted(all_counts.items())),
+        "samples": samples,
+        "historical_corrections_authorized": 0,
+    }
+
+
+def inspect_cohort(*, runtime_env_path: str, source_path: str) -> dict[str, Any]:
+    """One read-only SQL snapshot against the committed V1 source population."""
+    from hashlib import sha256
+    from pathlib import Path
+
+    global AUDIT_STAGE
+    AUDIT_STAGE = "SOURCE_FILE"
+    # Accept only the project's historically committed V1 source path.
+    expected = Path("artifacts/phase3c/legacy_snapshot.json").resolve()
+    source_file = Path(source_path).resolve()
+    if source_file != expected or not source_file.is_file():
+        raise ValueError("BLOCKED=SOURCE_FILE_NOT_APPROVED")
+    data = source_file.read_bytes()
+    snapshot = json.loads(data)
+    if not isinstance(snapshot, dict) or not isinstance(snapshot.get("db.ktra"), list):
+        raise ValueError("BLOCKED=SOURCE_SNAPSHOT_INVALID")
+    AUDIT_STAGE = "ENVIRONMENT"
+    url = database_url_from_runtime_file(runtime_env_path)
+    AUDIT_STAGE = "DATABASE_CONNECT"
+    engine = create_engine(url, poolclass=NullPool, connect_args={"connect_timeout": 8})
+    try:
+        with engine.connect() as connection:
+            AUDIT_STAGE = "DATABASE_FENCE"
+            connection.exec_driver_sql("SET TRANSACTION READ ONLY")
+            if connection.exec_driver_sql("SHOW transaction_read_only").scalar_one() != "on":
+                raise ValueError("BLOCKED=TRANSACTION_NOT_READ_ONLY")
+            if connection.exec_driver_sql("SELECT current_database()").scalar_one() != REHEARSAL_DB:
+                raise ValueError("BLOCKED=RUNTIME_DATABASE_MISMATCH")
+            revision = connection.exec_driver_sql("SELECT version_num FROM alembic_version").scalar_one()
+            if revision != REQUIRED_REVISION:
+                raise ValueError("BLOCKED=ALEMBIC_REVISION_DRIFT")
+            AUDIT_STAGE = "COHORT_QUERY"
+            rows = _rows(connection, """
+                SELECT c.legacy_inspection_id, s.legacy_site_id,
+                       a.submitted_on, a.dossier_code, aa.assessed_on,
+                       aa.assessor_name, aa.assessment_result,
+                       o.outcome_result, o.inspected_on, o.inspected_to_on,
+                       ip.decision_reference
+                FROM "case" AS c
+                JOIN site AS s ON s.id = c.site_id
+                LEFT JOIN case_application AS a ON a.case_id = c.id
+                LEFT JOIN case_assessment AS aa ON aa.case_id = c.id
+                LEFT JOIN inspection_outcome AS o ON o.case_id = c.id
+                LEFT JOIN inspection_plan AS ip ON ip.case_id = c.id
+                WHERE c.legacy_inspection_id IS NOT NULL
+                ORDER BY c.legacy_inspection_id, ip.id
+                LIMIT 20001
+            """, {})
+            if len(rows) >= 20001:
+                raise ValueError("BLOCKED=COHORT_ROW_LIMIT")
+            AUDIT_STAGE = "COHORT_COMPARE"
+            result = compare_legacy_source_rows(snapshot["db.ktra"], rows)
+            connection.rollback()
+            return {
+                "schema": "GXP_LEGACY_V1_COHORT_DB_ONLY_AUDIT_V1",
+                "database": REHEARSAL_DB,
+                "revision": revision,
+                "source_sha256": sha256(data).hexdigest(),
+                "status": "READ_ONLY_V1_SNAPSHOT_NOT_CURRENT_WORKBOOK",
+                "comparison": result,
+                "database_writes": 0,
+                "source_workbook_compared": False,
+            }
+    finally:
+        engine.dispose()
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Inspect persisted legacy dossier without DB writes")
-    parser.add_argument("--dossier-code", required=True)
+    parser.add_argument("--dossier-code")
+    parser.add_argument("--cohort", action="store_true")
+    parser.add_argument("--source-file", default="artifacts/phase3c/legacy_snapshot.json")
     parser.add_argument("--legacy-inspection-id", type=int)
     parser.add_argument("--runtime-env", choices=["/etc/gxp/runtime.env"])
     args = parser.parse_args()
-    if not args.dossier_code.strip() or len(args.dossier_code) > 128:
+    if not args.cohort and (not args.dossier_code or not args.dossier_code.strip() or len(args.dossier_code) > 128):
         raise SystemExit("BLOCKED=INVALID_DOSSIER_CODE")
     try:
-        result = inspect_dossier(
-            dossier_code=args.dossier_code.strip(),
-            legacy_inspection_id=args.legacy_inspection_id,
-            **({'runtime_env_path': args.runtime_env} if args.runtime_env else {}),
-        )
+        if args.cohort:
+            if args.dossier_code or args.legacy_inspection_id is not None or not args.runtime_env:
+                raise ValueError("BLOCKED=COHORT_ARGUMENT_CONFLICT")
+            result = inspect_cohort(runtime_env_path=args.runtime_env, source_path=args.source_file)
+        else:
+            result = inspect_dossier(
+                dossier_code=args.dossier_code.strip(),
+                legacy_inspection_id=args.legacy_inspection_id,
+                **({'runtime_env_path': args.runtime_env} if args.runtime_env else {}),
+            )
     except (ValueError, RuntimeError) as error:
         message = str(error)
         if message.startswith("BLOCKED=") and message[8:].replace("_", "").isalnum():

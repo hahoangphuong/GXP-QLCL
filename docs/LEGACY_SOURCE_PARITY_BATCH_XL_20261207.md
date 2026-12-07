@@ -215,3 +215,32 @@ runtime `DB_*` values; a directly specified `DATABASE_URL` remains
 authoritative. Regressions cover special credentials and prevent remote
 or wrong-target database access. The production application configuration
 is left unchanged by this patch.
+
+## V5 receipt and V6 non-mutating reconciliation groups
+
+The VM V5 cohort replay confirmed `1,496` joined Case identities,
+`1,475` flagged identities, `772` `END_ONLY_LEGACY_PROJECTION`,
+`269` `FULL_PERIOD_MATCH`, `240`
+`SINGLE_DAY_END_MISSING`, `10` `MULTIDAY_END_MISSING`,
+`1` `BOTH_DATES_MISSING` and `120`
+`OTHER_PERIOD_MISMATCH`. The latter group may contain legitimate
+operator changes or dates with independent provenance and cannot be
+blindly overwritten. Source parsing classified 12 multiple-segment
+Cases, 54 pending, one non-date expression and one unresolved date
+expression; these are never eligible for single-range inference.
+
+New V6 `reconciliation_readonly_groups` reports bounded samples and
+counts for the distinct single-source periods listed above, sourced
+`CaseAssessment.assessment_result` missing at the target, and
+`InspectionOutcome.outcome_result` missing/different. It does not
+overwrite Case, Assessment, Outcome, Plan or any Event. V6 grouped
+candidates exclude cross-Site identity mismatches, unknown period
+expressions and literal dash placeholders. Group counts may overlap
+and therefore must not be summed into a count of Cases. The samples
+show both source and target values and explicit `write_authorized:
+false`; the policy demands independent current-source qualification,
+exact child-owner matching and before/after/rollback evidence before
+any future migration.
+
+V5 and V6 remain frozen source-analysis artifacts, **not** an
+operator-approved restoration of present-day historical values.

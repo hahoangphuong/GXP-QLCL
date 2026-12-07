@@ -120,3 +120,34 @@ def test_postgres_server_identity_fails_closed(database, address):
     spec.loader.exec_module(module)
     with pytest.raises(RuntimeError, match="POSTGRES_SERVER_NOT_LOCAL_DISPOSABLE"):
         module._require_actual_loopback_server(database, address)
+
+
+def test_disposable_schema_owns_runtime_tables_in_single_ddl_pass():
+    """Guard against recreating shared PostgreSQL ENUM types (case_state).
+
+    The historical-only fixture originally created a partial schema, then
+    runtime_period_owner invoked create_all(checkfirst=False) a second time.
+    PostgreSQL rejected the second CREATE TYPE case_state as DuplicateObject.
+    """
+    import ast
+    import inspect
+    from backend.app.db.models.phase1 import AppUser, AuditEvent, InspectionEvent
+
+    fixture_source = inspect.getsource(_module.disposable_connection)
+    runtime_source = inspect.getsource(_module.runtime_period_owner)
+    fixture_tree = ast.parse(fixture_source)
+    runtime_tree = ast.parse(runtime_source)
+
+    def count_metadata_ddl(tree):
+        return sum(
+            isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Attribute)
+            and node.func.attr == "create_all"
+            for node in ast.walk(tree)
+        )
+
+    assert count_metadata_ddl(fixture_tree) == 1
+    assert count_metadata_ddl(runtime_tree) == 0
+    for model in (AppUser, AuditEvent, InspectionEvent):
+        assert f"{model.__name__}.__table__" in fixture_source
+    assert "checkfirst=False" in fixture_source

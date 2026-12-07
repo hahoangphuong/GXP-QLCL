@@ -385,6 +385,10 @@ def compare_legacy_source_rows(source_rows: list[dict[str, Any]], target_rows: l
     period_shape_counts: Counter[str] = Counter()
     period_correction_shapes: Counter[str] = Counter()
     period_correction_sample_ids: dict[str, list[int]] = defaultdict(list)
+    # Reconciliation candidates are read-only evidence groups, not instructions
+    # to mutate any source or target row. Gate every group on exact source owner.
+    review_groups: dict[str, set[int]] = defaultdict(set)
+    review_examples: dict[str, list[dict[str, Any]]] = defaultdict(list)
     source_field_presence: dict[str, Counter[str]] = defaultdict(Counter)
     field_impact_ids: dict[str, set[int]] = defaultdict(set)
     mismatch_class_ids: dict[str, set[int]] = defaultdict(set)
@@ -444,6 +448,21 @@ def compare_legacy_source_rows(source_rows: list[dict[str, Any]], target_rows: l
             else:
                 period_category = "OTHER_PERIOD_MISMATCH"
             period_correction_shapes[period_category] += 1
+            if period_category in {
+                "END_ONLY_LEGACY_PROJECTION", "SINGLE_DAY_END_MISSING",
+                "MULTIDAY_END_MISSING", "BOTH_DATES_MISSING",
+            }:
+                # Require one provable source visit; no cross-owner merge.
+                group = "PERIOD_" + period_category
+                review_groups[group].add(identity)
+                if len(review_examples[group]) < 12:
+                    review_examples[group].append({
+                        "legacy_inspection_id": identity,
+                        "source_start": period_start, "source_end": period_end,
+                        "target_start": persisted_start, "target_end": persisted_end,
+                        "proposed_owner": "inspection_outcome",
+                        "write_authorized": False,
+                    })
             if len(period_correction_sample_ids[period_category]) < 30:
                 period_correction_sample_ids[period_category].append(identity)
         def calendar(field: str) -> str | None:
@@ -472,6 +491,31 @@ def compare_legacy_source_rows(source_rows: list[dict[str, Any]], target_rows: l
             key: (value[:10] if key in {"submitted_on","assessed_on","inspected_on","inspected_to_on","decision_date"} and value is not None else value)
             for key, value in actual.items() if key in expected
         }
+        if expected["assessment_result"] is not None and observed.get("assessment_result") is None:
+            group = "ASSESSMENT_MISSING_SOURCE_PRESENT"
+            review_groups[group].add(identity)
+            if len(review_examples[group]) < 12:
+                review_examples[group].append({
+                    "legacy_inspection_id": identity,
+                    "source_value": expected["assessment_result"],
+                    "target_value": None,
+                    "proposed_owner": "case_assessment",
+                    "write_authorized": False,
+                })
+        if expected["outcome_result"] is not None:
+            observed_outcome = observed.get("outcome_result")
+            if observed_outcome != expected["outcome_result"]:
+                group = ("OUTCOME_MISSING" if observed_outcome is None
+                         else "OUTCOME_VALUE_DIFFERENT")
+                review_groups[group].add(identity)
+                if len(review_examples[group]) < 12:
+                    review_examples[group].append({
+                        "legacy_inspection_id": identity,
+                        "source_value": expected["outcome_result"],
+                        "target_value": observed_outcome,
+                        "proposed_owner": "inspection_outcome",
+                        "write_authorized": False,
+                    })
         problems = []
         for field, wanted in expected.items():
             got = observed.get(field)
@@ -537,6 +581,18 @@ def compare_legacy_source_rows(source_rows: list[dict[str, Any]], target_rows: l
         "duplicate_target_ids": len(ambiguous_target),
         "source_id_missing": len(blocked_source),
         "affected_case_count": len(affected),
+        "reconciliation_readonly_groups": {
+            key: {"candidate_cases": len(value), "sample_legacy_ids": sorted(value)[:30],
+                  "samples": review_examples[key]}
+            for key, value in sorted(review_groups.items())
+        },
+        "reconciliation_policy": {
+            "source": "FROZEN_V1_NOT_CURRENT_WORKBOOK",
+            "requires_current_workbook_or_explicit_historical_authorization": True,
+            "requires_exact_case_site_and_child_owner": True,
+            "requires_independent_before_after_and_rollback": True,
+            "any_update_authorized": False,
+        },
         "field_counts": {key: dict(sorted(value.items())) for key, value in sorted(field_counts.items())},
         "field_impact_case_counts": {
             key: len(value) for key, value in sorted(field_impact_ids.items())
@@ -642,7 +698,7 @@ def inspect_cohort(*, runtime_env_path: str, source_path: str) -> dict[str, Any]
             ]
             connection.rollback()
             return {
-                "schema": "GXP_LEGACY_V1_COHORT_DB_ONLY_AUDIT_V5",
+                "schema": "GXP_LEGACY_V1_COHORT_DB_ONLY_AUDIT_V6",
                 "database": REHEARSAL_DB,
                 "revision": revision,
                 "source_sha256": sha256(data).hexdigest(),

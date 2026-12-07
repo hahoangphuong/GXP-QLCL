@@ -108,3 +108,29 @@ chat. PR #754 and #752 remain Draft.
 
 This commit records documentation only, so the already
 verified source SHA does not need new WSL regression.
+
+
+## Batch XXXV — separate evidence-bound reviewer register (not a migration approval)
+
+Batch XXXIV was verified with **405/405 offline tests PASS** at
+`6c2e3f368d02f0dc851d4501f71dc005250d2abb`, and
+all four candidate groups and worksheets were created.
+The worklists contain **0 reviewer conclusions**.
+
+New Batch XXXV only adds the ability to initialize a private,
+empty 526-candidate human review register; audit manually
+submitted documentary findings; and validate a maximum 60
+new findings into a separate non-overwriting successor register.
+Each supported source visit interval requires separate primary
+minute/visit evidence tied to its visit ordinal. Reviewers may
+also record `CONTRADICTORY_EVIDENCE` or
+`INSUFFICIENT_EVIDENCE` without assigning dates.
+This is intentionally **distinct** from the previously
+built 892-conflict adjudication register. It never
+changes candidate state to approved or authorizes migration.
+
+See `docs/INSPECTION_PERIOD_CANDIDATE_HUMAN_REVIEWS_20261207.md`
+for the exact source and reviewer evidence contract.
+**WSL QA for Batch XXXV remains pending**; the last
+verified count is 405 PASS. No reviewer evidence has been
+received, so no conclusions can be legitimately populated.

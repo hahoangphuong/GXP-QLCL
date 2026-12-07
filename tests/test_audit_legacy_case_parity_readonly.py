@@ -347,3 +347,25 @@ def test_cohort_v4_distinct_case_impacts_and_missing_target_ids():
     assert result["mismatch_class_distinct_case_counts"]["SOURCE_WITHOUT_TARGET_CASE"] == 1
     assert result["affected_case_count"] == 2
     assert result["historical_corrections_authorized"] == 0
+
+
+def test_runtime_url_preserves_encoded_symbols_and_rejects_remote_database(monkeypatch):
+    from sqlalchemy.engine import make_url
+    import tools.audit_legacy_case_parity_readonly as audit
+    import tools.env_utils as env_utils
+
+    credential = "spaces + literal percent% and backtick`"
+    url = make_url("postgresql+psycopg://gxp_app@127.0.0.1/gxp_legacy_rehearsal")
+    url = url.set(password=credential)
+    monkeypatch.setattr(env_utils, "parse_env_file", lambda _: {
+        "DATABASE_URL": url.render_as_string(hide_password=False),
+        "DB_NAME": "gxp_qlcl",
+    })
+    assert audit.database_url_from_runtime_file("/etc/gxp/runtime.env").password == credential
+
+    monkeypatch.setattr(env_utils, "parse_env_file", lambda _: {
+        "DB_NAME": "gxp_legacy_rehearsal", "DB_USER": "gxp_app",
+        "DB_PASSWORD": credential, "DB_HOST": "remote.example.org",
+    })
+    with pytest.raises(ValueError, match="BLOCKED=NOT_LOCAL_REHEARSAL_DATABASE"):
+        audit.database_url_from_runtime_file("/etc/gxp/runtime.env")

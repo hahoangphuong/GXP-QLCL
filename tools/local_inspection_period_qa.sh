@@ -49,6 +49,8 @@ echo "QA_RECEIPT_DIR=$RUN"
 
 TEST_ARGS=(
   tests/test_inspection_periods.py
+  tests/test_inspection_period_draft_admission.py
+  tests/test_inspection_period_cached_child_refresh.py
   tests/test_plan_inspection_period_segment_reconciliation.py
   tests/test_materialize_inspection_period_segments.py
   tests/test_audit_inspection_period_scalar_morphology.py

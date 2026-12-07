@@ -1612,7 +1612,7 @@ def test_real_snapshot_clean_checkout_contract_excludes_all_confirmed_blanked_ro
         } == {}
 
 
-def test_import_snapshot_preserves_long_unicode_assessment_narratives_without_truncation():
+def test_db_ktra_result_populates_only_actual_inspection_outcome_not_dossier_assessment():
     snapshot = sample_snapshot()
     long_result = (
         "Đây là nhận xét chuyên môn rất dài. " * 12
@@ -1625,7 +1625,7 @@ def test_import_snapshot_preserves_long_unicode_assessment_narratives_without_tr
         session.commit()
         assessment = session.scalars(select(CaseAssessment)).one()
         outcome = session.scalars(select(InspectionOutcome)).one()
-        assert assessment.assessment_result == long_result
+        assert assessment.assessment_result is None
         assert outcome.outcome_result == long_result
 
 

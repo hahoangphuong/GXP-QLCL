@@ -427,7 +427,6 @@ it("retains an unresolved application command lock after Case A → B → A", as
 
 it.each([
   ["dossier_code", "Mã hồ sơ", "  HS-CHUAN  ", "HS-CHUAN"],
-  ["applicant_name", "Người nộp hồ sơ", "  Nguyễn Văn B  ", "Nguyễn Văn B"],
   ["submitted_on", "Ngày nộp", "2026-11-10", "2026-11-10T00:00:00Z"],
 ] as const)("retains exact %s intent and original version after late unknown outcome A → B → A", async (field, label, typed, payload) => {
   const pending = deferred<void>();
@@ -474,29 +473,13 @@ it("synchronously serializes an application save and isolates other Cases", asyn
   await act(async () => request.resolve());
 });
 
-it("edits the canonical applicant name with the pinned application version but never writes dossier_reference", async () => {
-  const onSave = vi.fn().mockResolvedValue(undefined);
-  const canonical = { ...workspace, application: { ...workspace.application, row_version: 7, applicant_name: "Người nộp A", dossier_reference: "LEGACY-READ-ONLY" } };
+it("does not expose unproven legacy applicant name as a dossier field", () => {
+  const onSave = vi.fn();
+  const canonical = { ...workspace, application: { ...workspace.application, applicant_name: "Unrelated imported value" } };
   render(<CaseDraftSession identity="case-A"><CaseApplicationWorkspace caseWorkspace={canonical} onSave={onSave} onResolveInspectionFolder={vi.fn()} /></CaseDraftSession>);
-  expect(screen.getByRole("button", { name: "Sửa Người nộp hồ sơ" })).toBeInTheDocument();
-  fireEvent.doubleClick(screen.getByRole("button", { name: "Sửa Người nộp hồ sơ" }));
-  fireEvent.change(screen.getByLabelText("Người nộp hồ sơ"), { target: { value: "  Người nộp B  " } });
-  fireEvent.click(screen.getByRole("button", { name: "Lưu Người nộp hồ sơ" }));
-  await waitFor(() => expect(onSave).toHaveBeenCalledWith({ expected_version: 7, applicant_name: "Người nộp B" }));
-  expect(JSON.stringify(onSave.mock.calls)).not.toContain("dossier_reference");
-});
-
-it("keeps the applicant field draft and original version after a 409 conflict", async () => {
-  const onSave = vi.fn().mockRejectedValue(Object.assign(new Error("conflict"), { status: 409 }));
-  const canonical = { ...workspace, application: { ...workspace.application, row_version: 3, applicant_name: "Source" } };
-  const view = (show: boolean, version: number) => <CaseDraftSession identity="case-A">{show ? <CaseApplicationWorkspace caseWorkspace={{ ...canonical, application: { ...canonical.application, row_version: version } }} onSave={onSave} onResolveInspectionFolder={vi.fn()} /> : null}</CaseDraftSession>;
-  const rendered = render(view(true, 3));
-  fireEvent.doubleClick(screen.getByRole("button", { name: "Sửa Người nộp hồ sơ" }));
-  fireEvent.change(screen.getByLabelText("Người nộp hồ sơ"), { target: { value: "Retained applicant" } });
-  rendered.rerender(view(false, 3));
-  rendered.rerender(view(true, 9));
-  expect(screen.getByLabelText("Người nộp hồ sơ")).toHaveValue("Retained applicant");
-  fireEvent.click(screen.getByRole("button", { name: "Lưu Người nộp hồ sơ" }));
-  await waitFor(() => expect(onSave).toHaveBeenCalledWith({ expected_version: 3, applicant_name: "Retained applicant" }));
-  expect(screen.getByLabelText("Người nộp hồ sơ")).toHaveValue("Retained applicant");
+  expect(screen.queryByText("Người nộp hồ sơ")).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Sửa Người nộp hồ sơ" })).not.toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Sửa Ngày nộp" })).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Sửa Mã hồ sơ" })).toBeInTheDocument();
+  expect(onSave).not.toHaveBeenCalled();
 });

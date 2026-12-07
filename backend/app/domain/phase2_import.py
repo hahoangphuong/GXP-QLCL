@@ -258,7 +258,6 @@ LENGTH_AUDIT_RULES: tuple[LengthAuditRule, ...] = (
     LengthAuditRule("db.ktra", "LOẠI KIỂM TRA", Case, "inspection_type", "short_label", lambda row: row.get("inspection_type")),
     LengthAuditRule("db.ktra", "Mã hồ sơ", CaseApplication, "dossier_code", "identifier", lambda row: row.get("dossier_code")),
     LengthAuditRule("db.ktra", "Người thẩm định", CaseAssessment, "assessor_name", "person_name", lambda row: row.get("assessor_name")),
-    LengthAuditRule("db.ktra", "Kết quả", CaseAssessment, "assessment_result", "narrative", lambda row: row.get("assessment_result")),
     LengthAuditRule("db.ktra", "Q. định", InspectionOutcome, "decision_reference", "reference", lambda row: row.get("decision_reference")),
     LengthAuditRule("db.ktra", "B. bản", InspectionOutcome, "bbkt_reference", "reference", lambda row: row.get("bbkt_reference")),
     LengthAuditRule("db.ktra", "Kết quả", InspectionOutcome, "outcome_result", "narrative", lambda row: row.get("assessment_result")),
@@ -1862,14 +1861,16 @@ def import_snapshot(
                 "case_id": entity.id,
                 "assessed_on": assessed_at,
                 "assessor_name": row.get("assessor_name") or None,
-                "assessment_result": row.get("assessment_result") or None,
+                # db.ktra.Kết quả is the actual inspection outcome, not the dossier assessment.
+                # No independently proven dossier-result source exists in this importer.
+                "assessment_result": None,
                 "notes": None,
             },
             build_entity=lambda: CaseAssessment(
                 case_id=entity.id,
                 assessed_on=assessed_at,
                 assessor_name=row.get("assessor_name") or None,
-                assessment_result=row.get("assessment_result") or None,
+                assessment_result=None,
             ),
             options=resolved_options,
         )

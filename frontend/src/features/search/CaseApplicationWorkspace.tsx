@@ -24,7 +24,6 @@ function toSubmittedOnPayload(value: string): string | null {
 type FormDraft = {
   submitted_on: string;
   dossier_code: string;
-  applicant_name: string;
 };
 
 type ApplicationSubmission = {
@@ -50,7 +49,6 @@ function buildDraft(caseWorkspace: CaseWorkspace): FormDraft {
   return {
     submitted_on: toDateInputValue(caseWorkspace.application.submitted_on),
     dossier_code: caseWorkspace.application.dossier_code ?? "",
-    applicant_name: caseWorkspace.application.applicant_name ?? "",
   };
 }
 
@@ -291,29 +289,7 @@ export function CaseApplicationWorkspace({
             />
           </EditableDetailValue>
 
-          <EditableDetailValue
-            editButtonLabel="Sửa Người nộp hồ sơ"
-            error={editingField === "applicant_name" ? errorMessage : null}
-            isEditing={editingField === "applicant_name"}
-            label="Người nộp hồ sơ"
-            onCancel={cancelEdit}
-            onEdit={mutationLocked ? null : () => {
-              setDraftVersion(caseWorkspace.application.row_version);
-              setEditingField("applicant_name");
-              setErrorMessage(null);
-            }}
-            onSave={() => void saveField()}
-            pending={mutationLocked}
-            saveDisabled={mutationLocked}
-            value={caseWorkspace.application.applicant_name}
-          >
-            <input
-              aria-label="Người nộp hồ sơ"
-              readOnly={mutationLocked}
-              onChange={(event) => { if (mutationLocked) return; setDraft((current) => ({ ...current, applicant_name: event.target.value })); }}
-              value={draft.applicant_name}
-            />
-          </EditableDetailValue>
+
 
         </div>
         {assessment}

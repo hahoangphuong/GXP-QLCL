@@ -286,10 +286,21 @@ def inspect_dossier(*, dossier_code: str, legacy_inspection_id: int | None = Non
 
 
 
-def classify_source_target(expected: Any, actual: Any, *, parse_supported: bool = True) -> str:
-    """Classify an owner-field comparison, without proposing a historical write."""
+def classify_source_target(
+    expected: Any, actual: Any, *, parse_supported: bool = True,
+    source_raw: Any = None,
+) -> str:
+    """Keep explicit legacy placeholders distinct from absent source data.
+
+    A literal '-' in the V1 workbook is a source placeholder, not a value
+    eligible for overwrite. The persisted literal '-' and canonical NULL
+    both represent absence for auditing, but preserve their representation.
+    """
     if not parse_supported:
         return "UNSUPPORTED_SHAPE"
+    raw = str(source_raw or "").strip()
+    if raw == "-" and expected is None and actual in (None, "-"):
+        return "SOURCE_PLACEHOLDER_TARGET_LITERAL" if actual == "-" else "SOURCE_PLACEHOLDER_TARGET_NULL"
     if expected is None and actual is None:
         return "SOURCE_MISSING_TARGET_MISSING"
     if expected is None:
@@ -421,21 +432,27 @@ def compare_legacy_source_rows(source_rows: list[dict[str, Any]], target_rows: l
             if field in {"submitted_on", "assessed_on"}:
                 raw_date = source.get("submitted_at" if field == "submitted_on" else "assessed_at")
                 supported = str(raw_date or "").strip() in ("", "-") or wanted is not None
-            category = classify_source_target(wanted, got, parse_supported=supported)
+            raw_key = {
+                "submitted_on": "submitted_at",
+                "dossier_code": "dossier_code",
+                "assessed_on": "assessed_at",
+                "assessor_name": "assessor_name",
+                "assessment_result": "assessment_result",
+                "outcome_result": "outcome_result",
+                "inspected_on": "inspected_at",
+                "inspected_to_on": "inspected_at",
+                "decision_reference": "decision_reference",
+                "decision_date": "decision_reference",
+            }[field]
+            category = classify_source_target(
+                wanted, got, parse_supported=supported,
+                source_raw=source.get(raw_key),
+            )
             field_counts[field][category] += 1
-            if category not in {"MATCH", "SOURCE_MISSING_TARGET_MISSING"}:
-                raw_key = {
-                    "submitted_on": "submitted_at",
-                    "dossier_code": "dossier_code",
-                    "assessed_on": "assessed_at",
-                    "assessor_name": "assessor_name",
-                    "assessment_result": "assessment_result",
-                    "outcome_result": "outcome_result",
-                    "inspected_on": "inspected_at",
-                    "inspected_to_on": "inspected_at",
-                    "decision_reference": "decision_reference",
-                    "decision_date": "decision_reference",
-                }[field]
+            if category not in {
+                "MATCH", "SOURCE_MISSING_TARGET_MISSING",
+                "SOURCE_PLACEHOLDER_TARGET_LITERAL", "SOURCE_PLACEHOLDER_TARGET_NULL",
+            }:
                 problems.append({
                     "field": field,
                     "classification": category,

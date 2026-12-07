@@ -244,3 +244,36 @@ any future migration.
 
 V5 and V6 remain frozen source-analysis artifacts, **not** an
 operator-approved restoration of present-day historical values.
+
+## V6 VM receipt and V8 owner admission evidence
+
+On rehearsal `gxp_legacy_rehearsal`, operator V6 run passed with frozen
+snapshot sha256 `b3bde05963e4e4d14d5b244e7c62b0f810f1cbbe206750574def6a366bdf7296`
+and **zero database writes**; 1,496 eligible Case identities and
+1,475 Case identities with at least one substantive mismatch. Read-only
+groups confirmed: `ASSESSMENT_MISSING_SOURCE_PRESENT=764`,
+`OUTCOME_VALUE_DIFFERENT=958`, `OUTCOME_MISSING=236`,
+`PERIOD_END_ONLY_LEGACY_PROJECTION=772`,
+`PERIOD_SINGLE_DAY_END_MISSING=240`,
+`PERIOD_MULTIDAY_END_MISSING=10`, and
+`PERIOD_BOTH_DATES_MISSING=1`.
+
+The additional V8 read-only contract requires exact source Site identity
+to form a group, and captures `case.id`, `case_assessment.id`,
+`inspection_outcome.id` or `inspection_plan.id` plus owner
+`updated_at` for bounded examples. Group-wide
+`owner_identity_evidence_counts` distinguishes `CASE_AND_CHILD_ID_PRESENT`
+from `CASE_OR_CHILD_ID_MISSING`; absent children must be handled by an
+explicit separate workflow, not an UPDATE against a guessed owner.
+`DECISION_REFERENCE_AND_DATE_BOTH_MISSING` is included only when the
+single source decision contains an independently parsed reference and date.
+Multiple decision occurrences remain excluded from that scalar category.
+
+The captured `updated_at` is evidence for future stale-target
+protection, **not sufficient to authorize a write or prove operator
+history was unchanged**. A future migration must also re-read exact
+before-values transactionally with row locks, validate source revision
+and approval, produce a rollback receipt, and reject any overlapping
+write made between audit and application. No such migration is
+implemented, enabled, or approved by this PR. The V8 diagnostic has
+no UPDATE/INSERT/DELETE path.

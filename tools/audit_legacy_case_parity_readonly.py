@@ -617,8 +617,6 @@ def classify_unexplained_period_mismatch(
     actual_start: str | None, actual_end: str | None,
 ) -> str:
     """Review taxonomy only. No category here is a repair instruction."""
-    from datetime import date
-
     if actual_start is None:
         return "TARGET_END_WITHOUT_START" if actual_end else "TARGET_EMPTY_UNEXPECTED"
     if actual_end and actual_end < actual_start:

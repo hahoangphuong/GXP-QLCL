@@ -277,3 +277,38 @@ and approval, produce a rollback receipt, and reject any overlapping
 write made between audit and application. No such migration is
 implemented, enabled, or approved by this PR. The V8 diagnostic has
 no UPDATE/INSERT/DELETE path.
+
+## V8 source-owner qualification receipt and V9 static guarded preflight
+
+The operator V8 cohort read-only run on `gxp-web-prod` verified all
+1,496 eligible Case identities and reported 1,475 with nontrivial
+discrepancies, without DB writes. All 764 missing Assessment results,
+958 changed Outcome results, 236 missing Outcome results and 1,023
+source-known single-visit Period cases in the four incomplete-period
+groups had both Case and child-owner IDs present. All 59 missing
+Decision/reference/date pair candidates had a valid Case but **no
+InspectionPlan child owner**; those 59 cannot be handled by an owner
+UPDATE. A distinct create-record process would require an approved
+QDKT provenance and independent transactional tests. No such process
+has been implemented or approved.
+
+V9 adds a deterministic, full-cohort `read_only_preflight` receipt,
+which hashes all candidate proposals, emits group-level guard
+classifications and at most three before/after witnesses per group.
+Each proposal is pinned to the legacy source ID + Site ID, exact
+Case ID, exact existing child-owner ID, child `updated_at`,
+before-values and proposed values. Pure simulation rejects changed
+Case/owner/Site identity, stale child timestamp, missing child
+identity or timestamp, mismatched before-values and cross-owner fields.
+Inspection period start and end must be assessed as one inseparable
+pair. A matching read-only guard result is named
+`PREFLIGHT_CONSISTENT_NOT_AUTHORIZED`, explicitly **not**
+`APPLY_ALLOWED`. No write engine or rollback writer is present.
+
+V9 neither authorizes use of the frozen V1 snapshot as a current
+source nor proves that the target had no legitimate operator changes
+since the initial import. True remediation needs approved source
+provenance, separate before/after manifests, full transactional
+admission and rollback on a disposable database first. The V9
+`proposal_sha256` is a preview inventory fingerprint, **not** an
+approval token, migration checksum or replay authorization.

@@ -312,3 +312,34 @@ provenance, separate before/after manifests, full transactional
 admission and rollback on a disposable database first. The V9
 `proposal_sha256` is a preview inventory fingerprint, **not** an
 approval token, migration checksum or replay authorization.
+
+## V9 qualification receipt and V10 independent second-read correction
+
+VM V9 receipt: 3,040 total preview proposals, SHA256
+`7b10ea88d16fe7ec6ccffabe52d7727e2f49e008fdc83d140513cb23f71b9299`.
+Of these 2,981 were tagged `PREFLIGHT_CONSISTENT_NOT_AUTHORIZED`;
+59 absent `InspectionPlan` children were
+`BLOCKED_OWNER_ID_MISSING`. **The 2,981 labels were only
+self-consistency results**: in V9 the pseudo-current values were built
+from the same proposal. This is not independent evidence of PostgreSQL
+staleness or lack of operator edits.
+
+V10 corrects that evidence claim: the read-only audit performs a
+*second PostgreSQL SELECT* of the same cohort after constructing the
+first observation, and rechecks the complete proposal inventory
+against separate read values for Case UUID, Site/legacy identity, child
+UUID, owner `updated_at` and exact before-values. Missing, duplicate,
+changed, or stale second-read targets block the corresponding proposal.
+Pure unit callers with no independent observation now report
+`SELF_CONSISTENT_NOT_INDEPENDENT`, not the misleading prior code.
+`verification_mode` explicitly identifies the two modes.
+
+Two read-only SELECTs can detect changes occurring between reads,
+but do not make a future write safe: PostgreSQL could change again
+after the second read. No writer is present and no V1 snapshot has
+been approved for historical application. The existing Case and
+QDKT safeguards, source snapshot hash, and rollback prerequisites
+remain unchanged. Final historical restoration would need a separately
+reviewed and authorized migration with transactional row locks and
+a durable before-image rollback receipt. Do not use the V9 digest
+to authorize any write.

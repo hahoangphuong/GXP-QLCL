@@ -42,6 +42,18 @@ def source_minutes(snapshot: dict) -> dict[int, str | None]:
     return result
 
 
+def classify_source_value(raw: str | None) -> str:
+    """Classify missing sentinels distinctly from actual unresolved text."""
+    if not _present(raw):
+        return "EMPTY"
+    if raw.strip() in {"-", "???", "\\\\"}:
+        return "MISSING_SENTINEL"
+    occurrences = parse_source_minutes(raw)
+    if not occurrences:
+        return "UNPARSED_TEXT"
+    return "SINGLE" if len(occurrences) == 1 else "MULTI"
+
+
 def _present(value: Any) -> bool:
     return value is not None and bool(str(value).strip())
 
@@ -113,16 +125,16 @@ def audit_cohort(source: dict[int, str | None], owners: list[dict],
         group.sort(key=lambda x: (x["ordinal"] is None, x["ordinal"] or 0))
     classes: Counter[str] = Counter()
     parse_classes: Counter[str] = Counter()
+    missing_by_source_class: Counter[str] = Counter()
     total_children = 0
     for ident, raw in source.items():
         parsed = parse_source_minutes(raw)
-        parse_class = ("EMPTY" if not _present(raw)
-                       else "UNPARSED" if not parsed
-                       else "SINGLE" if len(parsed) == 1 else "MULTI")
+        parse_class = classify_source_value(raw)
         parse_classes[parse_class] += 1
         matches = grouped.get(ident, [])
         if not matches:
             classes["CANONICAL_CASE_MISSING"] += 1
+            missing_by_source_class[parse_class] += 1
         elif len(matches) != 1:
             classes["CANONICAL_CASE_DUPLICATE"] += 1
         elif matches[0].get("outcome_id") is None:
@@ -137,6 +149,7 @@ def audit_cohort(source: dict[int, str | None], owners: list[dict],
         "source_rows": 1543,
         "source_identified_cases": len(source),
         "parse_classes": dict(sorted(parse_classes.items())),
+        "canonical_missing_by_source_class": dict(sorted(missing_by_source_class.items())),
         "canonical_classes": dict(sorted(classes.items())),
         "observed_child_rows": total_children,
         "case_ids_exported": 0,

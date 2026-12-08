@@ -745,6 +745,9 @@ def compare_legacy_source_rows(
     unexplained_lineage_pattern_counts: Counter[str] = Counter()
     unexplained_gap_bands: Counter[str] = Counter()
     unexplained_lineage_sample_ids: dict[str, list[int]] = defaultdict(list)
+    source_minutes_alias_counts: Counter[str] = Counter()
+    minutes_alias_sample_ids: dict[str, list[int]] = defaultdict(list)
+    minutes_alias_earlier_later: dict[str, Counter[str]] = defaultdict(Counter)
     lifecycle_freshness_counts: Counter[str] = Counter()
     lifecycle_freshness_samples: dict[str, list[int]] = defaultdict(list)
     source_by_id: dict[int, dict[str, Any]] = {}
@@ -1053,6 +1056,14 @@ def compare_legacy_source_rows(
                     else:
                         pattern = "NO_EXACT_OTHER_FIELD_DATE_MATCH"
                         unexplained_lineage_match_counts[pattern] += 1
+                    if "minutes_recorded_on" in lineage["exact_other_owner_matches"]:
+                        alias = "TARGET_START_EQUALS_MINUTES_RECORDED"
+                    else:
+                        alias = "TARGET_START_NOT_MINUTES_RECORDED"
+                    source_minutes_alias_counts[alias] += 1
+                    minutes_alias_earlier_later[alias][category] += 1
+                    if len(minutes_alias_sample_ids[alias]) < 120:
+                        minutes_alias_sample_ids[alias].append(identity)
                     delta = lineage["gap_from_source_end_days"]
                     band = (
                         "NEGATIVE" if delta is not None and delta < 0
@@ -1391,6 +1402,17 @@ def compare_legacy_source_rows(
             "signal_pattern_counts": dict(sorted(lifecycle_signal_patterns.items())),
             "signal_pattern_samples": dict(sorted(lifecycle_pattern_examples.items())),
             "unexplained_scalar_period_review": {
+                "minutes_date_alias_evidence": {
+                    "counts": dict(sorted(source_minutes_alias_counts.items())),
+                    "chronology_by_alias": {
+                        key: dict(sorted(value.items()))
+                        for key, value in sorted(minutes_alias_earlier_later.items())
+                    },
+                    "legacy_ids": dict(sorted(minutes_alias_sample_ids.items())),
+                    "source_field_mapping_proven": False,
+                    "same_day_does_not_prove_assignment": True,
+                    "historical_writes_authorized": 0,
+                },
                 "other_owner_date_match_counts": dict(sorted(unexplained_lineage_match_counts.items())),
                 "gap_from_source_end_bands": dict(sorted(unexplained_gap_bands.items())),
                 "calendar_pattern_counts": dict(sorted(unexplained_lineage_pattern_counts.items())),
@@ -1598,7 +1620,7 @@ def inspect_cohort(*, runtime_env_path: str, source_path: str) -> dict[str, Any]
             ]
             connection.rollback()
             return {
-                "schema": "GXP_LEGACY_V1_COHORT_DB_ONLY_AUDIT_V21",
+                "schema": "GXP_LEGACY_V1_COHORT_DB_ONLY_AUDIT_V22",
                 "database": REHEARSAL_DB,
                 "revision": revision,
                 "source_sha256": sha256(data).hexdigest(),

@@ -374,6 +374,7 @@ def reconciliation_preflight_guard(
 
 def summarize_reconciliation_preflight(
     proposals: list[dict[str, Any]],
+    verification_rows: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """Hash all proposed field transitions without emitting mass personal data."""
     from collections import Counter, defaultdict
@@ -383,17 +384,55 @@ def summarize_reconciliation_preflight(
     witnesses: dict[str, list[dict[str, Any]]] = defaultdict(list)
     seen: set[tuple[str, int]] = set()
     canonical = sorted(proposals, key=lambda item: (item["group"], item["legacy_inspection_id"]))
+    independent: dict[int, dict[str, Any]] = {}
+    duplicated: set[int] = set()
+    if verification_rows is not None:
+        for item in verification_rows:
+            identity = item["legacy_inspection_id"]
+            if identity in independent:
+                duplicated.add(identity)
+            independent[identity] = item
     for proposal in canonical:
         identity = (proposal["group"], proposal["legacy_inspection_id"])
         if identity in seen:
             raise ValueError("BLOCKED_DUPLICATE_PREFLIGHT_PROPOSAL")
         seen.add(identity)
-        current = {
-            field: proposal.get(field)
-            for field in ("case_id", "owner_id", "legacy_inspection_id", "site_legacy_id", "owner_updated_at")
-        }
-        current.update(proposal["before"])
-        classification = reconciliation_preflight_guard(proposal, current)
+        if verification_rows is None:
+            # Unit-only self-consistency: do not call it a DB stale-data gate.
+            current = {
+                field: proposal.get(field)
+                for field in ("case_id", "owner_id", "legacy_inspection_id",
+                              "site_legacy_id", "owner_updated_at")
+            }
+            current.update(proposal["before"])
+            classification = reconciliation_preflight_guard(proposal, current)
+            if classification == "PREFLIGHT_CONSISTENT_NOT_AUTHORIZED":
+                classification = "SELF_CONSISTENT_NOT_INDEPENDENT"
+        elif proposal["legacy_inspection_id"] in duplicated:
+            classification = "BLOCKED_INDEPENDENT_TARGET_AMBIGUOUS"
+        elif proposal["legacy_inspection_id"] not in independent:
+            classification = "BLOCKED_INDEPENDENT_TARGET_DISAPPEARED"
+        else:
+            fresh = independent[proposal["legacy_inspection_id"]]
+            owner_prefix = {
+                "case_assessment": "assessment",
+                "inspection_outcome": "outcome",
+                "inspection_plan": "inspection_plan",
+            }[proposal["owner"]]
+            current = {
+                "case_id": str(fresh["case_id"]) if fresh.get("case_id") else None,
+                "owner_id": str(fresh[f"{owner_prefix}_id"]) if fresh.get(f"{owner_prefix}_id") else None,
+                "owner_updated_at": fresh.get(f"{owner_prefix}_updated_at"),
+                "legacy_inspection_id": fresh["legacy_inspection_id"],
+                "site_legacy_id": fresh["legacy_site_id"],
+            }
+            current.update({
+                field: (fresh.get(field)[:10] if field in {
+                    "inspected_on", "inspected_to_on", "decision_date"
+                } and fresh.get(field) is not None else fresh.get(field))
+                for field in proposal["before"]
+            })
+            classification = reconciliation_preflight_guard(proposal, current)
         groups[proposal["group"]][classification] += 1
         if len(witnesses[proposal["group"]]) < 3:
             witnesses[proposal["group"]].append({
@@ -408,6 +447,10 @@ def summarize_reconciliation_preflight(
         "proposal_sha256": sha256(encoded.encode("utf-8")).hexdigest(),
         "by_group": {name: dict(sorted(count.items())) for name, count in sorted(groups.items())},
         "bounded_witnesses": dict(sorted(witnesses.items())),
+        "verification_mode": (
+            "SECOND_INDEPENDENT_DB_SELECT" if verification_rows is not None
+            else "UNIT_SELF_CONSISTENCY_ONLY"
+        ),
         "source_approval": "NOT_APPROVED_FROZEN_V1",
         "transactional_writer_implemented": False,
         "rollback_writer_implemented": False,
@@ -415,7 +458,10 @@ def summarize_reconciliation_preflight(
     }
 
 
-def compare_legacy_source_rows(source_rows: list[dict[str, Any]], target_rows: list[dict[str, Any]]) -> dict[str, Any]:
+def compare_legacy_source_rows(
+    source_rows: list[dict[str, Any]], target_rows: list[dict[str, Any]],
+    *, verification_rows: list[dict[str, Any]] | None = None,
+) -> dict[str, Any]:
     """Pure, deterministic cohort comparison of persisted canonical owners.
 
     V1 legacy snapshot is a frozen historical source, not necessarily the
@@ -782,7 +828,9 @@ def compare_legacy_source_rows(source_rows: list[dict[str, Any]], target_rows: l
         "duplicate_target_ids": len(ambiguous_target),
         "source_id_missing": len(blocked_source),
         "affected_case_count": len(affected),
-        "read_only_preflight": summarize_reconciliation_preflight(preflight_proposals),
+        "read_only_preflight": summarize_reconciliation_preflight(
+            preflight_proposals, verification_rows=verification_rows,
+        ),
         "reconciliation_readonly_groups": {
             key: {"candidate_cases": len(value), "sample_legacy_ids": sorted(value)[:30],
                   "owner_identity_evidence_counts": dict(sorted(group_owner_status[key].items())),
@@ -857,7 +905,7 @@ def inspect_cohort(*, runtime_env_path: str, source_path: str) -> dict[str, Any]
             if revision != REQUIRED_REVISION:
                 raise ValueError("BLOCKED=ALEMBIC_REVISION_DRIFT")
             AUDIT_STAGE = "COHORT_QUERY"
-            rows = _rows(connection, """
+            cohort_query = """
                 SELECT c.legacy_inspection_id, s.legacy_site_id,
                        c.id AS case_id, c.updated_at AS case_updated_at,
                        aa.id AS assessment_id, aa.updated_at AS assessment_updated_at,
@@ -875,7 +923,8 @@ def inspect_cohort(*, runtime_env_path: str, source_path: str) -> dict[str, Any]
                 WHERE c.legacy_inspection_id IS NOT NULL
                 ORDER BY c.legacy_inspection_id, ip.id
                 LIMIT 20001
-            """, {})
+            """
+            rows = _rows(connection, cohort_query, {})
             if len(rows) >= 20001:
                 raise ValueError("BLOCKED=COHORT_ROW_LIMIT")
             AUDIT_STAGE = "FACILITY_WIDE_CANDIDATES_QUERY"
@@ -900,15 +949,25 @@ def inspect_cohort(*, runtime_env_path: str, source_path: str) -> dict[str, Any]
             """, {})
             if len(facility_wide_candidates) >= 20001:
                 raise ValueError("BLOCKED=FACILITY_WIDE_CANDIDATE_LIMIT")
+            # A second DB SELECT is required: never compare proposed
+            # before-values against the same proposal we just constructed.
+            # READ COMMITTED remains READ ONLY; this catches changes between
+            # observations but is not a transactional future-write guarantee.
+            AUDIT_STAGE = "COHORT_RECHECK"
+            fresh_rows = _rows(connection, cohort_query, {})
+            if len(fresh_rows) >= 20001:
+                raise ValueError("BLOCKED=COHORT_RECHECK_ROW_LIMIT")
             AUDIT_STAGE = "COHORT_COMPARE"
-            result = compare_legacy_source_rows(snapshot["db.ktra"], rows)
+            result = compare_legacy_source_rows(
+                snapshot["db.ktra"], rows, verification_rows=fresh_rows,
+            )
             spotlight = [
                 row for row in facility_wide_candidates
                 if row.get("legacy_gmp_site_code") in {"1.2", "1.3"}
             ]
             connection.rollback()
             return {
-                "schema": "GXP_LEGACY_V1_COHORT_DB_ONLY_AUDIT_V9",
+                "schema": "GXP_LEGACY_V1_COHORT_DB_ONLY_AUDIT_V10",
                 "database": REHEARSAL_DB,
                 "revision": revision,
                 "source_sha256": sha256(data).hexdigest(),

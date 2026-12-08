@@ -781,3 +781,40 @@ def test_v11_bundle_blocks_same_field_conflict_and_owner_version_drift():
         report["owner_bundle_writes_authorized"] == 0
         for report in (report, changed, missing)
     )
+
+
+def test_v12_bundle_gate_requires_all_independent_fields_and_rejects_partial_staleness():
+    from tools.audit_legacy_case_parity_readonly import compare_legacy_source_rows
+    source = [{"ID": "1455", "ID CƠ SỞ": "2", "Kết quả": "Đạt",
+               "Đ. giá": "A", "Ngày K.tra": "15-17/10/2025"}]
+    first = {
+        "legacy_inspection_id": 1455, "legacy_site_id": 2,
+        "case_id": "case1455", "assessment_id": "assessment1455",
+        "assessment_updated_at": "v1", "outcome_id": "outcome1455",
+        "outcome_updated_at": "v1", "assessment_result": None,
+        "outcome_result": "Đạt", "inspected_on": "2025-10-17",
+        "inspected_to_on": None,
+    }
+    def audit(fresh):
+        return compare_legacy_source_rows(
+            source, [first], verification_rows=[fresh],
+        )["read_only_preflight"]["owner_bundle_independent_guard"]
+    stable = audit(dict(first))
+    assert stable["counts"] == {
+        "OWNER_ALL_FIELDS_INDEPENDENTLY_CONSISTENT_NOT_AUTHORIZED": 2,
+    }
+    changed = audit({**first, "outcome_result": "A"})
+    assert changed["counts"] == {
+        "OWNER_ALL_FIELDS_INDEPENDENTLY_CONSISTENT_NOT_AUTHORIZED": 1,
+        "OWNER_BLOCKED_OR_UNVERIFIED": 1,
+    }
+    details, = changed["bounded_examples"]["OWNER_BLOCKED_OR_UNVERIFIED"]
+    assert details["owner"] == "inspection_outcome"
+    assert details["field_guard_results"] == [
+        "BLOCKED_BEFORE_VALUE_CHANGED", "PREFLIGHT_CONSISTENT_NOT_AUTHORIZED"
+    ]
+    assert changed["write_authorized"] is False
+    self_check = compare_legacy_source_rows(
+        source, [first],
+    )["read_only_preflight"]["owner_bundle_independent_guard"]
+    assert self_check["counts"] == {"OWNER_SELF_CHECK_ONLY_NOT_AUTHORIZED": 2}

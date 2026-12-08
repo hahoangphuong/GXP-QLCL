@@ -1151,3 +1151,18 @@ remain byte-for-byte identical in the successor and at least one new
 review must be added; dropping or rewriting earlier conclusions fails closed.
 The operator's own evidence files must be reviewed separately; the tool
 cannot attest their physical validity. No DB writes or migration authority.
+
+
+### V43 — offline campaign-level human review progress and cross-batch ownership
+`tools/manage_legacy_period_review_campaign.py` creates an initial
+private campaign manifest and appends successor manifests of pinned
+V39 batch/V41 register pairs. Each successor is exclusive, preserves the
+previous campaign hash and requires proof of an additional batch, or V42
+proof that a register for an existing window gained at least one immutable
+human conclusion. Each registered window is verified against the 26-window
+V40 schedule, the full V34 evidence report, and the V38 frozen Case queue.
+The independent validator rejects duplicate windows, duplicate legacy IDs,
+Case IDs, or Outcome IDs across batches, altered source hashes and untrusted
+registers. Progress receipts contain only batch and review counts; no Case
+IDs, dates or individual reviewer conclusions. Neither register progress
+nor source-supported conclusions authorize restoration or migration.

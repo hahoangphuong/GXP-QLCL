@@ -658,6 +658,9 @@ def compare_legacy_source_rows(
             if key in fresh_by_id:
                 duplicate_fresh.add(key)
             fresh_by_id[key] = row
+    lifecycle_guard_counts: Counter[str] = Counter()
+    lifecycle_guard_examples: dict[str, list[int]] = defaultdict(list)
+    lifecycle_context_counts: Counter[str] = Counter()
     source_by_id: dict[int, dict[str, Any]] = {}
     blocked_source: list[dict[str, Any]] = []
     # This audit is executed from a pinned PR file against a deployed main
@@ -849,6 +852,36 @@ def compare_legacy_source_rows(
                         else None
                     ),
                 )
+            # Independent source parity is not evidence that regulatory
+            # lifecycle has remained untouched since initial import.
+            # Count each risk across the entire known-visit cohort.
+            lifecycle_signals = []
+            if actual.get("case_state") not in (None, "APPLICATION_RECEIVED"):
+                lifecycle_signals.append("NONINITIAL_CASE_STATE")
+            if int(actual.get("inspection_event_count") or 0) > 0:
+                lifecycle_signals.append("INSPECTION_EVENTS_PRESENT")
+            if int(actual.get("certificate_link_count") or 0) > 0:
+                lifecycle_signals.append("CERTIFICATE_LINKS_PRESENT")
+            if int(actual.get("inspection_decision_count") or 0) > 0:
+                lifecycle_signals.append("INSPECTION_DECISIONS_PRESENT")
+            if actual.get("outcome_final_evaluation") is not None:
+                lifecycle_signals.append("FINAL_EVALUATION_PRESENT")
+            if actual.get("outcome_minutes_recorded_on") is not None:
+                lifecycle_signals.append("MINUTES_RECORDED")
+            if not lifecycle_signals:
+                lifecycle_signals.append("NO_CHECKED_LIFECYCLE_SIGNAL")
+            for signal in lifecycle_signals:
+                lifecycle_context_counts[signal] += 1
+            # A negative signal count cannot establish absence of operator
+            # edits in other owners; source approval is still mandatory.
+            lifecycle_guard = (
+                "REQUIRES_INDEPENDENT_LIFECYCLE_REVIEW"
+                if lifecycle_signals != ["NO_CHECKED_LIFECYCLE_SIGNAL"]
+                else "NO_FLAGGED_SIGNALS_STILL_NOT_AUTHORIZED"
+            )
+            lifecycle_guard_counts[lifecycle_guard] += 1
+            if len(lifecycle_guard_examples[lifecycle_guard]) < 25:
+                lifecycle_guard_examples[lifecycle_guard].append(identity)
             visit_admission_counts[admission] += 1
             visit_admission_expected_segment_counts[admission] += len(expected_segments)
             if len(visit_admission_case_samples[admission]) < 30:
@@ -1129,6 +1162,14 @@ def compare_legacy_source_rows(
         "source_field_presence": {
             key: dict(sorted(value.items())) for key, value in sorted(source_field_presence.items())
         },
+        "lifecycle_provenance_risk": {
+            "guard_counts": dict(sorted(lifecycle_guard_counts.items())),
+            "signal_counts": dict(sorted(lifecycle_context_counts.items())),
+            "bounded_legacy_ids": dict(sorted(lifecycle_guard_examples.items())),
+            "scanned_signals_only": True,
+            "absence_of_signals_proves_unchanged": False,
+            "historical_writes_authorized": 0,
+        },
         "source_visit_restore_preview": {
             "status_counts": dict(sorted(visit_admission_counts.items())),
             "expected_segment_counts_by_status": dict(sorted(
@@ -1205,6 +1246,16 @@ def inspect_cohort(*, runtime_env_path: str, source_path: str) -> dict[str, Any]
                        aa.assessor_name, aa.assessment_result,
                        o.outcome_result, o.inspected_on, o.inspected_to_on,
                        o.inspection_period_state,
+                       CAST(c.state AS text) AS case_state,
+                       o.final_evaluation AS outcome_final_evaluation,
+                       o.minutes_recorded_on AS outcome_minutes_recorded_on,
+                       (SELECT count(*) FROM inspection_event AS ev
+                        WHERE ev.case_id = c.id) AS inspection_event_count,
+                       (SELECT count(*) FROM inspection_decision AS dec
+                        JOIN inspection_plan AS plan ON plan.id = dec.inspection_plan_id
+                        WHERE plan.case_id = c.id) AS inspection_decision_count,
+                       (SELECT count(*) FROM certificate AS cert
+                        WHERE cert.site_id = c.site_id) AS certificate_link_count,
                        ip.id AS inspection_plan_id,
                        ip.updated_at AS inspection_plan_updated_at,
                        ip.decision_reference, ip.decision_date
@@ -1293,7 +1344,7 @@ def inspect_cohort(*, runtime_env_path: str, source_path: str) -> dict[str, Any]
             ]
             connection.rollback()
             return {
-                "schema": "GXP_LEGACY_V1_COHORT_DB_ONLY_AUDIT_V15",
+                "schema": "GXP_LEGACY_V1_COHORT_DB_ONLY_AUDIT_V16",
                 "database": REHEARSAL_DB,
                 "revision": revision,
                 "source_sha256": sha256(data).hexdigest(),

@@ -644,6 +644,42 @@ def classify_unexplained_period_mismatch(
     return "PARTIALLY_OVERLAPPING_RANGE"
 
 
+def classify_unexplained_date_lineage(
+    *, actual_start: str | None, source_start: str, source_end: str,
+    candidate_dates: dict[str, Any],
+) -> dict[str, Any]:
+    """Conservative comparisons to other named DB dates; never infer cause."""
+    from datetime import date
+
+    if actual_start is None:
+        return {
+            "exact_other_owner_matches": [],
+            "gap_from_source_end_days": None,
+            "same_month_day_as_source_start": False,
+            "same_month_day_as_source_end": False,
+            "review_required": True,
+        }
+    date_pairs = []
+    for field, raw in sorted(candidate_dates.items()):
+        if raw is None:
+            continue
+        token = str(raw)[:10]
+        try:
+            date.fromisoformat(token)
+        except ValueError:
+            continue
+        if token == actual_start:
+            date_pairs.append(field)
+    delta = (date.fromisoformat(actual_start) - date.fromisoformat(source_end)).days
+    return {
+        "exact_other_owner_matches": date_pairs,
+        "gap_from_source_end_days": delta,
+        "same_month_day_as_source_start": actual_start[5:] == source_start[5:],
+        "same_month_day_as_source_end": actual_start[5:] == source_end[5:],
+        "review_required": True,
+    }
+
+
 def compare_legacy_source_rows(
     source_rows: list[dict[str, Any]], target_rows: list[dict[str, Any]],
     *, verification_rows: list[dict[str, Any]] | None = None,
@@ -705,6 +741,10 @@ def compare_legacy_source_rows(
     unexplained_categories: Counter[str] = Counter()
     unexplained_category_ids: dict[str, list[int]] = defaultdict(list)
     unexplained_review_witnesses: list[dict[str, Any]] = []
+    unexplained_lineage_match_counts: Counter[str] = Counter()
+    unexplained_lineage_pattern_counts: Counter[str] = Counter()
+    unexplained_gap_bands: Counter[str] = Counter()
+    unexplained_lineage_sample_ids: dict[str, list[int]] = defaultdict(list)
     lifecycle_freshness_counts: Counter[str] = Counter()
     lifecycle_freshness_samples: dict[str, list[int]] = defaultdict(list)
     source_by_id: dict[int, dict[str, Any]] = {}
@@ -998,6 +1038,37 @@ def compare_legacy_source_rows(
                         expected_start, expected_end, start, end,
                     )
                     unexplained_categories[category] += 1
+                    lineage = classify_unexplained_date_lineage(
+                        actual_start=start, source_start=expected_start,
+                        source_end=expected_end, candidate_dates={
+                            "minutes_recorded_on": actual.get("outcome_minutes_recorded_on"),
+                            "inspection_decision_date": actual.get("decision_date"),
+                            "assessment_date": actual.get("assessed_on"),
+                            "application_submitted_on": actual.get("submitted_on"),
+                        },
+                    )
+                    if lineage["exact_other_owner_matches"]:
+                        pattern = "+".join(lineage["exact_other_owner_matches"])
+                        unexplained_lineage_match_counts[pattern] += 1
+                    else:
+                        pattern = "NO_EXACT_OTHER_FIELD_DATE_MATCH"
+                        unexplained_lineage_match_counts[pattern] += 1
+                    delta = lineage["gap_from_source_end_days"]
+                    band = (
+                        "NEGATIVE" if delta is not None and delta < 0
+                        else "0_7_DAYS" if delta is not None and delta <= 7
+                        else "8_30_DAYS" if delta is not None and delta <= 30
+                        else "31_90_DAYS" if delta is not None and delta <= 90
+                        else "91_365_DAYS" if delta is not None and delta <= 365
+                        else "OVER_365_DAYS" if delta is not None else "UNKNOWN"
+                    )
+                    unexplained_gap_bands[band] += 1
+                    if lineage["same_month_day_as_source_start"]:
+                        unexplained_lineage_pattern_counts["SAME_MONTH_DAY_AS_SOURCE_START"] += 1
+                    if lineage["same_month_day_as_source_end"]:
+                        unexplained_lineage_pattern_counts["SAME_MONTH_DAY_AS_SOURCE_END"] += 1
+                    if len(unexplained_lineage_sample_ids[pattern]) < 120:
+                        unexplained_lineage_sample_ids[pattern].append(identity)
                     if len(unexplained_category_ids[category]) < 120:
                         unexplained_category_ids[category].append(identity)
                     if len(unexplained_review_witnesses) < 30:
@@ -1006,6 +1077,8 @@ def compare_legacy_source_rows(
                             "source_dates": [expected_start, expected_end],
                             "persisted_dates": [start, end],
                             "review_reason": category,
+                            "other_field_date_matches": lineage["exact_other_owner_matches"],
+                            "gap_from_source_end_days": lineage["gap_from_source_end_days"],
                             "write_authorized": False,
                         })
                 shape = stratum + ":" + shape
@@ -1318,6 +1391,11 @@ def compare_legacy_source_rows(
             "signal_pattern_counts": dict(sorted(lifecycle_signal_patterns.items())),
             "signal_pattern_samples": dict(sorted(lifecycle_pattern_examples.items())),
             "unexplained_scalar_period_review": {
+                "other_owner_date_match_counts": dict(sorted(unexplained_lineage_match_counts.items())),
+                "gap_from_source_end_bands": dict(sorted(unexplained_gap_bands.items())),
+                "calendar_pattern_counts": dict(sorted(unexplained_lineage_pattern_counts.items())),
+                "other_owner_match_sample_ids": dict(sorted(unexplained_lineage_sample_ids.items())),
+                "date_matches_do_not_prove_causation": True,
                 "category_counts": dict(sorted(unexplained_categories.items())),
                 "category_legacy_ids": dict(sorted(unexplained_category_ids.items())),
                 "bounded_witnesses": unexplained_review_witnesses,
@@ -1520,7 +1598,7 @@ def inspect_cohort(*, runtime_env_path: str, source_path: str) -> dict[str, Any]
             ]
             connection.rollback()
             return {
-                "schema": "GXP_LEGACY_V1_COHORT_DB_ONLY_AUDIT_V20",
+                "schema": "GXP_LEGACY_V1_COHORT_DB_ONLY_AUDIT_V21",
                 "database": REHEARSAL_DB,
                 "revision": revision,
                 "source_sha256": sha256(data).hexdigest(),

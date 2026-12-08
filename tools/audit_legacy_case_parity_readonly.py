@@ -860,8 +860,8 @@ def compare_legacy_source_rows(
                 lifecycle_signals.append("NONINITIAL_CASE_STATE")
             if int(actual.get("inspection_event_count") or 0) > 0:
                 lifecycle_signals.append("INSPECTION_EVENTS_PRESENT")
-            if int(actual.get("certificate_link_count") or 0) > 0:
-                lifecycle_signals.append("CERTIFICATE_LINKS_PRESENT")
+            if int(actual.get("site_certificate_context_count") or 0) > 0:
+                lifecycle_signals.append("SITE_CERTIFICATE_CONTEXT_NOT_CASE_LINK")
             if int(actual.get("inspection_decision_count") or 0) > 0:
                 lifecycle_signals.append("INSPECTION_DECISIONS_PRESENT")
             if actual.get("outcome_final_evaluation") is not None:
@@ -1255,7 +1255,7 @@ def inspect_cohort(*, runtime_env_path: str, source_path: str) -> dict[str, Any]
                         JOIN inspection_plan AS plan ON plan.id = dec.inspection_plan_id
                         WHERE plan.case_id = c.id) AS inspection_decision_count,
                        (SELECT count(*) FROM certificate AS cert
-                        WHERE cert.site_id = c.site_id) AS certificate_link_count,
+                        WHERE cert.site_id = c.site_id) AS site_certificate_context_count,
                        ip.id AS inspection_plan_id,
                        ip.updated_at AS inspection_plan_updated_at,
                        ip.decision_reference, ip.decision_date

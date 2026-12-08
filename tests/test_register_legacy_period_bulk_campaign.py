@@ -1,4 +1,5 @@
 """V48 synthetic bulk registration with pinned V45 head; no database."""
+from concurrent.futures import ThreadPoolExecutor
 from copy import deepcopy
 from hashlib import sha256
 import json
@@ -169,3 +170,20 @@ def test_v48_failure_before_final_pointer_does_not_claim_success(tmp_path, monke
     with pytest.raises(OSError, match="simulated fsync failure"):
         _run(tmp_path, source, queue, gsha, csha, publish=True)
     assert (tmp_path / HEAD_NAME).read_bytes() == before
+
+
+def test_v48_concurrent_bulk_publish_has_only_one_winner(tmp_path):
+    source, queue, chain, gsha, csha = _setup(tmp_path)
+    def attempt(_):
+        try:
+            result = _run(tmp_path, source, queue, gsha, csha, publish=True)
+            assert result["head_published"] is True
+            return "PUBLISHED"
+        except ValueError as exc:
+            assert "V48_STALE_CURRENT_HEAD" in str(exc)
+            return "STALE"
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        results = list(pool.map(attempt, range(2)))
+    assert sorted(results) == ["PUBLISHED", "STALE"]
+    head = json.loads((tmp_path / HEAD_NAME).read_bytes())
+    assert head["campaign_filename"].startswith("v48-campaign-")

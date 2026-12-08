@@ -2280,3 +2280,64 @@ def test_v29_minutes_parser_rejects_ambiguous_and_partial_expressions(raw):
     from backend.app.domain.inspection_minutes_source import parse_source_minutes
 
     assert parse_source_minutes(raw) == []
+
+
+def test_v30_repeatable_minutes_reset_reimport_has_no_orphan_children():
+    from backend.app.db.models.phase1 import InspectionMinutesRecord
+    snapshot = sample_snapshot()
+    snapshot["db.ktra"][0]["B. bản"] = "21-06-2019; 15/02/2020"
+    engine = create_engine("sqlite:///:memory:", future=True)
+    with Session(engine) as session:
+        import_snapshot(session, snapshot)
+        session.commit()
+        first_outcome = session.scalars(select(InspectionOutcome)).one()
+        first_id = first_outcome.id
+        assert session.scalar(select(func.count()).select_from(InspectionMinutesRecord)) == 2
+        assert session.scalar(select(func.count()).select_from(InspectionPeriodSegment)) == 1
+
+        import_snapshot(session, snapshot)
+        session.commit()
+        current_outcome = session.scalars(select(InspectionOutcome)).one()
+        assert current_outcome.id != first_id
+        assert session.scalar(select(func.count()).select_from(InspectionMinutesRecord)) == 2
+        assert session.scalar(select(func.count()).select_from(InspectionPeriodSegment)) == 1
+
+
+def test_v30_historical_outcome_scalar_change_fails_without_backfill():
+    from datetime import date
+    from backend.app.db.models.phase1 import InspectionMinutesRecord
+    snapshot = sample_snapshot()
+    engine = create_engine("sqlite:///:memory:", future=True)
+    options = ImportExecutionOptions(
+        ensure_schema=False, reset_existing_data=False,
+        allow_existing_records=True, persist_audit_event=False,
+    )
+    with Session(engine) as session:
+        import_snapshot(session, snapshot)
+        session.commit()
+        outcome = session.scalars(select(InspectionOutcome)).one()
+        outcome.minutes_recorded_on = date(2016, 8, 28)
+        session.commit()
+        with pytest.raises(ImportCollisionError, match="minutes_recorded_on"):
+            import_snapshot(session, snapshot, options=options)
+        session.rollback()
+        assert session.scalars(select(InspectionOutcome)).one().minutes_recorded_on == date(2016, 8, 28)
+        assert session.scalar(select(func.count()).select_from(InspectionMinutesRecord)) == 1
+
+
+@pytest.mark.parametrize("source_minutes,expected_count", [
+    ("21-06-2019; 15/02/2020", 2),
+    ("09-12-2021 & 03/4/2024", 2),
+    ("15-10-2022 và 02/8/2023", 2),
+    ("03-11-2022 & 19/8/2024", 2),
+    ("18-11-2022; 22-6/2023", 2),
+    ("22-08-2023 & 15/08/2024", 2),
+    ("Nguyễn Đức Toàn", 0),
+    ("Nguyễn Thị Lan Hương", 0),
+    ("Lê Thị Quỳnh Nga", 0),
+])
+def test_v30_complex_source_evidence_never_collapses_occurrences(source_minutes, expected_count):
+    from backend.app.domain.inspection_minutes_source import parse_source_minutes
+    items = parse_source_minutes(source_minutes)
+    assert len(items) == expected_count
+    assert [i["ordinal"] for i in items] == list(range(1, expected_count + 1))

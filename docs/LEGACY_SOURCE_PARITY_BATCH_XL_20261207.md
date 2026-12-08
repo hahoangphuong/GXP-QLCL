@@ -976,3 +976,12 @@ snapshot classification (1150 singleton, 6 repeatable, 3 raw-only,
 384 absent, totaling 1543). A pre-existing outcome never gains source visit
 segments or minutes children merely because the original snapshot is replayed.
 Those are separate, not-yet-authorized historical correction operations.
+
+
+### V30 — replay fault containment and source-complexity regression
+
+Extend the prospective importer safety suite to prove that repeated reset imports
+replace (rather than orphan) minutes and period child records, and pre-existing
+outcome scalar drift is detected without a historical write. All six multi-date
+B. bản examples plus three name-only raw cells are explicit positive/negative
+fixtures. This does not authorize production import or historical reconciliation.

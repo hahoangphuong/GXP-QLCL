@@ -568,6 +568,7 @@ def summarize_reconciliation_preflight(
 def compare_legacy_source_rows(
     source_rows: list[dict[str, Any]], target_rows: list[dict[str, Any]],
     *, verification_rows: list[dict[str, Any]] | None = None,
+    segment_rows: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """Pure, deterministic cohort comparison of persisted canonical owners.
 
@@ -581,6 +582,13 @@ def compare_legacy_source_rows(
         InspectionPeriodSourceState, parse_legacy_inspection_periods,
     )
 
+    segments_by_owner: dict[str, list[dict[str, Any]]] = {}
+    if segment_rows is not None:
+        for segment in segment_rows:
+            owner_id = str(segment["inspection_outcome_id"])
+            segments_by_owner.setdefault(owner_id, []).append(segment)
+    segment_state_counts: Counter[str] = Counter()
+    segment_state_examples: dict[str, list[int]] = defaultdict(list)
     source_by_id: dict[int, dict[str, Any]] = {}
     blocked_source: list[dict[str, Any]] = []
     # This audit is executed from a pinned PR file against a deployed main
@@ -737,6 +745,27 @@ def compare_legacy_source_rows(
         period_end = source_period.segments[0].ended_on.isoformat() if period_supported and len(source_period.segments) == 1 else None
         period_supported = period_supported and len(source_period.segments) <= 1
         if period_supported and source_period.segments:
+            owner_id = actual.get("outcome_id")
+            segment_list = segments_by_owner.get(str(owner_id), [])
+            if segment_rows is None:
+                seg_status = "SEGMENTS_NOT_QUERIED"
+            elif owner_id is None:
+                seg_status = "NO_INSPECTION_OUTCOME_OWNER"
+            elif not segment_list:
+                seg_status = "NO_PERSISTED_SEGMENTS"
+            elif len(segment_list) != 1:
+                seg_status = "MULTIPLE_PERSISTED_SEGMENTS"
+            elif (
+                segment_list[0]["ordinal"] == 1
+                and str(segment_list[0]["started_on"])[:10] == period_start
+                and str(segment_list[0]["ended_on"])[:10] == period_end
+            ):
+                seg_status = "EXACT_SINGLE_SEGMENT_MATCH"
+            else:
+                seg_status = "SINGLE_SEGMENT_CONFLICT"
+            segment_state_counts[seg_status] += 1
+            if len(segment_state_examples[seg_status]) < 30:
+                segment_state_examples[seg_status].append(identity)
             raw_start = actual.get("inspected_on")
             raw_end = actual.get("inspected_to_on")
             persisted_start = raw_start[:10] if raw_start is not None else None
@@ -969,6 +998,13 @@ def compare_legacy_source_rows(
         "source_field_presence": {
             key: dict(sorted(value.items())) for key, value in sorted(source_field_presence.items())
         },
+        "persisted_period_segment_evidence": {
+            "verification_mode": ("READ_ONLY_PERSISTED_SEGMENT_QUERY" if segment_rows is not None
+                                  else "SEGMENTS_NOT_QUERIED"),
+            "counts": dict(sorted(segment_state_counts.items())),
+            "sample_legacy_ids": dict(sorted(segment_state_examples.items())),
+            "historical_writes_authorized": 0,
+        },
         "inspection_period_source_shapes": dict(sorted(period_shape_counts.items())),
         "inspection_period_projection_shapes": dict(sorted(period_correction_shapes.items())),
         "inspection_period_projection_sample_legacy_ids": {
@@ -1066,9 +1102,23 @@ def inspect_cohort(*, runtime_env_path: str, source_path: str) -> dict[str, Any]
             fresh_rows = _rows(connection, cohort_query, {})
             if len(fresh_rows) >= 20001:
                 raise ValueError("BLOCKED=COHORT_RECHECK_ROW_LIMIT")
+            AUDIT_STAGE = "PERIOD_SEGMENT_QUERY"
+            persisted_segments = _rows(connection, """
+                SELECT seg.inspection_outcome_id, seg.ordinal,
+                       seg.started_on, seg.ended_on
+                FROM inspection_period_segment AS seg
+                JOIN inspection_outcome AS o ON o.id = seg.inspection_outcome_id
+                JOIN "case" AS c ON c.id = o.case_id
+                WHERE c.legacy_inspection_id IS NOT NULL
+                ORDER BY seg.inspection_outcome_id, seg.ordinal
+                LIMIT 20001
+            """, {})
+            if len(persisted_segments) >= 20001:
+                raise ValueError("BLOCKED=SEGMENT_QUERY_ROW_LIMIT")
             AUDIT_STAGE = "COHORT_COMPARE"
             result = compare_legacy_source_rows(
                 snapshot["db.ktra"], rows, verification_rows=fresh_rows,
+                segment_rows=persisted_segments,
             )
             spotlight = [
                 row for row in facility_wide_candidates
@@ -1076,7 +1126,7 @@ def inspect_cohort(*, runtime_env_path: str, source_path: str) -> dict[str, Any]
             ]
             connection.rollback()
             return {
-                "schema": "GXP_LEGACY_V1_COHORT_DB_ONLY_AUDIT_V12",
+                "schema": "GXP_LEGACY_V1_COHORT_DB_ONLY_AUDIT_V13",
                 "database": REHEARSAL_DB,
                 "revision": revision,
                 "source_sha256": sha256(data).hexdigest(),

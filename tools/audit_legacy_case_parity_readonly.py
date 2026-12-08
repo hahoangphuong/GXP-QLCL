@@ -804,6 +804,10 @@ def compare_legacy_source_rows(
     early_minutes_subclasses: Counter[str] = Counter()
     early_minutes_subclass_ids: dict[str, list[int]] = defaultdict(list)
     early_minutes_by_visit_count: dict[str, Counter[str]] = defaultdict(Counter)
+    source_minutes_comparison_counts: Counter[str] = Counter()
+    source_minutes_comparison_ids: dict[str, list[int]] = defaultdict(list)
+    source_minutes_to_inspected_start_counts: Counter[str] = Counter()
+    source_minutes_to_inspected_start_ids: dict[str, list[int]] = defaultdict(list)
     minutes_chronology_by_scalar_shape: dict[str, Counter[str]] = defaultdict(Counter)
     source_minutes_alias_counts: Counter[str] = Counter()
     minutes_alias_sample_ids: dict[str, list[int]] = defaultdict(list)
@@ -825,6 +829,7 @@ def compare_legacy_source_rows(
         "assessment_result": "Kết quả",
         "outcome_result": "Đ. giá",
         "inspected_at": "Ngày K.tra",
+        "minutes_recorded_raw": "B. bản",
         "decision_reference": "Q. định",
     }
     for raw in source_rows:
@@ -969,6 +974,56 @@ def compare_legacy_source_rows(
                 (int(item["ordinal"]), str(item["started_on"])[:10], str(item["ended_on"])[:10])
                 for item in persisted
             ]
+            # Frozen V1 B. bản is a separate source column. Never
+            # interpret a multi-date expression or text as a single minutes
+            # date, and never derive it from Ngày K.tra.
+            raw_source_minutes = str(source.get("minutes_recorded_raw") or "").strip()
+            parsed_source_minutes = parse_dt(raw_source_minutes)
+            source_minutes_date = (
+                parsed_source_minutes.date().isoformat()
+                if parsed_source_minutes is not None else None
+            )
+            persisted_minutes_raw = actual.get("outcome_minutes_recorded_on")
+            persisted_minutes_date = (
+                str(persisted_minutes_raw)[:10]
+                if persisted_minutes_raw is not None else None
+            )
+            if source_minutes_date is not None:
+                if persisted_minutes_date == source_minutes_date:
+                    source_minutes_comparison = "EXACT_SOURCE_MINUTES_MATCH"
+                elif persisted_minutes_date is None:
+                    source_minutes_comparison = "SOURCE_MINUTES_KNOWN_TARGET_MISSING"
+                else:
+                    source_minutes_comparison = "SOURCE_MINUTES_DIFFER_TARGET_REVIEW"
+            elif raw_source_minutes in ("", "-", "\\"):
+                source_minutes_comparison = (
+                    "SOURCE_MINUTES_EMPTY_TARGET_EMPTY"
+                    if persisted_minutes_date is None
+                    else "SOURCE_MINUTES_EMPTY_TARGET_PRESENT_REVIEW"
+                )
+            else:
+                source_minutes_comparison = "SOURCE_MINUTES_COMPLEX_OR_UNPARSEABLE_REVIEW"
+            source_minutes_comparison_counts[source_minutes_comparison] += 1
+            if len(source_minutes_comparison_ids[source_minutes_comparison]) < 50:
+                source_minutes_comparison_ids[source_minutes_comparison].append(identity)
+
+            if source_minutes_date is not None:
+                persisted_inspected_raw = actual.get("inspected_on")
+                persisted_inspected = (
+                    str(persisted_inspected_raw)[:10]
+                    if persisted_inspected_raw is not None else None
+                )
+                if persisted_inspected == source_minutes_date:
+                    if source_minutes_date == persisted_minutes_date:
+                        triple = "TARGET_INSPECTED_EQUALS_BOTH_SOURCE_AND_TARGET_MINUTES"
+                    else:
+                        triple = "TARGET_INSPECTED_EQUALS_SOURCE_MINUTES_ONLY"
+                else:
+                    triple = "TARGET_INSPECTED_DIFFERS_FROM_SOURCE_MINUTES"
+                source_minutes_to_inspected_start_counts[triple] += 1
+                if len(source_minutes_to_inspected_start_ids[triple]) < 50:
+                    source_minutes_to_inspected_start_ids[triple].append(identity)
+
             minutes_status, minutes_lag = classify_minutes_chronology(
                 expected_segments, actual.get("outcome_minutes_recorded_on"),
             )
@@ -1491,6 +1546,21 @@ def compare_legacy_source_rows(
         "source_field_presence": {
             key: dict(sorted(value.items())) for key, value in sorted(source_field_presence.items())
         },
+        "independent_source_minutes_lineage": {
+            "source_column": "db.ktra.B. bản",
+            "source_inspection_column": "db.ktra.Ngày K.tra",
+            "minutes_source_target_counts": dict(sorted(source_minutes_comparison_counts.items())),
+            "minutes_source_target_ids": dict(sorted(source_minutes_comparison_ids.items())),
+            "target_inspected_vs_source_minutes": dict(sorted(
+                source_minutes_to_inspected_start_counts.items()
+            )),
+            "target_inspected_vs_source_minutes_ids": dict(sorted(
+                source_minutes_to_inspected_start_ids.items()
+            )),
+            "complex_minutes_are_not_coerced_to_scalar": True,
+            "identical_dates_do_not_prove_historical_writer": True,
+            "historical_writes_authorized": 0,
+        },
         "independent_minutes_chronology": {
             "status_counts": dict(sorted(minutes_chronology_counts.items())),
             "by_source_visit_count": {
@@ -1755,7 +1825,7 @@ def inspect_cohort(*, runtime_env_path: str, source_path: str) -> dict[str, Any]
             ]
             connection.rollback()
             return {
-                "schema": "GXP_LEGACY_V1_COHORT_DB_ONLY_AUDIT_V25",
+                "schema": "GXP_LEGACY_V1_COHORT_DB_ONLY_AUDIT_V26",
                 "database": REHEARSAL_DB,
                 "revision": revision,
                 "source_sha256": sha256(data).hexdigest(),

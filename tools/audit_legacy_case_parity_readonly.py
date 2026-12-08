@@ -705,6 +705,31 @@ def classify_minutes_chronology(
     return "MINUTES_AFTER_LAST_SOURCE_VISIT", lag
 
 
+def classify_early_minutes_evidence(
+    source_segments: list[tuple[int, str, str]], minutes_raw: Any,
+) -> str:
+    """Narrow chronology review; earlier minutes are not proof of wrong data."""
+    from datetime import date
+
+    if not source_segments or minutes_raw is None:
+        return "NOT_APPLICABLE"
+    try:
+        minutes = date.fromisoformat(str(minutes_raw)[:10])
+        starts = [date.fromisoformat(segment[1]) for segment in source_segments]
+        ends = [date.fromisoformat(segment[2]) for segment in source_segments]
+    except (ValueError, TypeError):
+        return "NOT_APPLICABLE"
+    if minutes >= max(ends):
+        return "NOT_EARLIER_THAN_LAST_VISIT"
+    if minutes < min(starts):
+        return "MINUTES_BEFORE_ALL_VISITS_REVIEW"
+    if any(start <= minutes <= end for start, end in zip(starts, ends)):
+        if len(source_segments) > 1 and minutes < max(starts):
+            return "MINUTES_WITHIN_PRIOR_VISIT_REVIEW"
+        return "MINUTES_DURING_SOURCE_VISIT_BEFORE_FINAL_DAY_REVIEW"
+    return "MINUTES_BETWEEN_SOURCE_VISITS_REVIEW"
+
+
 def compare_legacy_source_rows(
     source_rows: list[dict[str, Any]], target_rows: list[dict[str, Any]],
     *, verification_rows: list[dict[str, Any]] | None = None,
@@ -776,6 +801,9 @@ def compare_legacy_source_rows(
     minutes_chronology_ids: dict[str, list[int]] = defaultdict(list)
     minutes_chronology_by_visit_count: dict[str, Counter[str]] = defaultdict(Counter)
     minutes_chronology_lag_bands: Counter[str] = Counter()
+    early_minutes_subclasses: Counter[str] = Counter()
+    early_minutes_subclass_ids: dict[str, list[int]] = defaultdict(list)
+    early_minutes_by_visit_count: dict[str, Counter[str]] = defaultdict(Counter)
     minutes_chronology_by_scalar_shape: dict[str, Counter[str]] = defaultdict(Counter)
     source_minutes_alias_counts: Counter[str] = Counter()
     minutes_alias_sample_ids: dict[str, list[int]] = defaultdict(list)
@@ -945,6 +973,14 @@ def compare_legacy_source_rows(
                 expected_segments, actual.get("outcome_minutes_recorded_on"),
             )
             minutes_chronology_counts[minutes_status] += 1
+            if minutes_status == "MINUTES_BEFORE_LAST_SOURCE_VISIT_REVIEW":
+                early_class = classify_early_minutes_evidence(
+                    expected_segments, actual.get("outcome_minutes_recorded_on"),
+                )
+                early_minutes_subclasses[early_class] += 1
+                early_minutes_by_visit_count[str(len(expected_segments))][early_class] += 1
+                if len(early_minutes_subclass_ids[early_class]) < 30:
+                    early_minutes_subclass_ids[early_class].append(identity)
             minutes_chronology_by_visit_count[str(len(expected_segments))][minutes_status] += 1
             if len(minutes_chronology_ids[minutes_status]) < 50:
                 minutes_chronology_ids[minutes_status].append(identity)
@@ -1461,6 +1497,16 @@ def compare_legacy_source_rows(
                 k: dict(sorted(v.items()))
                 for k, v in sorted(minutes_chronology_by_visit_count.items())
             },
+            "early_minutes_evidence_review": {
+                "counts": dict(sorted(early_minutes_subclasses.items())),
+                "by_visit_count": {
+                    k: dict(sorted(v.items()))
+                    for k, v in sorted(early_minutes_by_visit_count.items())
+                },
+                "legacy_ids": dict(sorted(early_minutes_subclass_ids.items())),
+                "earlier_is_review_not_invalid": True,
+                "historical_writes_authorized": 0,
+            },
             "lag_bands": dict(sorted(minutes_chronology_lag_bands.items())),
             "by_single_visit_scalar_subtype": {
                 k: dict(sorted(v.items()))
@@ -1709,7 +1755,7 @@ def inspect_cohort(*, runtime_env_path: str, source_path: str) -> dict[str, Any]
             ]
             connection.rollback()
             return {
-                "schema": "GXP_LEGACY_V1_COHORT_DB_ONLY_AUDIT_V24",
+                "schema": "GXP_LEGACY_V1_COHORT_DB_ONLY_AUDIT_V25",
                 "database": REHEARSAL_DB,
                 "revision": revision,
                 "source_sha256": sha256(data).hexdigest(),

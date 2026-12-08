@@ -465,6 +465,7 @@ def summarize_reconciliation_preflight(
 
     groups: dict[str, Counter[str]] = defaultdict(Counter)
     witnesses: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    owner_gate: dict[tuple[int, str], set[str]] = defaultdict(set)
     seen: set[tuple[str, int]] = set()
     canonical = sorted(proposals, key=lambda item: (item["group"], item["legacy_inspection_id"]))
     independent: dict[int, dict[str, Any]] = {}
@@ -517,6 +518,7 @@ def summarize_reconciliation_preflight(
             })
             classification = reconciliation_preflight_guard(proposal, current)
         groups[proposal["group"]][classification] += 1
+        owner_gate[(proposal["legacy_inspection_id"], proposal["owner"])].add(classification)
         if len(witnesses[proposal["group"]]) < 3:
             witnesses[proposal["group"]].append({
                 "legacy_inspection_id": proposal["legacy_inspection_id"],
@@ -525,7 +527,28 @@ def summarize_reconciliation_preflight(
                 "before": proposal["before"], "after": proposal["after"],
             })
     encoded = json.dumps(canonical, ensure_ascii=False, sort_keys=True, separators=(",", ":"), default=str)
+    owner_gate_counts: Counter[str] = Counter()
+    owner_gate_examples: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    for (legacy_id, owner), states in sorted(owner_gate.items()):
+        if states == {"PREFLIGHT_CONSISTENT_NOT_AUTHORIZED"}:
+            state = "OWNER_ALL_FIELDS_INDEPENDENTLY_CONSISTENT_NOT_AUTHORIZED"
+        elif states == {"SELF_CONSISTENT_NOT_INDEPENDENT"}:
+            state = "OWNER_SELF_CHECK_ONLY_NOT_AUTHORIZED"
+        else:
+            state = "OWNER_BLOCKED_OR_UNVERIFIED"
+        owner_gate_counts[state] += 1
+        if len(owner_gate_examples[state]) < 5:
+            owner_gate_examples[state].append({
+                "legacy_inspection_id": legacy_id,
+                "owner": owner,
+                "field_guard_results": sorted(states),
+            })
     return {
+        "owner_bundle_independent_guard": {
+            "counts": dict(sorted(owner_gate_counts.items())),
+            "bounded_examples": dict(sorted(owner_gate_examples.items())),
+            "write_authorized": False,
+        },
         "owner_bundle_integrity": summarize_owner_bundle_conflicts(canonical),
         "proposal_count": len(canonical),
         "proposal_sha256": sha256(encoded.encode("utf-8")).hexdigest(),
@@ -1053,7 +1076,7 @@ def inspect_cohort(*, runtime_env_path: str, source_path: str) -> dict[str, Any]
             ]
             connection.rollback()
             return {
-                "schema": "GXP_LEGACY_V1_COHORT_DB_ONLY_AUDIT_V11",
+                "schema": "GXP_LEGACY_V1_COHORT_DB_ONLY_AUDIT_V12",
                 "database": REHEARSAL_DB,
                 "revision": revision,
                 "source_sha256": sha256(data).hexdigest(),

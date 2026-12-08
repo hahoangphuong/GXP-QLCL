@@ -300,6 +300,6 @@ def test_v44_transition_rejects_register_history_rewind():
     stale["batch_entries"][0]["register_filename"] = "register-0.json"
     stale["batch_entries"][0]["register_file_sha256"] = sha256(
         canonical_bytes(reg)).hexdigest()
-    with pytest.raises(ValueError, match="SUCCESSOR_NO_NEW_REVIEW"):
+    with pytest.raises(ValueError, match="SUCCESSOR_PRIOR_REVIEW_CHANGED"):
         verify_campaign_transition(src, queue, updated, stale, _loader(files),
                                    expected_cases=1, expected_segments=2)

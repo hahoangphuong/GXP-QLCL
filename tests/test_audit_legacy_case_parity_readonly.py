@@ -617,7 +617,7 @@ def test_v9_manifest_has_all_cases_and_fails_closed_on_missing_plan():
         "ASSESSMENT_MISSING_SOURCE_PRESENT", "OUTCOME_VALUE_DIFFERENT",
         "PERIOD_END_ONLY_LEGACY_PROJECTION",
     ):
-        assert first["by_group"][group] == {"PREFLIGHT_CONSISTENT_NOT_AUTHORIZED": 1}
+        assert first["by_group"][group] == {"SELF_CONSISTENT_NOT_INDEPENDENT": 1}
     assert first["transactional_writer_implemented"] is False
     assert first["rollback_writer_implemented"] is False
     assert first["historical_writes_authorized"] == 0
@@ -655,3 +655,73 @@ def test_v9_owner_freshness_timestamp_required_even_with_matching_values():
     assert reconciliation_preflight_guard(
         proposal, current
     ) == "BLOCKED_OWNER_VERSION_MISSING"
+
+
+def test_v10_independent_second_snapshot_detects_stale_case_owner_and_values():
+    from tools.audit_legacy_case_parity_readonly import compare_legacy_source_rows
+    source = [{
+        "ID": "1455", "ID CƠ SỞ": "2", "Kết quả": "Đạt",
+        "Đ. giá": "A", "Ngày K.tra": "15-17/10/2025",
+    }]
+    first = {
+        "legacy_inspection_id": 1455, "legacy_site_id": 2,
+        "case_id": "case1455", "assessment_id": "assessment1455",
+        "assessment_updated_at": "v1", "outcome_id": "outcome1455",
+        "outcome_updated_at": "v1",
+        "assessment_result": None, "outcome_result": "Đạt",
+        "inspected_on": "2025-10-17", "inspected_to_on": None,
+    }
+    def inspect(fresh):
+        return compare_legacy_source_rows(
+            source, [first], verification_rows=[fresh],
+        )["read_only_preflight"]
+    pass_report = inspect(dict(first))
+    assert pass_report["verification_mode"] == "SECOND_INDEPENDENT_DB_SELECT"
+    assert pass_report["by_group"]["ASSESSMENT_MISSING_SOURCE_PRESENT"] == {
+        "PREFLIGHT_CONSISTENT_NOT_AUTHORIZED": 1
+    }
+    changed = inspect({**first, "outcome_updated_at": "v2"})
+    assert changed["by_group"]["OUTCOME_VALUE_DIFFERENT"] == {
+        "BLOCKED_STALE_IDENTITY_OR_VERSION": 1
+    }
+    assert changed["by_group"]["PERIOD_END_ONLY_LEGACY_PROJECTION"] == {
+        "BLOCKED_STALE_IDENTITY_OR_VERSION": 1
+    }
+    assert changed["by_group"]["ASSESSMENT_MISSING_SOURCE_PRESENT"] == {
+        "PREFLIGHT_CONSISTENT_NOT_AUTHORIZED": 1
+    }
+    changed_value = inspect({**first, "assessment_result": "Đạt"})
+    assert changed_value["by_group"]["ASSESSMENT_MISSING_SOURCE_PRESENT"] == {
+        "BLOCKED_BEFORE_VALUE_CHANGED": 1
+    }
+    changed_identity = inspect({**first, "case_id": "other-case"})
+    assert changed_identity["by_group"]["ASSESSMENT_MISSING_SOURCE_PRESENT"] == {
+        "BLOCKED_STALE_IDENTITY_OR_VERSION": 1
+    }
+
+
+def test_v10_second_snapshot_blocks_missing_and_duplicated_targets():
+    from tools.audit_legacy_case_parity_readonly import compare_legacy_source_rows
+    src = [{"ID": "1", "ID CƠ SỞ": "2", "Kết quả": "Đạt"}]
+    row = {
+        "legacy_inspection_id": 1, "legacy_site_id": 2,
+        "case_id": "case1", "assessment_id": "assessment1",
+        "assessment_updated_at": "v1", "assessment_result": None,
+    }
+    disappeared = compare_legacy_source_rows(
+        src, [row], verification_rows=[],
+    )["read_only_preflight"]
+    assert disappeared["by_group"]["ASSESSMENT_MISSING_SOURCE_PRESENT"] == {
+        "BLOCKED_INDEPENDENT_TARGET_DISAPPEARED": 1
+    }
+    duplicated = compare_legacy_source_rows(
+        src, [row], verification_rows=[row, row],
+    )["read_only_preflight"]
+    assert duplicated["by_group"]["ASSESSMENT_MISSING_SOURCE_PRESENT"] == {
+        "BLOCKED_INDEPENDENT_TARGET_AMBIGUOUS": 1
+    }
+    self_only = compare_legacy_source_rows(src, [row])["read_only_preflight"]
+    assert self_only["verification_mode"] == "UNIT_SELF_CONSISTENCY_ONLY"
+    assert self_only["by_group"]["ASSESSMENT_MISSING_SOURCE_PRESENT"] == {
+        "SELF_CONSISTENT_NOT_INDEPENDENT": 1
+    }

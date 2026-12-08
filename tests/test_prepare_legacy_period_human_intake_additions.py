@@ -113,7 +113,10 @@ def test_v53_rejects_inserted_extra_case_and_unchanged_completed_header(tmp_path
     ctx[9]["cases"].append(deepcopy(ctx[9]["cases"][0]))
     with pytest.raises(ValueError, match="V53_COMPLETED_INTAKE_SCHEMA"):
         _convert(ctx)
-    ctx = list(_sample(tmp_path))
+    # Reuse the same synthetic head; _sample() initializes it exclusively.
+    # A second call with the same tmp_path would fail in fixture setup,
+    # not in the V53 header-drift guard under test.
+    ctx[9]["cases"].pop()
     ctx[9]["current_head_file_sha256"] = "0"*64
     with pytest.raises(ValueError, match="V53_COMPLETED_INTAKE_HEADER_DRIFT"):
         _convert(ctx)

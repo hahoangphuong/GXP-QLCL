@@ -602,3 +602,29 @@ and 120 other mismatches. These are counts of Cases, not approval to
 overwrite any scalar date. The frozen V1 source is not approved as
 current or legally authoritative. The tool performs no UPDATE, INSERT
 or DELETE and does not contain a rollback executor.
+
+## V18 PASS and V19 unexplained scalar date review
+
+The operator's V18 rehearsal read-only verification confirmed the
+six-way exclusive subtype distribution on 1,412 singleton-visit Cases:
+269 exact scalar period, 772 end-only legacy projections, 240 single
+day with missing end, 10 multi-day missing ends, one both dates missing,
+and 120 OTHER_PERIOD_MISMATCH cases. The other 12 Cases contain 25
+source visit segments and must not be flattened into scalar dates.
+The global segment table remains empty; all 1,437 source visits are
+still absent.
+
+V19 now divides *only* the 120 OTHER_PERIOD_MISMATCH Cases by
+relative chronology and stored date shape: end-only, reversed,
+early/later start-only, single-day inside/outside source,
+nonoverlapping, containment, within-source, and partial overlap.
+The output contains exhaustive legacy IDs per review category,
+bounded paired dates and a non-authorization flag. An existing
+date within, after or before the source is not automatically an
+import error: it may reflect a later operator correction, chronology
+or a source-trace discrepancy. The classification is for human
+review and causal investigation, **never an automated replacement**.
+
+Do not sum lifecycle signal group counts; they are overlapping.
+Approval still requires an identified current source and explicit
+historical remediation authority. No writer is implemented.

@@ -1482,3 +1482,33 @@ def test_v23_missing_minutes_date_does_not_count_as_an_exact_alias():
     assert by["SCALAR_PERIOD_EXACT_SEGMENT_MISSING:FULL_PERIOD_MATCH"] == {
         "MINUTES_DATE_ABSENT": 1,
     }
+
+
+def test_operator_business_rule_minutes_and_inspection_dates_remain_independent():
+    """Minutes may be later than actual visit; equality is not authority to change either."""
+    from tools.audit_legacy_case_parity_readonly import compare_legacy_source_rows
+    src = [
+        {"ID": "1", "ID CƠ SỞ": "2", "Ngày K.tra": "11-12/03/2016"},
+        {"ID": "2", "ID CƠ SỞ": "2", "Ngày K.tra": "11-12/03/2016"},
+    ]
+    target = [
+        {"legacy_inspection_id": 1, "legacy_site_id": 2,
+         "inspected_on": "2016-03-25", "inspected_to_on": None,
+         "outcome_minutes_recorded_on": "2016-03-25"},
+        {"legacy_inspection_id": 2, "legacy_site_id": 2,
+         "inspected_on": "2016-03-10", "inspected_to_on": None,
+         "outcome_minutes_recorded_on": "2016-03-10"},
+    ]
+    result = compare_legacy_source_rows(src, target)
+    evidence = result["lifecycle_provenance_risk"]["unexplained_scalar_period_review"]
+    assert evidence["category_counts"] == {
+        "START_ONLY_EARLIER_THAN_SOURCE": 1,
+        "START_ONLY_LATER_THAN_SOURCE": 1,
+    }
+    assert evidence["minutes_date_alias_evidence"]["counts"] == {
+        "TARGET_START_EQUALS_MINUTES_RECORDED": 2,
+    }
+    assert evidence["minutes_date_alias_evidence"]["source_field_mapping_proven"] is False
+    assert evidence["category_is_auto_repair"] is False
+    assert result["historical_corrections_authorized"] == 0
+    assert result["read_only_preflight"]["historical_writes_authorized"] == 0

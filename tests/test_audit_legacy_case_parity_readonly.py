@@ -818,3 +818,46 @@ def test_v12_bundle_gate_requires_all_independent_fields_and_rejects_partial_sta
         source, [first],
     )["read_only_preflight"]["owner_bundle_independent_guard"]
     assert self_check["counts"] == {"OWNER_SELF_CHECK_ONLY_NOT_AUTHORIZED": 2}
+
+
+def test_v13_persisted_segment_crosscheck_distinguishes_match_conflict_and_missing():
+    from tools.audit_legacy_case_parity_readonly import compare_legacy_source_rows
+    source = [
+        {"ID": "1", "ID CƠ SỞ": "2", "Ngày K.tra": "15-17/10/2025"},
+        {"ID": "2", "ID CƠ SỞ": "2", "Ngày K.tra": "20/10/2025"},
+        {"ID": "3", "ID CƠ SỞ": "2", "Ngày K.tra": "21-22/10/2025"},
+        {"ID": "4", "ID CƠ SỞ": "2", "Ngày K.tra": "23-24/10/2025"},
+    ]
+    target = [
+        {"legacy_inspection_id": i, "legacy_site_id": 2,
+         "outcome_id": f"outcome{i}", "inspected_on": None,
+         "inspected_to_on": None}
+        for i in range(1, 5)
+    ]
+    segs = [
+        {"inspection_outcome_id": "outcome1", "ordinal": 1,
+         "started_on": "2025-10-15", "ended_on": "2025-10-17"},
+        {"inspection_outcome_id": "outcome2", "ordinal": 1,
+         "started_on": "2025-10-21", "ended_on": "2025-10-21"},
+        {"inspection_outcome_id": "outcome3", "ordinal": 1,
+         "started_on": "2025-10-21", "ended_on": "2025-10-22"},
+        {"inspection_outcome_id": "outcome3", "ordinal": 2,
+         "started_on": "2025-10-24", "ended_on": "2025-10-24"},
+    ]
+    result = compare_legacy_source_rows(
+        source, target, segment_rows=segs,
+    )["persisted_period_segment_evidence"]
+    assert result["verification_mode"] == "READ_ONLY_PERSISTED_SEGMENT_QUERY"
+    assert result["counts"] == {
+        "EXACT_SINGLE_SEGMENT_MATCH": 1,
+        "SINGLE_SEGMENT_CONFLICT": 1,
+        "MULTIPLE_PERSISTED_SEGMENTS": 1,
+        "NO_PERSISTED_SEGMENTS": 1,
+    }
+    assert result["sample_legacy_ids"]["NO_PERSISTED_SEGMENTS"] == [4]
+    assert result["historical_writes_authorized"] == 0
+    unknown = compare_legacy_source_rows(source, target)[
+        "persisted_period_segment_evidence"
+    ]
+    assert unknown["verification_mode"] == "SEGMENTS_NOT_QUERIED"
+    assert unknown["counts"] == {"SEGMENTS_NOT_QUERIED": 4}

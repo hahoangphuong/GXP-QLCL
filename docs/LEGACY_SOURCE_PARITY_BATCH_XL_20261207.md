@@ -1084,3 +1084,15 @@ or authorization flags. This verification is NOT itself human approval;
 an operator may never treat an edited V36 queue as a valid replacement
 for the immutable initial review packet. Later human decisions belong in
 a separate, explicitly validated successor register under established policy.
+
+
+### V38 — private evidence input and output I/O fence
+
+The V36/V37 offline pipeline uses one shared `private_historical_review_files`
+implementation. Both the frozen private report and generated private queue
+are opened through an owned, private directory file descriptor, rejecting
+symlinks, nonregular files, wrong owner and group/other-readable inputs.
+Each input is byte-SHA-pinned *after reading the opened descriptor*;
+private output uses exclusive `O_EXCL` creation and mode `0600`.
+No global Git configuration is changed. No database writes, network calls,
+review authorizations or migration paths are added.

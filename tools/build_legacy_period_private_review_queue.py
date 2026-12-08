@@ -9,10 +9,13 @@ import argparse
 from collections import Counter
 from hashlib import sha256
 import json
-import os
 from pathlib import Path
 
 from tools.qualify_legacy_period_review_ledger import _require
+from tools.private_historical_review_files import (
+    read_pinned_private,
+    write_private_exclusive as _write_private_bytes,
+)
 from tools.triage_legacy_period_review_ledger import GROUPS, PRIORITY_ORDER, build_triage
 
 
@@ -95,17 +98,8 @@ def review_queue(report: dict, *, expected_cases: int = 1424,
 
 
 def write_private_exclusive(output: Path, payload: dict) -> None:
-    """No overwrite, no symlink following, no inherited read access."""
-    _require(output.parent.is_dir(), "PRIVATE_OUTPUT_PARENT_MISSING")
-    _require(not output.is_symlink(), "PRIVATE_OUTPUT_SYMLINK")
-    _require(output.parent.stat().st_mode & 0o077 == 0,
-             "PRIVATE_OUTPUT_DIRECTORY_PERMISSIONS")
-    flags = os.O_CREAT | os.O_EXCL | os.O_WRONLY
-    if hasattr(os, "O_NOFOLLOW"):
-        flags |= os.O_NOFOLLOW
-    fd = os.open(output, flags, 0o600)
-    with os.fdopen(fd, "wb") as f:
-        f.write(canonical_bytes(payload) + b"\n")
+    """Create an immutable private packet exclusively inside an owned directory."""
+    _write_private_bytes(output, canonical_bytes(payload) + b"\\n")
 
 
 def main() -> int:
@@ -115,10 +109,7 @@ def main() -> int:
     p.add_argument("--private-output", type=Path, required=True)
     args = p.parse_args()
     try:
-        raw = args.input.read_bytes()
-        _require(len(args.expected_input_sha256) == 64 and
-                 sha256(raw).hexdigest() == args.expected_input_sha256.lower(),
-                 "PRIVATE_REPORT_SHA_DRIFT")
+        raw = read_pinned_private(args.input, args.expected_input_sha256)
         queue, summary = review_queue(json.loads(raw))
         write_private_exclusive(args.private_output, queue)
     except Exception as exc:

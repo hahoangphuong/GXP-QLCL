@@ -8,7 +8,7 @@ import argparse
 from hashlib import sha256
 import json
 from pathlib import Path
-import stat
+from tools.private_historical_review_files import read_pinned_private
 
 from tools.build_legacy_period_private_review_queue import canonical_bytes, review_queue
 from tools.qualify_legacy_period_review_ledger import _require
@@ -50,17 +50,10 @@ def main() -> int:
     p.add_argument("--expected-queue-sha256", required=True)
     args = p.parse_args()
     try:
-        _require(not args.private_queue.is_symlink(), "PRIVATE_QUEUE_SYMLINK")
-        _require(stat.S_IMODE(args.private_queue.stat().st_mode) == 0o600,
-                 "PRIVATE_QUEUE_PERMISSIONS")
-        source_raw = args.source_report.read_bytes()
-        queue_raw = args.private_queue.read_bytes()
-        _require(sha256(source_raw).hexdigest() == args.expected_report_sha256.lower()
-                 and len(args.expected_report_sha256) == 64,
-                 "SOURCE_REPORT_SHA_DRIFT")
-        _require(sha256(queue_raw).hexdigest() == args.expected_queue_sha256.lower()
-                 and len(args.expected_queue_sha256) == 64,
-                 "PRIVATE_QUEUE_FILE_SHA_DRIFT")
+        source_raw = read_pinned_private(
+            args.source_report, args.expected_report_sha256)
+        queue_raw = read_pinned_private(
+            args.private_queue, args.expected_queue_sha256)
         output = verify_queue(json.loads(source_raw), json.loads(queue_raw))
     except Exception as exc:
         message = str(exc)

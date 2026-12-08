@@ -1337,3 +1337,41 @@ may the operator choose `--operation publish` instead; this creates
 private campaign metadata. Neither operation creates a human review
 decision or data-repair authorization. V48 readiness is separate from
 review of the 1,424 Case source evidence and any future migration.
+
+
+### V49 — reviewer handoff index (no automatic review)
+
+`tools/prepare_legacy_period_reviewer_handoff.py` reads the V48
+fully registered current-head and its pinned full-chain proof. It verifies
+all 26 batch/register pairs and emits a private, deterministic work index:
+review group/priority, batch offset and size, source segment count,
+completed/pending human reviews, and pinned filenames/digests. It deliberately
+excludes Case IDs, inspection dates, reviewer identities and conclusions from
+the aggregate stdout receipt. The private V39 batch packet itself still
+contains the Case-level worksheet and mandatory source-evidence checklist.
+
+Human reviewers must independently inspect the primary inspection decisions,
+inspection minutes, visit records and amendments. `Ngày K.tra` (inspection
+visit dates) and `B. bản` (minutes date) must remain distinct. V41 append
+requires a named reviewer, evidence references/locations, rationale and a
+conclusion for each Case, with stronger independent source evidence for
+positive conclusions; V42 ensures earlier signed reviews are not rewritten.
+V43/V44/V45 subsequently attach the new immutable register and safely
+advance exactly one window. Neither a prepared handoff nor registered Case
+constitutes review, approval or authorization to restore historical dates.
+
+Run `--operation plan` before creating an output; it does not write an
+index or change the current-head. `--operation write` requires an explicit
+new `--handoff-filename` within the owner-only private directory; it creates
+the index exclusively and never overwrites an earlier version.
+`--operation verify` requires the exact name and byte SHA of a previously
+written index and compares it to a newly regenerated proof. All modes refuse
+stale source/queue/chain/head pins. Output remains aggregate-only.
+
+For the attested V48 state, supply the source and queue pins already recorded
+in the V48 section, and the full-chain file
+`v48-chain-40f67d2bbf3cd49fe33ec58544e8ba83.json` with raw file SHA
+`40f67d2bbf3cd49fe33ec58544e8ba837efa274bdad686872320d0db51099283`.
+The expected final manifest raw SHA is
+`4fd36724142c482ad889a4131fae97c7ab56b794cece2020cf63d3786220186f`.
+Always recheck the head rather than assuming these pins remain current.

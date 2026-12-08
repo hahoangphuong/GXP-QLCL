@@ -1,12 +1,10 @@
 """V49 reviewer handoff preserves Case-level source and cannot infer approvals."""
 from copy import deepcopy
-from hashlib import sha256
 import json
 
 import pytest
 
 from test_register_legacy_period_bulk_campaign import _setup, _run
-from tools.build_legacy_period_private_review_queue import canonical_bytes
 from tools.prepare_legacy_period_reviewer_handoff import (
     build_handoff, verify_handoff, _load,
 )
@@ -87,6 +85,5 @@ def test_v49_requires_full_campaign_and_preserves_private_originals(tmp_path):
         source, queue, chain, head, load,
         expected_cases=1, expected_segments=2)
     assert packet_path.read_bytes() == before
-    assert receipt["human_reviews_completed"] if "human_reviews_completed" in receipt else True
     assert receipt["pending_review_case_count"] == 1
     assert not any("reviewer_reference" in item for item in handoff["windows"])

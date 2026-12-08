@@ -1096,3 +1096,17 @@ Each input is byte-SHA-pinned *after reading the opened descriptor*;
 private output uses exclusive `O_EXCL` creation and mode `0600`.
 No global Git configuration is changed. No database writes, network calls,
 review authorizations or migration paths are added.
+
+
+### V39 — bounded operator review templates (no adjudication)
+`tools/prepare_legacy_period_review_batch.py` builds and verifies
+non-overwriting private review templates of at most 60 Case records, selected
+by V35 group and zero-based offset. Both V34 source ledger and V38 Case queue
+must be byte-SHA pinned and independently verified against one another.
+The template preserves legacy source ordinals, exact owner IDs, updated-at
+timestamps and SHA-256 of each frozen queue row. Human evidence references,
+reviewer, date, notes and conclusion remain empty. Every Case stays
+`DO_NOT_MIGRATE`; verification rejects edits to this immutable template.
+Human conclusions must be stored separately under a future distinct approval
+schema and cannot be produced by this builder. No SQL, API, migration,
+automatic adjudication or historical write path is added.

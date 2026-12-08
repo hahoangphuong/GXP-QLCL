@@ -1121,3 +1121,21 @@ coverage without overlap, and prints no Case IDs or exact dates. At size
 60 the frozen V35 group totals yield 26 planned batches: 1 multivisit,
 20 scalar-and-segments, and 5 segments-only. These are schedules for
 human review, NOT approvals or migration instructions. Database writes remain 0.
+
+
+### V41 — private append-only human-review successor register
+
+`tools/manage_legacy_period_human_review_register.py` supports three
+strictly offline operations: `init` empty register from a pinned V39
+packet, `verify` existing private review register, and `append` a
+new immutable successor (never overwrite a register). Each completed
+review requires source-pinned Case/Outcome owner IDs, updated-at versions,
+source row hash, named reviewer, valid review date, rationale, and at least
+one structured primary-source reference. Supported conclusions additionally
+require independent evidence of two different types including a minutes
+or visit record. Duplicate Case reviews, unrecognized conclusion codes,
+invalid evidence or any owner/source drift are rejected. Register and
+successor are separate from the V38 immutable queue and V39 batch.
+`SOURCE_VISITS_SUPPORTED` expresses only a human conclusion; it does NOT
+authorize historical corrections, imports, or any database writes.
+Data remain strictly private on VM and only aggregate receipts are printed.

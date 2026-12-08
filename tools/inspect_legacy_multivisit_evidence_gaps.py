@@ -17,6 +17,7 @@ from pathlib import Path
 
 from tools.build_legacy_period_private_review_queue import canonical_bytes
 from tools.legacy_period_qualification_scope import qualification_scope
+from tools.legacy_minutes_text_evidence import classify_minutes_text
 from tools.prepare_legacy_period_pending_worklist import (
     _load, verify_pending_worklist,
 )
@@ -110,6 +111,8 @@ def inspect_multivisit(source: dict, queue: dict, chain: dict, head: dict,
     _require(len(source_by_id) == expected_cases, "V56_QUEUE_DUPLICATES")
     results = []
     signal_counts = Counter()
+    minutes_classes = Counter()
+    legacy_minutes_aliases = Counter()
     flags = Counter()
     for idx, candidate in enumerate(worklist["pending"], 1):
         ident = candidate["legacy_inspection_id"]
@@ -124,8 +127,12 @@ def inspect_multivisit(source: dict, queue: dict, chain: dict, head: dict,
         ranges, warnings = classify_visit_calendar(visits)
         scalar_dates = _dates(record["observed_scalar_before"])
         minutes_dates = _dates(record["observed_minutes_before"])
+        minutes_evidence = classify_minutes_text(record["observed_minutes_before"])
+        minutes_classes[minutes_evidence["parse_class"]] += 1
         chronology = _safe_code(record["minutes_chronology_review"])
         signal_counts[chronology] += 1
+        if chronology == "MINUTES_DATE_NOT_RECORDED" and minutes_evidence["explicit_dates"]:
+            legacy_minutes_aliases["HAS_EXPLICIT_DATES_BUT_LEGACY_ISO_LABEL"] += 1
         for warning in sorted(set(warnings)):
             flags[warning] += 1
         results.append({
@@ -133,6 +140,9 @@ def inspect_multivisit(source: dict, queue: dict, chain: dict, head: dict,
             "source_visits": ranges,
             "observed_scalar_iso_dates": scalar_dates,
             "observed_minutes_iso_dates": minutes_dates,
+            "minutes_source_value_present": minutes_evidence["source_value_present"],
+            "minutes_source_parse_class": minutes_evidence["parse_class"],
+            "minutes_source_explicit_dates": minutes_evidence["explicit_dates"],
             "minutes_chronology_code": chronology,
             "calendar_review_flags": sorted(set(warnings)),
             "primary_documents_verified": False,
@@ -150,6 +160,8 @@ def inspect_multivisit(source: dict, queue: dict, chain: dict, head: dict,
         "case_count": len(results),
         "source_segment_count": sum(len(x["source_visits"]) for x in results),
         "minutes_chronology_counts": dict(sorted(signal_counts.items())),
+        "minutes_source_parse_class_counts": dict(sorted(minutes_classes.items())),
+        "legacy_minutes_iso_only_label_counts": dict(sorted(legacy_minutes_aliases.items())),
         "calendar_review_flag_counts": dict(sorted(flags.items())),
         "cases": results,
         "database_mutated": False,

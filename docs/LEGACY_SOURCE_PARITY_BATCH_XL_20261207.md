@@ -1558,3 +1558,32 @@ unmodified frozen source, the new expected aggregate is **11 gap Cases,
 1 reversed-ordinal Case, 0 genuine overlap Cases**; this expected
 aggregation must be independently replayed on VM before qualification.
 The six cases with no ISO minutes date remain pending documentary review.
+
+
+### V58 — Workbook-led original minutes text evidence, read-only
+
+The original operator-supplied `Danh sách Kiểm tra GPs.xlsb` was
+examined alongside `GPs.xlam` and `GXP-VBA code.zip`, entirely outside
+GitHub. Source `db.ktra` has distinct `Ngày K.tra` and `B. bản`
+columns. Six originally reported `MINUTES_DATE_NOT_RECORDED` cases
+(MV-01, MV-06, MV-08–MV-11) actually contain multiple **explicit**
+minutes-date values formatted as `dd-mm-yyyy`, `dd/mm/yyyy`, and
+separated by semicolon, `&`, or `và`; V56/V57 only found ISO dates.
+The historical chronology label reflects the earlier ISO-only
+representation and **must not be read as proof of missing minutes**.
+
+V58 introduces a conservative, separately named text-evidence reader:
+`tools/legacy_minutes_text_evidence.py`. It recognizes complete
+explicit dates only, keeps workbook order, labels text multi-date versus
+single date versus present-but-unparseable, and never converts an
+unparseable range into a fabricated date. The V56/V57 read-only
+diagnostic reports the additional `minutes_source_*` fields and
+aggregate parse counts without changing its frozen chronology source
+codes. Synthetic tests use representative date *grammars*, not private
+Case/Outcome identifiers or full workbook rows. The workbook files
+and their content are NOT committed.
+
+This improvement does **not** authenticate scanned minutes, determine
+document ownership, re-order inspection segments, update Case/Outcome
+periods or grant historical write authorization. Real private V48–V52
+qualification remains a separate VM replay gate.

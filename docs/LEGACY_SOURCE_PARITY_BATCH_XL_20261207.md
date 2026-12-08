@@ -985,3 +985,25 @@ replace (rather than orphan) minutes and period child records, and pre-existing
 outcome scalar drift is detected without a historical write. All six multi-date
 B. bản examples plus three name-only raw cells are explicit positive/negative
 fixtures. This does not authorize production import or historical reconciliation.
+
+
+### V31 — direct historical source code proof (not a database writer receipt)
+
+The historical importer commit
+`198717de44119ac6d2dcce6911d54a99e7e53b27` includes
+`inspected_on = parse_date(bbkt_reference) or parse_date(inspected_at)` and
+`inspected_at = parse_dt(bbkt_reference) or parse_dt(inspected_at)`.
+The older `80e9fb643b` baseline already prioritized the minutes date
+for both the inspection outcome and the INSPECTION_EXECUTED event.
+
+The subsequent `7ee6c29215` importer code uses the independent
+inspection period parser instead. This proves a historical defective
+writer *implementation* existed, and provides a plausible explanation for
+the 1,148 matching inspection/minutes scalar projections on rehearsal.
+It does not prove which executable, revision, or operator wrote any
+specific persisted row, and does not authorize correction.
+
+The V31 regression explicitly checks inspection and minutes before, after,
+and on the last source visit day, plus missing visit source. It also
+checks INSPECTION_EXECUTED event chronology, preventing the original
+bbkt-over-inspected_at fallback from recurring in this event owner.

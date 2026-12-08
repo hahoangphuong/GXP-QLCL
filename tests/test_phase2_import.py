@@ -2341,3 +2341,37 @@ def test_v30_complex_source_evidence_never_collapses_occurrences(source_minutes,
     items = parse_source_minutes(source_minutes)
     assert len(items) == expected_count
     assert [i["ordinal"] for i in items] == list(range(1, expected_count + 1))
+
+
+@pytest.mark.parametrize("inspection_raw,minutes_raw,expected_inspected,expected_end,expected_minutes", [
+    ("26-27/8/2016", "2016-09-03 00:00:00+00:00", "2016-08-26", "2016-08-27", "2016-09-03"),
+    ("26-27/8/2016", "2016-08-25 00:00:00+00:00", "2016-08-26", "2016-08-27", "2016-08-25"),
+    ("26-27/8/2016", "2016-08-27 00:00:00+00:00", "2016-08-26", "2016-08-27", "2016-08-27"),
+    ("", "2016-08-27 00:00:00+00:00", None, None, "2016-08-27"),
+])
+def test_v31_historical_bbkt_precedence_defect_cannot_regress(
+    inspection_raw, minutes_raw, expected_inspected, expected_end, expected_minutes,
+):
+    from backend.app.db.models.phase1 import InspectionEvent
+    from backend.app.db.enums import InspectionEventType
+
+    snapshot = sample_snapshot()
+    snapshot["db.ktra"][0]["Ngày K.tra"] = inspection_raw
+    snapshot["db.ktra"][0]["B. bản"] = minutes_raw
+    engine = create_engine("sqlite:///:memory:", future=True)
+    with Session(engine) as session:
+        import_snapshot(session, snapshot)
+        outcome = session.scalars(select(InspectionOutcome)).one()
+        assert (str(outcome.inspected_on) if outcome.inspected_on else None) == expected_inspected
+        assert (str(outcome.inspected_to_on) if outcome.inspected_to_on else None) == expected_end
+        assert str(outcome.minutes_recorded_on) == expected_minutes
+        inspected_events = session.scalars(
+            select(InspectionEvent).where(
+                InspectionEvent.event_type == InspectionEventType.INSPECTION_EXECUTED
+            )
+        ).all()
+        if expected_inspected is None:
+            assert inspected_events == []
+        else:
+            assert len(inspected_events) == 1
+            assert inspected_events[0].occurred_at.date().isoformat() == expected_inspected

@@ -5,7 +5,7 @@ import json
 
 import pytest
 
-from tests.test_manage_legacy_period_review_campaign import (
+from test_manage_legacy_period_review_campaign import (
     _advance, _context, _files,
 )
 from tools.build_legacy_period_private_review_queue import canonical_bytes

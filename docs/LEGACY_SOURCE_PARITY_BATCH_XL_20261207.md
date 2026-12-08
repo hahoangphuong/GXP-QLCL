@@ -1208,3 +1208,33 @@ before parallel reviewer updates are accepted as authoritative. Do not
 use a stale campaign manifest to advance an operational head. The tool
 does not validate external primary evidence, approve any Case, change
 the DB, install a repair writer or permit migration.
+
+
+### V45 — serialized private campaign head with CAS
+
+`tools/publish_legacy_period_campaign_head.py` provides optional
+cooperating-operator serialization for a **single, explicitly initialized**
+current campaign head. It locks a privately owned 0600 lock file with
+`flock`, checks that the recorded head matches the exact predecessor
+filename and byte SHA-256, independently verifies the V44 one-window
+transition, and atomically replaces only the private pointer file using
+`os.replace` and directory `fsync`. Manifests and human conclusions
+remain immutable. A concurrent stale writer fails closed instead of
+silently publishing a competing successor. The private directory must
+be owner-only and all referenced JSON files independently SHA-pinned.
+
+Initial publication requires an **empty V43 campaign manifest** and
+no existing pointer. Before adopting this workflow, the operator must
+verify any existing V43/V44 work, explicitly determine the authoritative
+current head, and reconcile its chain; the tool will not automatically
+claim a nonempty V43 manifest as an initial head. Historical work must
+never be dropped merely to initialize a new pointer. A pointer write
+is metadata-only; `migration_authorized=False`,
+`historical_writes_authorized=0`, and zero DB writes remain mandatory.
+
+This serializes only operators using the V45 publisher on the same
+private filesystem. It does not protect against manually overwriting
+the pointer, remote writers, failure of the underlying filesystem's
+locking semantics, or a crashed process with an uncommitted human
+review. Treat any unclaimed offline successor as a draft until its
+head publication succeeds. Do not use this tool for production data repair.

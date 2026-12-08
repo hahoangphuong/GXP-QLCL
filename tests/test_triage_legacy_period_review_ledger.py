@@ -24,6 +24,7 @@ def _report():
         "admission_review_status": "SOURCE_VISITS_STABLE_MISSING_NOT_AUTHORIZED",
         "source_status": "MISSING_ALL_SOURCE_VISITS",
         "lifecycle_freshness": "LIFECYCLE_CONTEXT_STABLE_NOT_AUTHORIZED",
+        "lifecycle_signals": ["MINUTES_RECORDED"],
         "source_visit_stratum": "MULTIVISIT_REQUIRES_SEQUENCE_REVIEW",
         "historical_write_authorized": False,
     }]

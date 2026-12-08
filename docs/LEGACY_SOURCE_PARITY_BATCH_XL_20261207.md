@@ -764,3 +764,35 @@ Do not infer one date from the other, do not backdate minutes to
 visit end, and do not automatically move an anomalous date between
 fields. All 120 remain evidence-review-only and
 `historical_writes_authorized=0`.
+
+## V24 — source-visit end versus minutes date (operator-confirmed independent owners)
+
+The business owner confirmed the inspection day or ordered inspection
+visits and the minutes record date are separate facts. A minutes date
+is **usually** the same day as or later than the final visit end.
+A minutes date before the final source visit end is a **review
+signal**, not a hard constraint or instruction to update one field from
+the other.
+
+V24 computes this chronology for all source-KNOWN visit Cases, using
+the **last source visit end** (including disconnected visits), rather
+than the legacy target `InspectionOutcome.inspected_on` scalar, which
+may hold a minutes date in an earlier importer. Each Case is assigned
+exactly one of `MINUTES_ON_LAST_SOURCE_VISIT`,
+`MINUTES_AFTER_LAST_SOURCE_VISIT`,
+`MINUTES_BEFORE_LAST_SOURCE_VISIT_REVIEW`,
+`MINUTES_DATE_NOT_RECORDED`, or
+`MINUTES_DATE_UNPARSEABLE_REVIEW`. It also reports lag bands,
+a breakdown by source visit count, and a crosstab by each of the six
+single-visit scalar defect classes. The chronology is informational
+and does not mutate `InspectionOutcome.minutes_recorded_on`,
+`inspected_on`, `inspected_to_on`, or
+`InspectionPeriodSegment`.
+
+The V21 result that 120 of 120 unexplained stored start dates equal
+the minutes date is now accompanied by a V23 cohort-wide negative
+control and V24 visit-relative chronology. This supports a
+potential historical cross-field projection investigation, not
+proof that the minutes date was wrong. Frozen V1 is unapproved for
+data writes; all 1,437 segments remain a read-only restoration
+preview.

@@ -776,6 +776,7 @@ def compare_legacy_source_rows(
     minutes_chronology_ids: dict[str, list[int]] = defaultdict(list)
     minutes_chronology_by_visit_count: dict[str, Counter[str]] = defaultdict(Counter)
     minutes_chronology_lag_bands: Counter[str] = Counter()
+    minutes_chronology_by_scalar_shape: dict[str, Counter[str]] = defaultdict(Counter)
     source_minutes_alias_counts: Counter[str] = Counter()
     minutes_alias_sample_ids: dict[str, list[int]] = defaultdict(list)
     minutes_alias_earlier_later: dict[str, Counter[str]] = defaultdict(Counter)
@@ -1152,6 +1153,7 @@ def compare_legacy_source_rows(
                     else "START_DIFFERS_FROM_MINUTES"
                 )
                 minute_alias_by_scalar_subtype[shape][alias_state] += 1
+                minutes_chronology_by_scalar_shape[shape][minutes_status] += 1
                 if len(minute_alias_subtype_examples[shape + ":" + alias_state]) < 15:
                     minute_alias_subtype_examples[shape + ":" + alias_state].append(identity)
                 scalar_shape_counts[shape] += 1
@@ -1460,6 +1462,10 @@ def compare_legacy_source_rows(
                 for k, v in sorted(minutes_chronology_by_visit_count.items())
             },
             "lag_bands": dict(sorted(minutes_chronology_lag_bands.items())),
+            "by_single_visit_scalar_subtype": {
+                k: dict(sorted(v.items()))
+                for k, v in sorted(minutes_chronology_by_scalar_shape.items())
+            },
             "sample_legacy_ids": dict(sorted(minutes_chronology_ids.items())),
             "reference_date": "LAST_SOURCE_VISIT_END_NOT_SCALAR_INSPECTED_ON",
             "minutes_and_inspection_are_independent": True,

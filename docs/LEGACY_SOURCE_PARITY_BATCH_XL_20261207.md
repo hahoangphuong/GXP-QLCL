@@ -469,3 +469,37 @@ historical repair would require source authority, approval,
 transactional identity checks, coordination with scalar fields,
 segment ownership, and a complete rollback plan; no historical
 write has been authorized.
+
+## V14 confirmed gap and V15 two-read source-visit admission
+
+The operator's V14 read-only receipt on `gxp_legacy_rehearsal`
+established `global_segment_count=0` and
+`legacy_case_segment_rows=0`. The frozen V1 source contains **1,424**
+matched Cases with source dates parsed into **1,437** individual visit
+segments: 1,412 singleton-visit Cases, 11 two-visit Cases and one
+three-visit Case. All source visit sequences are absent from the
+persisted segment table. V14 had `database_writes=0` and retained
+3,040 candidate scalar proposals / 2,173 owner bundles, 59 of them
+blocked on absent InspectionPlan. The preview inventory SHA256 remains
+`7b10ea88d16fe7ec6ccffabe52d7727e2f49e008fdc83d140513cb23f71b9299`.
+
+V15 introduces **a second independent SELECT of visit-segment rows**,
+plus a source-visit admission simulation for every KNOWN source visit
+sequence. The admission compares Case ID, legacy identity, Site ID,
+exact Outcome UUID, Outcome `updated_at`, existing scalar dates and
+`inspection_period_state` between the two observations; it also
+compares exact persisted visit sequences. A concurrent insertion,
+changed owner, changed period state or missing owner blocks the
+preview. All missing source visit candidates remain labeled
+`SOURCE_VISITS_STABLE_MISSING_NOT_AUTHORIZED`, never
+`APPLY_ALLOWED`. The inventory exposes case counts, total expected
+segment counts and bounded legacy IDs by guard result.
+
+Neither a read-only preview nor this frozen source gives legal or
+business authority to restore historical rows. In particular,
+the 1,437 source segments should not be inserted merely because
+the destination table is empty. Explicitly approved source provenance,
+operator edits since import, attached evidence and the Case history
+must be reconciled before any transactionally guarded migration.
+This PR has **no segment INSERT, no scalar UPDATE, and no
+recovery/rollback executor**.

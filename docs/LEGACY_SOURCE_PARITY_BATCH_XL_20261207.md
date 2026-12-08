@@ -721,3 +721,22 @@ Tests include both positives and a negative case where minutes and
 stored start dates differ. V22 does not produce a writer, doesn't
 reclassify existing dates as errors and leaves historical repairs
 unauthorized.
+
+## V23 specificity control for the 120/120 minutes-date alias pattern
+
+V22 documented that all 120 unexplained source-vs-target single-visit
+start dates exactly equal the corresponding `minutes_recorded_on` date.
+V23 adds a crucial **negative-control denominator**: every one of the
+1,412 single-visit Cases is classified by exact comparison of
+`inspected_on` and `minutes_recorded_on` within its six exclusive
+scalar date-shape groups. The output explicitly differentiates
+`START_EQUALS_MINUTES`, `START_DIFFERS_FROM_MINUTES` and
+`MINUTES_DATE_ABSENT`. Twelve disconnected multi-visit Cases are
+excluded from this control and remain separate.
+
+A 120/120 correlation within anomalous Cases could still be a common
+property of legitimate Cases. The V23 cohort-wide control permits
+comparing specificity before asserting that historical importer code
+misassigned minutes dates. The observed business history and source
+approval constraints remain in force. No restore or update is
+authorized by any correlation.

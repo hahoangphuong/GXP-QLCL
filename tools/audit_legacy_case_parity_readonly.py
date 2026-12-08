@@ -1204,6 +1204,7 @@ def inspect_cohort(*, runtime_env_path: str, source_path: str) -> dict[str, Any]
                        a.submitted_on, a.dossier_code, aa.assessed_on,
                        aa.assessor_name, aa.assessment_result,
                        o.outcome_result, o.inspected_on, o.inspected_to_on,
+                       o.inspection_period_state,
                        ip.id AS inspection_plan_id,
                        ip.updated_at AS inspection_plan_updated_at,
                        ip.decision_reference, ip.decision_date

@@ -664,3 +664,30 @@ and site-certificate context while leaving period data identical.
 No PR artifact implements a write endpoint, one-off migration,
 rollback runner or automatic source selection; every ledger remains
 diagnostic and read only.
+
+## V20 verified receipt and V21 date lineage diagnostic
+
+The operator's V20 read-only VM qualification PASS confirmed that all
+1,424 Case lifecycle contexts stayed stable between the two SELECTs,
+while the historical snapshot source remains unapproved for writes.
+All 120 unexplained singleton scalar mismatches have a target start
+date with NULL target end: 114 have the target start later than the
+source visit end; six have it earlier than the source visit start.
+All 1,437 source visit segments remain absent across the database.
+
+V21 correlates each of these 120 target start dates against **four
+separately named database dates**: minutes recording, scalar decision
+date, assessment date and application submission date. It reports
+exact date coincidences, mutually exclusive lag bands relative to
+source visit end, same month/day calendar coincidences and legacy
+IDs per exact-match pattern. The source and target dates remain
+visible only in bounded audit witnesses. This test distinguishes an
+otherwise unexplained later date from a possible cross-field
+misprojection worthy of reviewing the importer's source mapping.
+
+Date equality with a decision or minutes is **correlation, not
+causation**. In particular, multiple owners can legitimately carry
+the same date; no guessed field swap or historical UPDATE is permitted.
+The original 120 Cases stay in manual source review and all proposed
+changes remain unauthorized. The audit does not implement or grant
+a writer, rollback, or migration.

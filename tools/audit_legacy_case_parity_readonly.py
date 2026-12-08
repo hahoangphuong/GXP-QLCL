@@ -565,10 +565,58 @@ def summarize_reconciliation_preflight(
     }
 
 
+def preview_source_visit_admission(
+    *,
+    legacy_id: int,
+    source_site_id: int,
+    observed: dict[str, Any],
+    independently_observed: dict[str, Any] | None,
+    source_segments: list[tuple[int, str, str]],
+    stored_segments: list[tuple[int, str, str]],
+    independently_stored_segments: list[tuple[int, str, str]] | None,
+) -> str:
+    """Proof-only admission label for a future separately authorized migration.
+
+    Never writes, creates UUIDs, or authorizes a historical source. The
+    independent observation must refer to the *same* site, Case and owner,
+    including freshness and period-state fields.
+    """
+    if independently_observed is None or independently_stored_segments is None:
+        return "BLOCKED_NO_INDEPENDENT_SNAPSHOT"
+    if not observed.get("case_id") or not observed.get("outcome_id"):
+        return "BLOCKED_MISSING_CASE_OR_OUTCOME_OWNER"
+    if observed.get("outcome_updated_at") is None:
+        return "BLOCKED_MISSING_OUTCOME_VERSION"
+    if source_site_id != observed.get("legacy_site_id"):
+        return "BLOCKED_SOURCE_SITE_CHANGED"
+    stable_fields = (
+        "legacy_inspection_id", "legacy_site_id", "case_id", "outcome_id",
+        "outcome_updated_at", "inspected_on", "inspected_to_on",
+        "inspection_period_state",
+    )
+    if any(observed.get(key) != independently_observed.get(key)
+           for key in stable_fields):
+        return "BLOCKED_OWNER_OR_PROJECTION_STALE"
+    if independently_observed.get("legacy_inspection_id") != legacy_id:
+        return "BLOCKED_LEGACY_ID_STALE"
+    if stored_segments != independently_stored_segments:
+        return "BLOCKED_SEGMENTS_CHANGED_BETWEEN_READS"
+    if stored_segments:
+        return "BLOCKED_PERSISTED_VISITS_EXIST"
+    if not source_segments or [
+        ordinal for ordinal, _start, _end in source_segments
+    ] != list(range(1, len(source_segments) + 1)):
+        return "BLOCKED_SOURCE_VISIT_SEQUENCE_INVALID"
+    if any(start > end for _ordinal, start, end in source_segments):
+        return "BLOCKED_SOURCE_VISIT_DATE_ORDER"
+    return "SOURCE_VISITS_STABLE_MISSING_NOT_AUTHORIZED"
+
+
 def compare_legacy_source_rows(
     source_rows: list[dict[str, Any]], target_rows: list[dict[str, Any]],
     *, verification_rows: list[dict[str, Any]] | None = None,
     segment_rows: list[dict[str, Any]] | None = None,
+    verification_segment_rows: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """Pure, deterministic cohort comparison of persisted canonical owners.
 
@@ -583,6 +631,12 @@ def compare_legacy_source_rows(
     )
 
     segments_by_owner: dict[str, list[dict[str, Any]]] = {}
+    verified_segments_by_owner: dict[str, list[dict[str, Any]]] = {}
+    if verification_segment_rows is not None:
+        for segment in verification_segment_rows:
+            verified_segments_by_owner.setdefault(
+                str(segment["inspection_outcome_id"]), []
+            ).append(segment)
     if segment_rows is not None:
         for segment in segment_rows:
             owner_id = str(segment["inspection_outcome_id"])
@@ -593,6 +647,17 @@ def compare_legacy_source_rows(
     segment_inventory_counts: Counter[str] = Counter()
     segment_inventory_samples: dict[str, list[int]] = defaultdict(list)
     segment_source_witnesses: list[dict[str, Any]] = []
+    visit_admission_counts: Counter[str] = Counter()
+    visit_admission_case_samples: dict[str, list[int]] = defaultdict(list)
+    visit_admission_expected_segment_counts: Counter[str] = Counter()
+    fresh_by_id: dict[int, dict[str, Any]] = {}
+    duplicate_fresh: set[int] = set()
+    if verification_rows is not None:
+        for row in verification_rows:
+            key = row["legacy_inspection_id"]
+            if key in fresh_by_id:
+                duplicate_fresh.add(key)
+            fresh_by_id[key] = row
     source_by_id: dict[int, dict[str, Any]] = {}
     blocked_source: list[dict[str, Any]] = []
     # This audit is executed from a pinned PR file against a deployed main
@@ -762,6 +827,32 @@ def compare_legacy_source_rows(
                 source_status = "EXACT_SOURCE_VISIT_SEQUENCE"
             else:
                 source_status = "VISIT_SEQUENCE_CONFLICT"
+            if identity in duplicate_fresh:
+                admission = "BLOCKED_AMBIGUOUS_INDEPENDENT_CASE"
+            else:
+                independent = fresh_by_id.get(identity)
+                verified_segment_list = verified_segments_by_owner.get(
+                    str(target_owner_id), []
+                )
+                verified_tuples = [
+                    (int(item["ordinal"]), str(item["started_on"])[:10],
+                     str(item["ended_on"])[:10])
+                    for item in verified_segment_list
+                ]
+                admission = preview_source_visit_admission(
+                    legacy_id=identity, source_site_id=source_site_id,
+                    observed=actual, independently_observed=independent,
+                    source_segments=expected_segments,
+                    stored_segments=observed_segments,
+                    independently_stored_segments=(
+                        verified_tuples if verification_segment_rows is not None
+                        else None
+                    ),
+                )
+            visit_admission_counts[admission] += 1
+            visit_admission_expected_segment_counts[admission] += len(expected_segments)
+            if len(visit_admission_case_samples[admission]) < 30:
+                visit_admission_case_samples[admission].append(identity)
             label = f"{len(expected_segments)}_VISITS:{source_status}"
             segment_inventory_counts[label] += 1
             if len(segment_inventory_samples[label]) < 30:
@@ -1038,6 +1129,17 @@ def compare_legacy_source_rows(
         "source_field_presence": {
             key: dict(sorted(value.items())) for key, value in sorted(source_field_presence.items())
         },
+        "source_visit_restore_preview": {
+            "status_counts": dict(sorted(visit_admission_counts.items())),
+            "expected_segment_counts_by_status": dict(sorted(
+                visit_admission_expected_segment_counts.items()
+            )),
+            "sample_legacy_ids": dict(sorted(visit_admission_case_samples.items())),
+            "source_approval": "NOT_APPROVED_FROZEN_V1",
+            "transactional_writer_implemented": False,
+            "rollback_writer_implemented": False,
+            "writes_authorized": 0,
+        },
         "source_visit_sequence_inventory": {
             "status_counts": dict(sorted(segment_inventory_counts.items())),
             "bounded_legacy_ids": dict(sorted(segment_inventory_samples.items())),
@@ -1161,6 +1263,19 @@ def inspect_cohort(*, runtime_env_path: str, source_path: str) -> dict[str, Any]
             """, {})
             if len(persisted_segments) >= 20001:
                 raise ValueError("BLOCKED=SEGMENT_QUERY_ROW_LIMIT")
+            AUDIT_STAGE = "SEGMENT_SECOND_READ"
+            fresh_segments = _rows(connection, """
+                SELECT seg.inspection_outcome_id, seg.ordinal,
+                       seg.started_on, seg.ended_on
+                FROM inspection_period_segment AS seg
+                JOIN inspection_outcome AS o ON o.id = seg.inspection_outcome_id
+                JOIN "case" AS c ON c.id = o.case_id
+                WHERE c.legacy_inspection_id IS NOT NULL
+                ORDER BY seg.inspection_outcome_id, seg.ordinal
+                LIMIT 20001
+            """, {})
+            if len(fresh_segments) >= 20001:
+                raise ValueError("BLOCKED=SECOND_SEGMENT_QUERY_ROW_LIMIT")
             AUDIT_STAGE = "GLOBAL_SEGMENT_COUNT"
             global_segment_count = connection.exec_driver_sql(
                 "SELECT count(*) FROM inspection_period_segment"
@@ -1169,6 +1284,7 @@ def inspect_cohort(*, runtime_env_path: str, source_path: str) -> dict[str, Any]
             result = compare_legacy_source_rows(
                 snapshot["db.ktra"], rows, verification_rows=fresh_rows,
                 segment_rows=persisted_segments,
+                verification_segment_rows=fresh_segments,
             )
             spotlight = [
                 row for row in facility_wide_candidates
@@ -1176,7 +1292,7 @@ def inspect_cohort(*, runtime_env_path: str, source_path: str) -> dict[str, Any]
             ]
             connection.rollback()
             return {
-                "schema": "GXP_LEGACY_V1_COHORT_DB_ONLY_AUDIT_V14",
+                "schema": "GXP_LEGACY_V1_COHORT_DB_ONLY_AUDIT_V15",
                 "database": REHEARSAL_DB,
                 "revision": revision,
                 "source_sha256": sha256(data).hexdigest(),

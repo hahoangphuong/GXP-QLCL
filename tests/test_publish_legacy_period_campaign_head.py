@@ -195,3 +195,40 @@ def test_v47_adoption_requires_explicit_attestation(tmp_path):
             successor_file_sha256=tip["file_sha256"],
             expected_cases=1, expected_segments=2)
     assert not (tmp_path / HEAD_NAME).exists()
+
+
+def test_v47_adoption_rejects_chain_tip_not_equal_to_selected_successor(tmp_path):
+    tmp_path.chmod(0o700)
+    source, queue, objects, chain = _fixture()
+    for name, obj in objects.items():
+        _save(tmp_path, name, obj, trailing_newline=False)
+    ch = _save(tmp_path, "chain.json", chain)
+    wrong = chain["manifests"][1]
+    with pytest.raises(ValueError, match="CAMPAIGN_HEAD_ADOPTION_CHAIN_TIP_MISMATCH"):
+        publish_campaign_head(
+            tmp_path, source, queue,
+            successor_filename=wrong["filename"],
+            successor_file_sha256=wrong["file_sha256"],
+            adoption_chain_filename="chain.json", adoption_chain_file_sha256=ch,
+            expected_cases=1, expected_segments=2)
+    assert not (tmp_path / HEAD_NAME).exists()
+
+
+def test_v47_adoption_refuses_nonempty_manifest_with_empty_chain(tmp_path):
+    tmp_path.chmod(0o700)
+    source, queue, objects, chain = _fixture()
+    for name, obj in objects.items():
+        _save(tmp_path, name, obj, trailing_newline=False)
+    empty_chain = deepcopy(chain)
+    empty_chain["manifests"] = empty_chain["manifests"][:1]
+    ch = _save(tmp_path, "genesis-only-chain.json", empty_chain)
+    tip = empty_chain["manifests"][-1]
+    with pytest.raises(ValueError, match="CAMPAIGN_HEAD_ADOPTION_CHAIN_TIP_MISMATCH"):
+        publish_campaign_head(
+            tmp_path, source, queue,
+            successor_filename=tip["filename"],
+            successor_file_sha256=tip["file_sha256"],
+            adoption_chain_filename="genesis-only-chain.json",
+            adoption_chain_file_sha256=ch,
+            expected_cases=1, expected_segments=2)
+    assert not (tmp_path / HEAD_NAME).exists()

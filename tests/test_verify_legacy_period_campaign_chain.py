@@ -106,3 +106,19 @@ def test_v46_rejects_changed_parent_hash_with_consistent_file_pin():
     chain["manifests"][-1] = _ref("advanced.json", files["advanced.json"])
     with pytest.raises(ValueError, match="CAMPAIGN_CHAIN_BROKEN_LINK"):
         _verify(source, queue, files, chain)
+
+
+def test_v46_manifest_bound_accounts_for_all_batches_and_reviews(monkeypatch):
+    import tools.verify_legacy_period_campaign_chain as owner
+    source, queue, files, chain = _fixture()
+    original = owner.plan_all_batches
+    observed = []
+    def track(*args, **kwargs):
+        result = original(*args, **kwargs)
+        observed.append(1 + result["planned_batch_count"] +
+                        result["planned_case_count"])
+        return result
+    monkeypatch.setattr(owner, "plan_all_batches", track)
+    receipt = _verify(source, queue, files, chain)
+    assert observed == [3]
+    assert receipt["manifest_count"] == 3

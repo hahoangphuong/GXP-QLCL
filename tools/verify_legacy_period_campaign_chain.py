@@ -17,6 +17,7 @@ from tools.manage_legacy_period_review_campaign import (
     _digest, _name, _sha, verify_campaign, verify_campaign_transition,
 )
 from tools.private_historical_review_files import read_pinned_private
+from tools.plan_legacy_period_review_batches import plan_all_batches
 from tools.qualify_legacy_period_review_ledger import _require
 
 SCHEMA = "gxp-private-historical-period-campaign-chain/v1"
@@ -32,12 +33,15 @@ def verify_campaign_chain(source: dict, queue: dict, chain: dict, loader, *,
     loader(filename, file_sha256) must check the *raw file bytes* and private
     ownership/permissions before returning a parsed JSON object.
     """
+    plan = plan_all_batches(source, queue, expected_cases=expected_cases,
+                            expected_segments=expected_segments)
+    max_manifests = 1 + plan["planned_batch_count"] + plan["planned_case_count"]
     _require(type(chain) is dict and set(chain) == CHAIN_FIELDS and
              chain["schema"] == SCHEMA and
              type(chain["historical_writes_authorized"]) is int and
              chain["historical_writes_authorized"] == 0 and
              type(chain["manifests"]) is list and
-             1 <= len(chain["manifests"]) <= 1425,
+             1 <= len(chain["manifests"]) <= max_manifests,
              "CAMPAIGN_CHAIN_SCHEMA")
     prev = None
     prev_digest = None

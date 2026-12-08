@@ -661,6 +661,11 @@ def compare_legacy_source_rows(
     lifecycle_guard_counts: Counter[str] = Counter()
     lifecycle_guard_examples: dict[str, list[int]] = defaultdict(list)
     lifecycle_context_counts: Counter[str] = Counter()
+    lifecycle_signal_patterns: Counter[str] = Counter()
+    lifecycle_pattern_examples: dict[str, list[int]] = defaultdict(list)
+    visit_context_strata: Counter[str] = Counter()
+    visit_context_samples: dict[str, list[int]] = defaultdict(list)
+    visit_context_segment_counts: Counter[str] = Counter()
     source_by_id: dict[int, dict[str, Any]] = {}
     blocked_source: list[dict[str, Any]] = []
     # This audit is executed from a pinned PR file against a deployed main
@@ -872,6 +877,38 @@ def compare_legacy_source_rows(
                 lifecycle_signals.append("NO_CHECKED_LIFECYCLE_SIGNAL")
             for signal in lifecycle_signals:
                 lifecycle_context_counts[signal] += 1
+            # Exact mutually exclusive signal combinations permit real triage;
+            # aggregate presence flags alone classify virtually every Case.
+            signal_pattern = "|".join(sorted(lifecycle_signals))
+            lifecycle_signal_patterns[signal_pattern] += 1
+            if len(lifecycle_pattern_examples[signal_pattern]) < 10:
+                lifecycle_pattern_examples[signal_pattern].append(identity)
+            # All strata continue to require external source authorization.
+            # A scalar match is still checked independently of missing
+            # normalized source visits, including period state.
+            if len(expected_segments) > 1:
+                stratum = "MULTIVISIT_REQUIRES_SEQUENCE_REVIEW"
+            elif observed_segments:
+                stratum = "PERSISTED_SEGMENT_PRESENT_REQUIRES_REVIEW"
+            elif actual.get("inspection_period_state") not in (None, "KNOWN"):
+                stratum = "PERIOD_STATE_NOT_KNOWN_REQUIRES_REVIEW"
+            else:
+                scalar_start = actual.get("inspected_on")
+                scalar_end = actual.get("inspected_to_on")
+                scalar_start = str(scalar_start)[:10] if scalar_start is not None else None
+                scalar_end = str(scalar_end)[:10] if scalar_end is not None else None
+                expected_start = expected_segments[0][1]
+                expected_end = expected_segments[0][2]
+                if (scalar_start, scalar_end) == (expected_start, expected_end):
+                    stratum = "SCALAR_PERIOD_EXACT_SEGMENT_MISSING"
+                elif actual.get("inspection_period_state") == "KNOWN":
+                    stratum = "STATE_KNOWN_SCALAR_DIFF_SEGMENT_MISSING"
+                else:
+                    stratum = "STATE_NULL_SCALAR_DIFF_SEGMENT_MISSING"
+            visit_context_strata[stratum] += 1
+            visit_context_segment_counts[stratum] += len(expected_segments)
+            if len(visit_context_samples[stratum]) < 20:
+                visit_context_samples[stratum].append(identity)
             # A negative signal count cannot establish absence of operator
             # edits in other owners; source approval is still mandatory.
             lifecycle_guard = (
@@ -1163,6 +1200,12 @@ def compare_legacy_source_rows(
             key: dict(sorted(value.items())) for key, value in sorted(source_field_presence.items())
         },
         "lifecycle_provenance_risk": {
+            "signal_pattern_counts": dict(sorted(lifecycle_signal_patterns.items())),
+            "signal_pattern_samples": dict(sorted(lifecycle_pattern_examples.items())),
+            "visit_context_strata": dict(sorted(visit_context_strata.items())),
+            "visit_context_segments": dict(sorted(visit_context_segment_counts.items())),
+            "visit_context_samples": dict(sorted(visit_context_samples.items())),
+            "strata_are_approval": False,
             "guard_counts": dict(sorted(lifecycle_guard_counts.items())),
             "signal_counts": dict(sorted(lifecycle_context_counts.items())),
             "bounded_legacy_ids": dict(sorted(lifecycle_guard_examples.items())),
@@ -1344,7 +1387,7 @@ def inspect_cohort(*, runtime_env_path: str, source_path: str) -> dict[str, Any]
             ]
             connection.rollback()
             return {
-                "schema": "GXP_LEGACY_V1_COHORT_DB_ONLY_AUDIT_V16",
+                "schema": "GXP_LEGACY_V1_COHORT_DB_ONLY_AUDIT_V17",
                 "database": REHEARSAL_DB,
                 "revision": revision,
                 "source_sha256": sha256(data).hexdigest(),

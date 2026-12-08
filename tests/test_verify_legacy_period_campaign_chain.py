@@ -73,9 +73,13 @@ def test_v46_rejects_skipped_or_reordered_links():
 def test_v46_rejects_repeated_head_and_empty_or_nonempty_genesis():
     source, queue, files, chain = _fixture()
     repeated = deepcopy(chain)
-    repeated["manifests"].append(deepcopy(repeated["manifests"][-1]))
+    repeated["manifests"][-1] = deepcopy(repeated["manifests"][-2])
     with pytest.raises(ValueError, match="CAMPAIGN_CHAIN_REPEATED_REFERENCE"):
         _verify(source, queue, files, repeated)
+    overlong = deepcopy(chain)
+    overlong["manifests"].append(deepcopy(overlong["manifests"][-1]))
+    with pytest.raises(ValueError, match="CAMPAIGN_CHAIN_SCHEMA"):
+        _verify(source, queue, files, overlong)
     nonempty = deepcopy(chain)
     nonempty["manifests"] = nonempty["manifests"][1:]
     with pytest.raises(ValueError, match="CAMPAIGN_CHAIN_GENESIS_NOT_EMPTY"):

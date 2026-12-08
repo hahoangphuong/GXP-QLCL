@@ -1072,3 +1072,15 @@ This private queue is NOT a replacement for the previously established
 human-review dossier, regulator source verification, rollback requirements,
 or transactional writer authorization. No database connection, DML,
 production deploy or repair script is added.
+
+
+### V37 — immutable private review verification
+
+`tools/verify_legacy_period_private_review_queue.py` checks both pinned
+file SHA-256 values, private 0600 permissions, and an independently regenerated
+full JSON queue against the previously-qualified V34 ledger. It refuses
+modified reviewer conclusions, Case/Outcome ownership, source visit dates,
+or authorization flags. This verification is NOT itself human approval;
+an operator may never treat an edited V36 queue as a valid replacement
+for the immutable initial review packet. Later human decisions belong in
+a separate, explicitly validated successor register under established policy.

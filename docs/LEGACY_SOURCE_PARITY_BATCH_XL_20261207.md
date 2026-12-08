@@ -691,3 +691,33 @@ the same date; no guessed field swap or historical UPDATE is permitted.
 The original 120 Cases stay in manual source review and all proposed
 changes remain unauthorized. The audit does not implement or grant
 a writer, rollback, or migration.
+
+## V21 VM PASS: all 120 anomalous visit starts alias minutes dates
+
+The operator's V21 audit PASS confirmed: 1,496 eligible Cases,
+1,424 proven missing source visit owners (1,437 segments), and 2,114
+consistent-but-unauthorized owner bundles. Exactly 120 previously
+unexplained start-only dates equal `InspectionOutcome.minutes_recorded_on`;
+all 120 are in the minutes-date alias class, with 114 target dates later
+than the source visit and six earlier. Time-gap counts were:
+42 at 0–7 days after source end, 49 at 8–30, 20 at 31–90,
+one at 91–365, two over one year, six earlier. Case 216 is an
+important ten-year anomaly (2003-09-11 source end, 2013-09-11
+persisted start/minutes date).
+
+The fingerprint strongly suggests an historical cross-field date
+projection may have placed *minutes recorded date* into the
+`inspected_on` scalar field. This is a hypothesis; exact equality
+does not establish which importer code wrote the field or distinguish
+a mistaken import from later operator corrections. The current
+source-bound importer calculates `inspected_on` from the source
+`Ngay K.tra` parser and separately preserves visit segments, which
+is different from the observed rehearsal shape.
+
+V22 exposes a dedicated minutes/date alias evidence panel with
+the entire matching and nonmatching legacy ID inventory, an
+earlier/later split and explicit `source_field_mapping_proven=false`.
+Tests include both positives and a negative case where minutes and
+stored start dates differ. V22 does not produce a writer, doesn't
+reclassify existing dates as errors and leaves historical repairs
+unauthorized.

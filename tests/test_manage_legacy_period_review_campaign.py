@@ -11,7 +11,7 @@ from tools.manage_legacy_period_human_review_register import (
     new_register, append_successor,
 )
 from tools.manage_legacy_period_review_campaign import (
-    new_campaign, verify_campaign, next_campaign,
+    new_campaign, verify_campaign, next_campaign, verify_campaign_transition,
 )
 def _report():
     rows = [{
@@ -227,3 +227,79 @@ def test_v43_rejects_bad_batch_source_hash():
     with pytest.raises(AssertionError):
         verify_campaign(src, queue, after, _loader(files),
                         expected_cases=1, expected_segments=2)
+
+
+def test_v44_transition_accepts_one_batch_and_one_register_successor():
+    src, queue, batch = _context()
+    reg = new_register(batch)
+    files = _files(batch, reg)
+    initial = new_campaign(src, queue, expected_cases=1, expected_segments=2)
+    attached, _ = _advance(src, queue, initial, files)
+    first = verify_campaign_transition(src, queue, initial, attached,
+                                       _loader(files), expected_cases=1,
+                                       expected_segments=2)
+    assert first["transition_kind"] == "BATCH_REGISTERED"
+    assert first["historical_writes_authorized"] == 0
+    reviewed, _ = append_successor(
+        src, queue, batch, reg, _additions(batch, [_entry(batch)]),
+        expected_cases=1, expected_segments=2)
+    files["register-1.json"] = reviewed
+    updated, _ = _advance(src, queue, attached, files, "register-1.json")
+    second = verify_campaign_transition(src, queue, attached, updated,
+                                        _loader(files), expected_cases=1,
+                                        expected_segments=2)
+    assert second["transition_kind"] == "REGISTER_ADVANCED"
+    assert second["reviewed_case_count"] == 1
+    assert second["database_mutated"] is False
+
+
+def test_v44_transition_rejects_forged_predecessor_and_no_change():
+    src, queue, batch = _context()
+    files = _files(batch, new_register(batch))
+    initial = new_campaign(src, queue, expected_cases=1, expected_segments=2)
+    attached, _ = _advance(src, queue, initial, files)
+    forged = deepcopy(attached)
+    forged["previous_campaign_sha256"] = "0" * 64
+    with pytest.raises(ValueError, match="CAMPAIGN_PREDECESSOR_MISMATCH"):
+        verify_campaign_transition(src, queue, initial, forged, _loader(files),
+                                   expected_cases=1, expected_segments=2)
+    unchanged = deepcopy(attached)
+    unchanged["previous_campaign_sha256"] = sha256(canonical_bytes(attached)).hexdigest()
+    with pytest.raises(ValueError, match="CAMPAIGN_TRANSITION_NOT_SINGLE_WINDOW"):
+        verify_campaign_transition(src, queue, attached, unchanged,
+                                   _loader(files), expected_cases=1,
+                                   expected_segments=2)
+
+
+def test_v44_transition_rejects_removed_window():
+    src, queue, batch = _context()
+    files = _files(batch, new_register(batch))
+    initial = new_campaign(src, queue, expected_cases=1, expected_segments=2)
+    attached, _ = _advance(src, queue, initial, files)
+    removed = deepcopy(initial)
+    removed["previous_campaign_sha256"] = sha256(canonical_bytes(attached)).hexdigest()
+    with pytest.raises(ValueError, match="CAMPAIGN_WINDOW_REMOVED"):
+        verify_campaign_transition(src, queue, attached, removed,
+                                   _loader(files), expected_cases=1,
+                                   expected_segments=2)
+
+
+def test_v44_transition_rejects_register_history_rewind():
+    src, queue, batch = _context()
+    reg = new_register(batch)
+    files = _files(batch, reg)
+    initial = new_campaign(src, queue, expected_cases=1, expected_segments=2)
+    attached, _ = _advance(src, queue, initial, files)
+    reviewed, _ = append_successor(
+        src, queue, batch, reg, _additions(batch, [_entry(batch)]),
+        expected_cases=1, expected_segments=2)
+    files["register-1.json"] = reviewed
+    updated, _ = _advance(src, queue, attached, files, "register-1.json")
+    stale = deepcopy(updated)
+    stale["previous_campaign_sha256"] = sha256(canonical_bytes(updated)).hexdigest()
+    stale["batch_entries"][0]["register_filename"] = "register-0.json"
+    stale["batch_entries"][0]["register_file_sha256"] = sha256(
+        canonical_bytes(reg)).hexdigest()
+    with pytest.raises(ValueError, match="SUCCESSOR_NO_NEW_REVIEW"):
+        verify_campaign_transition(src, queue, updated, stale, _loader(files),
+                                   expected_cases=1, expected_segments=2)

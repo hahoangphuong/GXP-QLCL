@@ -1413,3 +1413,26 @@ historical write authorization. Publishing a reviewer conclusion is
 production-like rehearsal evidence, zero Cases are reviewed so far;
 do not construct example additions from the synthetic regression fixtures
 or use synthetic review conclusions as genuine evidence.
+
+
+### V51 — private pending-Case research worklist
+
+`tools/prepare_legacy_period_pending_worklist.py` produces a
+**private-only**, per-window pending-worklist based exclusively on the V49
+attested handoff and V48 current-head. Only the original V39 packet's frozen
+Case/Outcome owner pins, source row SHA, number of visits and required
+evidence checklist are included. The worklist deliberately sets
+`evidence_collected=false` and `reviewer_conclusion=null` for every
+pending item. It does not infer outcomes or fabricate evidence locations.
+
+Modes: `plan` yields aggregate-only statistics without storing any Cases;
+`write` requires a new owner-only private `--worklist-filename` and uses
+exclusive creation; `verify` checks a byte-pinned saved worklist. Always
+provide pinned source/queue, V48 chain, V49 handoff, review group and batch
+offset. Do not print, upload or commit a worklist; it contains private
+Case/Outcome identifiers. A later V50 review advancement invalidates the old
+worklist and requires re-planning against a newly verified V49 handoff.
+
+No file created by V51 is a V41 additions file. Actual reviewer decisions
+and evidence references must enter V41 separately, then pass V50 verification.
+There are no PostgreSQL writes or historical source changes.

@@ -82,6 +82,7 @@ def _report():
 
 
 from tools.triage_legacy_period_review_ledger import build_triage
+from tools.qualify_legacy_period_review_ledger import EXPECTED_SCHEMA, EXPECTED_SOURCE_SHA256
 
 
 def _update_packet(report):

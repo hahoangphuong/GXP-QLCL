@@ -1436,3 +1436,23 @@ worklist and requires re-planning against a newly verified V49 handoff.
 No file created by V51 is a V41 additions file. Actual reviewer decisions
 and evidence references must enter V41 separately, then pass V50 verification.
 There are no PostgreSQL writes or historical source changes.
+
+
+### V52 — evidence-capture template (NOT a review conclusion)
+
+`tools/prepare_legacy_period_evidence_intake.py` prepares an immutable,
+private-only *blank reviewer intake* from a byte-SHA pinned V51 worklist.
+The caller must also pin the expected **canonical** worklist SHA and current
+campaign-head SHA. Each private Case row retains immutable owner/source pins
+and a primary evidence checklist, with intentionally empty reviewer name,
+date, conclusion, rationale and evidence. Both the independent minutes-date
+check and evidence ownership check start false. The template schema is NOT
+V41 additions, is explicitly unreviewed and cannot be published using V50.
+
+`--operation plan` produces only aggregate counts/hashes; `write` creates
+a new owner-only, no-overwrite private file; `verify` compares an independently
+generated blank template to a byte-pinned saved copy. Do not upload these
+templates: Case/Outcome identifiers are private. No reviewer decisions are
+inferred from legacy dates. A human must separately prepare fully supported
+V41 additions after checking the actual source documents, then run V50
+`verify-only` before any V50 metadata publication.

@@ -128,6 +128,7 @@ def main() -> int:
     p.add_argument("--worklist-filename", required=True)
     p.add_argument("--worklist-file-sha256", required=True)
     p.add_argument("--expected-head-sha256", required=True)
+    p.add_argument("--expected-worklist-canonical-sha256", required=True)
     p.add_argument("--intake-filename")
     p.add_argument("--intake-file-sha256")
     args = p.parse_args()
@@ -135,7 +136,8 @@ def main() -> int:
         root = args.private_dir
         _require(_name(args.worklist_filename) and
                  _sha(args.worklist_file_sha256) and
-                 _sha(args.expected_head_sha256),
+                 _sha(args.expected_head_sha256) and
+                 _sha(args.expected_worklist_canonical_sha256),
                  "V52_FILE_REFERENCE")
         if args.operation == "plan":
             _require(args.intake_filename is None and
@@ -162,6 +164,9 @@ def main() -> int:
             os.close(fd)
         worklist = _load(root, args.worklist_filename,
                          args.worklist_file_sha256)
+        _require(sha256(canonical_bytes(worklist)).hexdigest() ==
+                 args.expected_worklist_canonical_sha256,
+                 "V52_WORKLIST_CANONICAL_PIN_DRIFT")
         _require(worklist.get("current_head_file_sha256") ==
                  args.expected_head_sha256, "V52_STALE_WORKLIST")
         intake, receipt = prepare_intake(worklist,

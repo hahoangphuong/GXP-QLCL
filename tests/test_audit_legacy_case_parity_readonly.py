@@ -1695,3 +1695,37 @@ def test_v26_source_minutes_must_not_override_stored_minutes_or_visit():
         "TARGET_INSPECTED_EQUALS_SOURCE_MINUTES_ONLY": 1,
     }
     assert lineage["historical_writes_authorized"] == 0
+
+
+def test_v26_source_minutes_lineage_cross_tab_is_exclusive_per_single_visit_case():
+    from tools.audit_legacy_case_parity_readonly import compare_legacy_source_rows
+    source = [
+        {"ID": "1", "ID CƠ SỞ": "2", "Ngày K.tra": "11-12/03/2016",
+         "B. bản": "2016-03-25 00:00:00+00:00"},
+        {"ID": "2", "ID CƠ SỞ": "2", "Ngày K.tra": "11-12/03/2016",
+         "B. bản": "-"},
+    ]
+    actual = [
+        {"legacy_inspection_id": 1, "legacy_site_id": 2,
+         "inspected_on": "2016-03-25",
+         "outcome_minutes_recorded_on": "2016-03-25"},
+        {"legacy_inspection_id": 2, "legacy_site_id": 2,
+         "inspected_on": "2016-03-11",
+         "inspected_to_on": "2016-03-12"},
+    ]
+    v = compare_legacy_source_rows(source, actual)["independent_source_minutes_lineage"]
+    subtype_key = (
+        "STATE_NULL_SCALAR_DIFF_SEGMENT_MISSING:"
+        "OTHER_PERIOD_MISMATCH_REQUIRES_SOURCE_REVIEW"
+    )
+    assert v["minutes_source_target_by_scalar_subtype"][subtype_key] == {
+        "EXACT_SOURCE_MINUTES_MATCH": 1,
+    }
+    assert v["inspected_alias_to_source_minutes_by_scalar_subtype"][subtype_key] == {
+        "TARGET_INSPECTED_EQUALS_BOTH_SOURCE_AND_TARGET_MINUTES": 1,
+    }
+    assert sum(
+        sum(c.values()) for c in
+        v["minutes_source_target_by_scalar_subtype"].values()
+    ) == 2
+    assert v["historical_writes_authorized"] == 0

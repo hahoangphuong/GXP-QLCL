@@ -798,6 +798,7 @@ def compare_legacy_source_rows(
     segment_inventory_counts: Counter[str] = Counter()
     segment_inventory_samples: dict[str, list[int]] = defaultdict(list)
     segment_source_witnesses: list[dict[str, Any]] = []
+    source_visit_case_review_ledger: list[dict[str, Any]] = []
     visit_admission_counts: Counter[str] = Counter()
     visit_admission_case_samples: dict[str, list[int]] = defaultdict(list)
     visit_admission_expected_segment_counts: Counter[str] = Counter()
@@ -1313,6 +1314,36 @@ def compare_legacy_source_rows(
             lifecycle_guard_counts[lifecycle_guard] += 1
             if len(lifecycle_guard_examples[lifecycle_guard]) < 25:
                 lifecycle_guard_examples[lifecycle_guard].append(identity)
+            # Private, complete Case-level witness. No classification below is
+            # approval, and no canonical row is modified. Keep source ordinal
+            # and calendar chronology independent.
+            source_visit_case_review_ledger.append({
+                "legacy_inspection_id": identity,
+                "legacy_site_id": source_site_id,
+                "case_id": _json_safe(actual.get("case_id")),
+                "case_updated_at": _json_safe(actual.get("case_updated_at")),
+                "outcome_id": _json_safe(actual.get("outcome_id")),
+                "outcome_updated_at": _json_safe(actual.get("outcome_updated_at")),
+                "source_visits": [
+                    {"ordinal": ordinal, "started_on": start, "ended_on": end}
+                    for ordinal, start, end in expected_segments
+                ],
+                "persisted_visits": [
+                    {"ordinal": ordinal, "started_on": start, "ended_on": end}
+                    for ordinal, start, end in observed_segments
+                ],
+                "scalar_before": {
+                    "inspected_on": _json_safe(actual.get("inspected_on")),
+                    "inspected_to_on": _json_safe(actual.get("inspected_to_on")),
+                    "inspection_period_state": actual.get("inspection_period_state"),
+                },
+                "source_minutes_before": _json_safe(actual.get("outcome_minutes_recorded_on")),
+                "admission_review_status": admission,
+                "lifecycle_freshness": freshness,
+                "lifecycle_signals": sorted(lifecycle_signals),
+                "source_visit_stratum": stratum,
+                "historical_write_authorized": False,
+            })
             visit_admission_counts[admission] += 1
             visit_admission_expected_segment_counts[admission] += len(expected_segments)
             if len(visit_admission_case_samples[admission]) < 30:
@@ -1723,6 +1754,22 @@ def compare_legacy_source_rows(
             "transactional_writer_implemented": False,
             "rollback_writer_implemented": False,
             "writes_authorized": 0,
+        },
+        "source_visit_case_review_ledger": {
+            "source": "FROZEN_V1_NOT_CURRENT_WORKBOOK",
+            "records": source_visit_case_review_ledger,
+            "record_count": len(source_visit_case_review_ledger),
+            "expected_segment_count": sum(
+                len(row["source_visits"]) for row in source_visit_case_review_ledger
+            ),
+            "canonical_digest_sha256": __import__("hashlib").sha256(
+                json.dumps(source_visit_case_review_ledger, ensure_ascii=False,
+                           sort_keys=True, separators=(",", ":"), allow_nan=False)
+                .encode("utf-8")
+            ).hexdigest(),
+            "requires_current_source_or_specific_historical_authorization": True,
+            "case_level_review_only": True,
+            "historical_writes_authorized": 0,
         },
         "source_visit_sequence_inventory": {
             "status_counts": dict(sorted(segment_inventory_counts.items())),

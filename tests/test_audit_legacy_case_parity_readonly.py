@@ -1803,3 +1803,49 @@ def test_v28_chronology_independent_of_source_ordinal():
     assert classify_source_minutes_vs_visits(overlapping, "2025-01-10") == (
         "SOURCE_MINUTES_DURING_LAST_VISIT_REVIEW"
     )
+
+
+def test_v32_case_review_ledger_is_complete_owner_bound_and_never_authorizes_write():
+    from hashlib import sha256
+    import json
+    from tools.audit_legacy_case_parity_readonly import compare_legacy_source_rows
+    source = [
+        {"ID": "800", "ID CƠ SỞ": "2", "Ngày K.tra": "03/9/2015, 13/12/2013",
+         "B. bản": "2013-12-13 00:00:00+00:00"},
+        {"ID": "801", "ID CƠ SỞ": "2", "Ngày K.tra": "15-17/10/2025",
+         "B. bản": "2025-10-18 00:00:00+00:00"},
+    ]
+    actual = [
+        {"legacy_inspection_id": 800, "legacy_site_id": 2,
+         "case_id": "case-800", "outcome_id": "outcome-800",
+         "outcome_updated_at": "2026-01-01T00:00:00",
+         "inspected_on": "2013-12-13", "outcome_minutes_recorded_on": "2013-12-13"},
+        {"legacy_inspection_id": 801, "legacy_site_id": 2,
+         "case_id": "case-801", "outcome_id": "outcome-801",
+         "outcome_updated_at": "2026-01-01T00:00:00",
+         "inspected_on": "2025-10-18", "outcome_minutes_recorded_on": "2025-10-18"},
+    ]
+    one = compare_legacy_source_rows(
+        source, actual, verification_rows=[dict(x) for x in actual],
+        segment_rows=[], verification_segment_rows=[],
+    )
+    two = compare_legacy_source_rows(
+        source, actual, verification_rows=[dict(x) for x in actual],
+        segment_rows=[], verification_segment_rows=[],
+    )
+    ledger = one["source_visit_case_review_ledger"]
+    assert ledger["record_count"] == 2
+    assert ledger["expected_segment_count"] == 3
+    assert ledger["records"][0]["legacy_inspection_id"] == 800
+    assert [x["ordinal"] for x in ledger["records"][0]["source_visits"]] == [1, 2]
+    assert ledger["records"][0]["source_visits"][0]["started_on"] == "2015-09-03"
+    assert ledger["records"][0]["source_visits"][1]["started_on"] == "2013-12-13"
+    assert all(item["historical_write_authorized"] is False for item in ledger["records"])
+    assert ledger["historical_writes_authorized"] == 0
+    assert ledger["canonical_digest_sha256"] == two[
+        "source_visit_case_review_ledger"]["canonical_digest_sha256"]
+    assert ledger["canonical_digest_sha256"] == sha256(json.dumps(
+        ledger["records"], ensure_ascii=False, sort_keys=True,
+        separators=(",", ":"), allow_nan=False
+    ).encode("utf-8")).hexdigest()
+    assert one["source_visit_restore_preview"]["writes_authorized"] == 0

@@ -1007,3 +1007,20 @@ The V31 regression explicitly checks inspection and minutes before, after,
 and on the last source visit day, plus missing visit source. It also
 checks INSPECTION_EXECUTED event chronology, preventing the original
 bbkt-over-inspected_at fallback from recurring in this event owner.
+
+
+### V32 — complete private Case-level read-only source visit ledger
+
+Build a full Case-level witness from the existing V31 read-only cohort
+query rather than proposing another writer. The ledger preserves source
+visit ordinal (including ID 800's descending calendar chronology), current
+Case/Outcome owner IDs and updated-at versions, the observed scalar
+projection, persisted child segments, independent-read admission labels,
+lifecycle context and a reproducible SHA-256 over canonical JSON. A row
+with a stable admission label is explicitly *not* a write authorization.
+This report contains private Case dates and owner IDs: keep the JSON
+on the rehearsal VM, mode 0600, and share only aggregate statistics,
+counts and hashes. Current workbook or explicit source authorization,
+fresh Case/Outcome evidence, independent verification, an authorized
+transactional writer and rollback still remain mandatory before repair.
+No DML, repair executable, migration or deployment is added.

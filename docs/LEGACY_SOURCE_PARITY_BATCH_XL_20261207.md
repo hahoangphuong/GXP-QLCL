@@ -888,3 +888,60 @@ parser and preserve unparseable/compound raw evidence before any
 future import run. Do not mutate rehearsal rows from this audit PR
 and do not add an automatic mapping from minutes dates to inspection
 dates.
+
+
+### V27 — Source-relative chronology inside the 1,148 triple-equal cohort
+
+The V26 equality `target.inspected_on = target.minutes_recorded_on =
+source B. bản` does **not** establish whether source minutes occurred on the
+last visit, later, or earlier. V27 partitions *only* exact triple-equal
+records by comparing the independently parsed source minutes day with
+**all** ordered `db.ktra.Ngày K.tra` visit segments. Exclusive classes
+distinguish: after last visit; on last visit end; during last visit; within
+an earlier visit; between visits; before all visits. Bound sample IDs
+and exact counts stay in the read-only report under
+`independent_source_minutes_lineage.triple_equal_source_minutes_vs_source_visits`.
+No comparison uses a target inspection scalar as the reference timeline.
+A minutes day before a visit remains **Review**, never an automatic error.
+
+Historical Git review at V27 verified that the
+`backend/app/domain/phase2_import.py` implementation at commit
+`519741de4690fa6ba5860d4f0e51eaeb469e58de` (2026-10-15)
+already derived `inspected_on` from `Ngày K.tra` and created
+`InspectionPeriodSegment` records. Therefore this specific known
+source implementation does not explain a bulk projection of `B. bản`
+into `inspected_on`. This **does not** exclude a different legacy
+importer, migration, pre-existing DB transformation, or subsequent
+operator modification. No historical writer SHA has been proven.
+The present `B. bản -> bbkt_reference` prospective import gap remains
+separate and is **not** silently repaired using the read-only
+`legacy_db_ktra_reconciliation.py` functions (which explicitly prohibit
+production importer use).
+
+#### Conditional recovery plan — no apply authorization
+
+1. Approve provenance of the authoritative workbook/version for each
+   `db.ktra` row, checking divergent screenshot data independently.
+2. Freeze a source digest, document exact Case/Site/Outcome UUID and
+   `InspectionPeriodSegment` owner identity, and reject duplicate or
+   missing owners rather than inventing target IDs.
+3. Compare two independent PostgreSQL read snapshots including row
+   versions, timestamps, child and event counts; refuse stale owners
+   and cases with unverifiable post-import changes.
+4. Preserve original `B. bản` raw representation and review all ten
+   complex cases; keep 17 early-minutes cases as review (including the
+   prior-visit minutes case). Do not coerce these to a final-day scalar.
+5. Propose an ordered source-segment repair only where the original
+   visit sequence is proven, preserving all 12 multi-visit cases and
+   guarding against duplicate ordinals and overlapping child writes.
+   Missing child/version bundles must be escalated separately, not
+   included as safe updates.
+6. After separate explicit source and operator approval, require a
+   verified database backup and rehearsed restore, an exact row-version
+   and before-value compare-and-swap, bounded transactions, immutable
+   before/after evidence, rollback plan, postflight parity and
+   idempotent no-op second pass. Any failed owner/version or timeline
+   witness must abort the affected transaction.
+7. Until all prerequisites are met, maintain
+   `historical_writes_authorized=0`; the V27 audit has no DML or
+   changed apply authorization.

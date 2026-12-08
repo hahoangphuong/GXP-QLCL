@@ -2,7 +2,7 @@
 from datetime import date
 import pytest
 from tools.audit_legacy_minutes_cohort_readonly import (
-    classify_owner, audit_cohort, source_minutes,
+    classify_owner, audit_cohort, source_minutes, classify_source_value,
 )
 from backend.app.domain.inspection_minutes_source import parse_source_minutes
 
@@ -90,3 +90,26 @@ def test_fail_closed_unknown_child_owner():
     children[0]["outcome_id"] = "other"
     with pytest.raises(ValueError, match="V61_ORPHAN_CHILD"):
         audit_cohort({554: raw}, [owner], children)
+
+
+@pytest.mark.parametrize("raw,expected", [
+    (None, "EMPTY"), ("", "EMPTY"), (" ", "EMPTY"),
+    ("-", "MISSING_SENTINEL"), ("???", "MISSING_SENTINEL"),
+    ("\\\\", "MISSING_SENTINEL"),
+    ("Nguyễn Đức Toàn", "UNPARSED_TEXT"),
+    ("2024-10-28 00:00:00+00:00", "SINGLE"),
+    ("21-06-2019; 15/02/2020", "MULTI"),
+    ("15-10-2022 và 02/8/2023", "MULTI"),
+])
+def test_v62_source_semantics_distinguish_sentinel_from_unparsed_text(raw, expected):
+    assert classify_source_value(raw) == expected
+
+
+def test_v62_missing_canonical_breakdown_does_not_invent_migration_decisions():
+    result = audit_cohort({1: "-", 2: "Person Name", 3: "", 4: "2024-10-28"}, [], [])
+    assert result["canonical_missing_by_source_class"] == {
+        "EMPTY": 1, "MISSING_SENTINEL": 1,
+        "SINGLE": 1, "UNPARSED_TEXT": 1,
+    }
+    assert result["canonical_classes"] == {"CANONICAL_CASE_MISSING": 4}
+    assert result["historical_writes_authorized"] == 0

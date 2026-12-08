@@ -628,3 +628,39 @@ review and causal investigation, **never an automated replacement**.
 Do not sum lifecycle signal group counts; they are overlapping.
 Approval still requires an identified current source and explicit
 historical remediation authority. No writer is implemented.
+
+## V18 receipt; V19/V20 investigation and independent freshness
+
+The V18 operator audit on `gxp_legacy_rehearsal` PASS confirmed all
+1,412 single-source-visit Cases split exactly into 269 matching scalar
+dates, 772 end-only legacy projections, 240 missing single-day ends,
+10 missing multi-day ends, one missing both dates and 120 unexplained
+scalar mismatches. Twelve multi-visit Cases remain separate. The
+owner-bundle digest and 3,040 proposal hash were unchanged and
+`historical_writes_authorized=0`.
+
+V19 is a separate chronology-only taxonomy **of exactly the 120
+unexplained mismatches**. It distinguishes mismatched start-only,
+end-only, reversed range, disjoint source/target intervals, inclusive
+containment and partial overlap. The full ID set is printed by
+subcategory (maximum 120 per subcategory), along with bounded
+source/target dates to support human investigation. The category
+`OTHER_PERIOD_MISMATCH_REQUIRES_SOURCE_REVIEW` is never
+placed on an automated repair path; classification alone is not proof
+of importer error.
+
+V20 rechecks the V16/V17 lifecycle context independently against the
+second PostgreSQL cohort SELECT. It compares the exact Case UUID,
+legacy and Site IDs, Case state and `updated_at`, Outcome UUID and
+`updated_at`, event/decision counts, site-certificate context,
+final evaluation and minutes date. Changed, duplicated, absent or
+unverified second observations receive separate blocking
+classifications. A consistent second observation is
+`LIFECYCLE_CONTEXT_STABLE_NOT_AUTHORIZED`: it cannot prove that
+no changes occurred after the second read or authorize applying frozen
+V1 data. Tests deliberately mutate Case lifecycle, freshness, event
+and site-certificate context while leaving period data identical.
+
+No PR artifact implements a write endpoint, one-off migration,
+rollback runner or automatic source selection; every ledger remains
+diagnostic and read only.

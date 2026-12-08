@@ -1514,3 +1514,25 @@ second and later reviewer iterations. Prior V52 zero-review file bytes and
 canonical hashes are unchanged; the existing V52 artifact is not rewritten.
 V53 continues to require independently reverified V51 provenance against
 the current chain/head, so a counterfeit reviewed count has no authority.
+
+
+### V56 — real-source chronology reconnaissance, not reviewer adjudication
+
+`tools/inspect_legacy_multivisit_evidence_gaps.py` is a **read-only**,
+SHA-pinned 12-Case/25-visit calendar diagnostic. It verifies the frozen
+queue, V48 chain, V49 handoff and V51/V52 artifacts before emitting a
+de-identified `MV-01`–`MV-12` per-Case timeline with source visit
+ordinals, frozen visit start/end days, extracted ISO dates from the
+previously observed scalar/minutes fields, chronology status codes and
+overlap/gap flags. It does not print private Case/Outcome/site IDs, names
+or document free text. It is a *lead sheet* for locating actual signed
+inspection decisions, travel/visit records, inspection minutes and
+amendments.
+
+**Important:** the frozen V1 snapshot explicitly says
+`source_workbook_compared=false`. V56 cannot prove the actual field
+visit dates, authoritatively link the documents or create human review
+conclusions, even when its date strings are internally consistent. Every
+Case remains `NOT_DONE_CURRENT_WORKBOOK_AND_PRIMARY_DOCUMENTS` until a
+human reviews genuine primary records. A reviewer must examine both
+`Ngày K.tra` and `B. bản` separately; no database or head writes.

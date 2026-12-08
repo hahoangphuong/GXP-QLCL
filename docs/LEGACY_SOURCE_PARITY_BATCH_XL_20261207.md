@@ -830,3 +830,42 @@ The V25 qualification remains read-only, uses the same pinned source
 and twice-read destination owners, and authorizes zero historical
 writes. No minutes date is inferred from an inspection date or vice
 versa.
+
+## V25/V26: source-level provenance of independent minutes and inspection dates
+
+The V24 read-only rehearsal operator receipt confirmed 1,424 KNOWN
+source visits, 1,437 absent source segments and 17 minutes dates
+earlier than the last source visit. V25 adds a review-only partition
+of those 17 relative to the complete sequence of source visits:
+before all visits, within a visit before final day, between separate
+visits or within an earlier visit. It never treats an unusual timeline
+as a hard database violation.
+
+Direct inspection of the pinned frozen V1 JSON confirms that
+`db.ktra.Ngày K.tra` and `db.ktra.B. bản` are separate source
+columns. `B. bản` is predominantly a scalar date but also contains
+blank, '-' and complex semicolon-separated date expressions or free
+text. The source-bound importer currently places `Ngày K.tra`
+into `InspectionOutcome.inspected_on` and normalized visit segments;
+the `B. bản` source is mapped separately as a legacy minutes reference.
+This difference is meaningful for historical provenance and cannot
+be reconciled by copying a minutes date into an inspection date.
+
+V26 adds the source column `B. bản` to the *frozen-source side* of
+the audit. For each source-KNOWN visit Case, it classifies the
+source minutes date against the independently persisted
+`InspectionOutcome.minutes_recorded_on`, and separately
+compares any parsed source minutes date with the persisted
+`inspected_on`. Complex/unparseable source minutes expressions
+are held for review and **never coerced into a single day**.
+The source-to-target provenance matrix provides counts and bounded
+legacy IDs per class. Even an exact triple match between frozen
+source minutes, stored minutes and stored `inspected_on` does not
+establish the historical writer or grant authority to change either
+field. These additional categories cannot alter the existing
+3,040 scalar proposals or the no-write authorization.
+
+Unit tests include an exact source-minutes match, an unfilled source
+minutes value, a complex two-date string, contradictory persisted
+minutes, and a missing target minutes date that happens to equal
+the stored inspection start. The entire V26 audit remains read-only.

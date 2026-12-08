@@ -99,7 +99,7 @@ def review_queue(report: dict, *, expected_cases: int = 1424,
 
 def write_private_exclusive(output: Path, payload: dict) -> None:
     """Create an immutable private packet exclusively inside an owned directory."""
-    _write_private_bytes(output, canonical_bytes(payload) + b"\\n")
+    _write_private_bytes(output, canonical_bytes(payload) + b"\n")
 
 
 def main() -> int:

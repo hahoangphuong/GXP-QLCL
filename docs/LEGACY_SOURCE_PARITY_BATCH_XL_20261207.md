@@ -869,3 +869,22 @@ Unit tests include an exact source-minutes match, an unfilled source
 minutes value, a complex two-date string, contradictory persisted
 minutes, and a missing target minutes date that happens to equal
 the stored inspection start. The entire V26 audit remains read-only.
+
+### Future source-bound importer mapping issue discovered (not changed in V26)
+
+Inspection of `backend/app/domain/phase2_import.py` identifies a
+separate future-import contract gap: `FIELD_ALIASES` currently maps
+frozen `db.ktra.B. bản` to `bbkt_reference`, and the Case import
+passes that raw value into
+`InspectionOutcome.bbkt_reference` but does not populate
+`InspectionOutcome.minutes_recorded_on` or
+`minutes_legacy_raw` in the same constructor. Since the frozen
+`B. bản` column contains mostly real dates plus a few complex
+expressions/free text, this is **not** an appropriate substitute
+for a typed minutes date. It is also independent from
+`Ngày K.tra`, which the current importer correctly parses as
+visit segments. Design a separately qualified source-bound minutes
+parser and preserve unparseable/compound raw evidence before any
+future import run. Do not mutate rehearsal rows from this audit PR
+and do not add an automatic mapping from minutes dates to inspection
+dates.

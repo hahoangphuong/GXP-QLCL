@@ -1166,3 +1166,45 @@ Case IDs, or Outcome IDs across batches, altered source hashes and untrusted
 registers. Progress receipts contain only batch and review counts; no Case
 IDs, dates or individual reviewer conclusions. Neither register progress
 nor source-supported conclusions authorize restoration or migration.
+
+
+### V44 — independent campaign predecessor/successor qualification
+
+The new `verify-transition` operation in
+`tools/manage_legacy_period_review_campaign.py` accepts a SHA-pinned
+predecessor manifest and SHA-pinned successor manifest under the same
+private directory, together with the frozen source report and review queue.
+It validates both manifests independently, requires the exact predecessor
+digest, proves the previous set of registered windows was not reduced,
+identifies exactly **one** newly registered or advanced window, and
+reconstructs the *only* permitted successor using the original V43
+`next_campaign` owner and V42 immutable register-successor proof.
+A full canonical-byte comparison prevents hidden changes to the other
+25 windows, source pointers, approvals or manifest metadata. The output
+is aggregate-only, contains no Case IDs and always reports
+`historical_writes_authorized=0`.
+
+Example usage (all paths and hashes must be independently supplied from
+the private VM; do not print the underlying manifest contents):
+
+```bash
+/opt/gxp/current-venv/bin/python -m tools.manage_legacy_period_review_campaign \
+  --operation verify-transition \
+  --source-report "$PRIVATE_DIR/source-report.json" \
+  --expected-report-sha256 "$SOURCE_REPORT_SHA256" \
+  --private-queue "$PRIVATE_DIR/queue.json" \
+  --expected-queue-sha256 "$QUEUE_SHA256" \
+  --private-dir "$PRIVATE_DIR" \
+  --predecessor-campaign "$PRIVATE_DIR/campaign-predecessor.json" \
+  --expected-predecessor-campaign-sha256 "$PREDECESSOR_SHA256" \
+  --campaign "$PRIVATE_DIR/campaign-successor.json" \
+  --expected-campaign-sha256 "$SUCCESSOR_SHA256"
+```
+
+**Limit:** a valid predecessor/successor pair does not prove the predecessor
+is the globally latest head. A separate operator-controlled, serialized
+current-head ledger or mutually exclusive review handoff is still required
+before parallel reviewer updates are accepted as authoritative. Do not
+use a stale campaign manifest to advance an operational head. The tool
+does not validate external primary evidence, approve any Case, change
+the DB, install a repair writer or permit migration.

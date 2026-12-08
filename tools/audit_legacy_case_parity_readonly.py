@@ -612,6 +612,40 @@ def preview_source_visit_admission(
     return "SOURCE_VISITS_STABLE_MISSING_NOT_AUTHORIZED"
 
 
+def classify_unexplained_period_mismatch(
+    source_start: str, source_end: str,
+    actual_start: str | None, actual_end: str | None,
+) -> str:
+    """Review taxonomy only. No category here is a repair instruction."""
+    from datetime import date
+
+    if actual_start is None:
+        return "TARGET_END_WITHOUT_START" if actual_end else "TARGET_EMPTY_UNEXPECTED"
+    if actual_end and actual_end < actual_start:
+        return "TARGET_REVERSED_RANGE"
+    if actual_end is None:
+        if actual_start < source_start:
+            return "START_ONLY_EARLIER_THAN_SOURCE"
+        if actual_start > source_end:
+            return "START_ONLY_LATER_THAN_SOURCE"
+        return "START_ONLY_WITHIN_SOURCE_RANGE"
+    if actual_start == actual_end:
+        if actual_start < source_start:
+            return "SINGLE_DAY_BEFORE_SOURCE"
+        if actual_start > source_end:
+            return "SINGLE_DAY_AFTER_SOURCE"
+        return "SINGLE_DAY_WITHIN_SOURCE_RANGE"
+    if actual_end < source_start:
+        return "RANGE_ENTIRELY_BEFORE_SOURCE"
+    if actual_start > source_end:
+        return "RANGE_ENTIRELY_AFTER_SOURCE"
+    if actual_start <= source_start and actual_end >= source_end:
+        return "TARGET_RANGE_CONTAINS_SOURCE"
+    if actual_start >= source_start and actual_end <= source_end:
+        return "TARGET_RANGE_WITHIN_SOURCE"
+    return "PARTIALLY_OVERLAPPING_RANGE"
+
+
 def compare_legacy_source_rows(
     source_rows: list[dict[str, Any]], target_rows: list[dict[str, Any]],
     *, verification_rows: list[dict[str, Any]] | None = None,
@@ -670,6 +704,9 @@ def compare_legacy_source_rows(
     scalar_shape_samples: dict[str, list[int]] = defaultdict(list)
     scalar_shape_lifecycle_patterns: dict[str, Counter[str]] = defaultdict(Counter)
     scalar_shape_segment_counts: Counter[str] = Counter()
+    unexplained_categories: Counter[str] = Counter()
+    unexplained_category_ids: dict[str, list[int]] = defaultdict(list)
+    unexplained_review_witnesses: list[dict[str, Any]] = []
     source_by_id: dict[int, dict[str, Any]] = {}
     blocked_source: list[dict[str, Any]] = []
     # This audit is executed from a pinned PR file against a deployed main
@@ -930,6 +967,21 @@ def compare_legacy_source_rows(
                     shape = "BOTH_DATES_MISSING"
                 else:
                     shape = "OTHER_PERIOD_MISMATCH_REQUIRES_SOURCE_REVIEW"
+                if shape == "OTHER_PERIOD_MISMATCH_REQUIRES_SOURCE_REVIEW":
+                    category = classify_unexplained_period_mismatch(
+                        expected_start, expected_end, start, end,
+                    )
+                    unexplained_categories[category] += 1
+                    if len(unexplained_category_ids[category]) < 120:
+                        unexplained_category_ids[category].append(identity)
+                    if len(unexplained_review_witnesses) < 30:
+                        unexplained_review_witnesses.append({
+                            "legacy_inspection_id": identity,
+                            "source_dates": [expected_start, expected_end],
+                            "persisted_dates": [start, end],
+                            "review_reason": category,
+                            "write_authorized": False,
+                        })
                 shape = stratum + ":" + shape
                 scalar_shape_counts[shape] += 1
                 scalar_shape_segment_counts[shape] += 1
@@ -1233,6 +1285,13 @@ def compare_legacy_source_rows(
         "lifecycle_provenance_risk": {
             "signal_pattern_counts": dict(sorted(lifecycle_signal_patterns.items())),
             "signal_pattern_samples": dict(sorted(lifecycle_pattern_examples.items())),
+            "unexplained_scalar_period_review": {
+                "category_counts": dict(sorted(unexplained_categories.items())),
+                "category_legacy_ids": dict(sorted(unexplained_category_ids.items())),
+                "bounded_witnesses": unexplained_review_witnesses,
+                "category_is_auto_repair": False,
+                "historical_writes_authorized": 0,
+            },
             "single_visit_scalar_subtypes": {
                 "counts": dict(sorted(scalar_shape_counts.items())),
                 "segments_by_subtype": dict(sorted(scalar_shape_segment_counts.items())),
@@ -1429,7 +1488,7 @@ def inspect_cohort(*, runtime_env_path: str, source_path: str) -> dict[str, Any]
             ]
             connection.rollback()
             return {
-                "schema": "GXP_LEGACY_V1_COHORT_DB_ONLY_AUDIT_V18",
+                "schema": "GXP_LEGACY_V1_COHORT_DB_ONLY_AUDIT_V19",
                 "database": REHEARSAL_DB,
                 "revision": revision,
                 "source_sha256": sha256(data).hexdigest(),

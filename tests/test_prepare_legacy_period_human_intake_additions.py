@@ -69,7 +69,7 @@ def test_v53_manual_entry_converts_only_human_filled_fields(tmp_path):
     ("evidence_ownership_confirmed", False, "V53_REVIEWER_ATTESTATIONS_REQUIRED"),
     ("minutes_date_checked_separately", False, "V53_REVIEWER_ATTESTATIONS_REQUIRED"),
     ("reviewer_reference", None, "V53_PARTIAL_REVIEW_NOT_ACCEPTED"),
-    ("conclusion", "SOURCE_VISITS_SUPPORTED", "REGISTER_INDEPENDENT_PRIMARY_EVIDENCE"),
+    ("conclusion", "SOURCE_VISITS_SUPPORTED", "V53_POSITIVE_NEEDS_DISTINCT_DOCUMENT_REFERENCES"),
     ("historical_write_authorized", True, "V53_CASE_OWNER_OR_SOURCE_DRIFT"),
 ])
 def test_v53_rejects_incomplete_or_forged_reviews(tmp_path, field, value, code):

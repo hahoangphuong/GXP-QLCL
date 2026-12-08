@@ -1587,3 +1587,17 @@ This improvement does **not** authenticate scanned minutes, determine
 document ownership, re-order inspection segments, update Case/Outcome
 periods or grant historical write authorization. Real private V48–V52
 qualification remains a separate VM replay gate.
+
+
+### V58 parser-owner consolidation
+
+A second code inspection confirmed that the production prospective-import
+owner already implements `parse_source_minutes` in
+`backend.app.domain.inspection_minutes_source`. The V58 audit classifier
+was refactored to **reuse that exact parser** instead of creating a competing
+DMY grammar. Its classification adds only source-cell presence and parse
+status; parse failures preserve raw evidence without guessing. Shared-owner
+parity regression checks every reported parsed date. Newline-separated
+multiple dates remain unresolved under the current owner grammar; this
+change deliberately does not broaden production imports under cover of
+an audit-only source investigation.

@@ -666,6 +666,10 @@ def compare_legacy_source_rows(
     visit_context_strata: Counter[str] = Counter()
     visit_context_samples: dict[str, list[int]] = defaultdict(list)
     visit_context_segment_counts: Counter[str] = Counter()
+    scalar_shape_counts: Counter[str] = Counter()
+    scalar_shape_samples: dict[str, list[int]] = defaultdict(list)
+    scalar_shape_lifecycle_patterns: dict[str, Counter[str]] = defaultdict(Counter)
+    scalar_shape_segment_counts: Counter[str] = Counter()
     source_by_id: dict[int, dict[str, Any]] = {}
     blocked_source: list[dict[str, Any]] = []
     # This audit is executed from a pinned PR file against a deployed main
@@ -905,6 +909,33 @@ def compare_legacy_source_rows(
                     stratum = "STATE_KNOWN_SCALAR_DIFF_SEGMENT_MISSING"
                 else:
                     stratum = "STATE_NULL_SCALAR_DIFF_SEGMENT_MISSING"
+            # Subdivide *every* single-visit scalar projection, including
+            # the 120 unexplained mismatches. This is diagnostic-only:
+            # a coherent scalar state does not authorize a V1 restore.
+            if len(expected_segments) == 1:
+                start = actual.get("inspected_on")
+                end = actual.get("inspected_to_on")
+                start = str(start)[:10] if start is not None else None
+                end = str(end)[:10] if end is not None else None
+                expected_start, expected_end = expected_segments[0][1:]
+                if (start, end) == (expected_start, expected_end):
+                    shape = "FULL_PERIOD_MATCH"
+                elif start == expected_end and end is None and expected_start != expected_end:
+                    shape = "END_ONLY_LEGACY_PROJECTION"
+                elif start == expected_start and end is None and expected_start == expected_end:
+                    shape = "SINGLE_DAY_END_MISSING"
+                elif start == expected_start and end is None:
+                    shape = "MULTIDAY_END_MISSING"
+                elif start is None and end is None:
+                    shape = "BOTH_DATES_MISSING"
+                else:
+                    shape = "OTHER_PERIOD_MISMATCH_REQUIRES_SOURCE_REVIEW"
+                shape = stratum + ":" + shape
+                scalar_shape_counts[shape] += 1
+                scalar_shape_segment_counts[shape] += 1
+                scalar_shape_lifecycle_patterns[shape][signal_pattern] += 1
+                if len(scalar_shape_samples[shape]) < 30:
+                    scalar_shape_samples[shape].append(identity)
             visit_context_strata[stratum] += 1
             visit_context_segment_counts[stratum] += len(expected_segments)
             if len(visit_context_samples[stratum]) < 20:
@@ -1202,6 +1233,17 @@ def compare_legacy_source_rows(
         "lifecycle_provenance_risk": {
             "signal_pattern_counts": dict(sorted(lifecycle_signal_patterns.items())),
             "signal_pattern_samples": dict(sorted(lifecycle_pattern_examples.items())),
+            "single_visit_scalar_subtypes": {
+                "counts": dict(sorted(scalar_shape_counts.items())),
+                "segments_by_subtype": dict(sorted(scalar_shape_segment_counts.items())),
+                "sample_legacy_ids": dict(sorted(scalar_shape_samples.items())),
+                "lifecycle_pattern_counts": {
+                    key: dict(sorted(counts.items()))
+                    for key, counts in sorted(scalar_shape_lifecycle_patterns.items())
+                },
+                "other_mismatch_requires_individual_review": True,
+                "writes_authorized": 0,
+            },
             "visit_context_strata": dict(sorted(visit_context_strata.items())),
             "visit_context_segments": dict(sorted(visit_context_segment_counts.items())),
             "visit_context_samples": dict(sorted(visit_context_samples.items())),
@@ -1387,7 +1429,7 @@ def inspect_cohort(*, runtime_env_path: str, source_path: str) -> dict[str, Any]
             ]
             connection.rollback()
             return {
-                "schema": "GXP_LEGACY_V1_COHORT_DB_ONLY_AUDIT_V17",
+                "schema": "GXP_LEGACY_V1_COHORT_DB_ONLY_AUDIT_V18",
                 "database": REHEARSAL_DB,
                 "revision": revision,
                 "source_sha256": sha256(data).hexdigest(),

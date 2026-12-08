@@ -705,6 +705,8 @@ def compare_legacy_source_rows(
     unexplained_categories: Counter[str] = Counter()
     unexplained_category_ids: dict[str, list[int]] = defaultdict(list)
     unexplained_review_witnesses: list[dict[str, Any]] = []
+    lifecycle_freshness_counts: Counter[str] = Counter()
+    lifecycle_freshness_samples: dict[str, list[int]] = defaultdict(list)
     source_by_id: dict[int, dict[str, Any]] = {}
     blocked_source: list[dict[str, Any]] = []
     # This audit is executed from a pinned PR file against a deployed main
@@ -912,6 +914,32 @@ def compare_legacy_source_rows(
                 lifecycle_signals.append("FINAL_EVALUATION_PRESENT")
             if actual.get("outcome_minutes_recorded_on") is not None:
                 lifecycle_signals.append("MINUTES_RECORDED")
+            # Case lifecycle and related owner evidence must be stable across
+            # both independent database reads before trusting even the *triage*
+            # category. This does not prove later business correctness.
+            if verification_rows is None:
+                freshness = "LIFECYCLE_SECOND_READ_MISSING"
+            elif identity in duplicate_fresh:
+                freshness = "LIFECYCLE_SECOND_READ_AMBIGUOUS"
+            elif identity not in fresh_by_id:
+                freshness = "LIFECYCLE_SECOND_READ_CASE_DISAPPEARED"
+            else:
+                latest = fresh_by_id[identity]
+                keys = (
+                    "legacy_inspection_id", "legacy_site_id", "case_id",
+                    "case_updated_at", "case_state", "outcome_id",
+                    "outcome_updated_at", "inspection_event_count",
+                    "inspection_decision_count", "site_certificate_context_count",
+                    "outcome_final_evaluation", "outcome_minutes_recorded_on",
+                )
+                freshness = (
+                    "LIFECYCLE_CONTEXT_STABLE_NOT_AUTHORIZED"
+                    if all(actual.get(key) == latest.get(key) for key in keys)
+                    else "LIFECYCLE_CONTEXT_CHANGED_REQUIRES_NEW_AUDIT"
+                )
+            lifecycle_freshness_counts[freshness] += 1
+            if len(lifecycle_freshness_samples[freshness]) < 25:
+                lifecycle_freshness_samples[freshness].append(identity)
             if not lifecycle_signals:
                 lifecycle_signals.append("NO_CHECKED_LIFECYCLE_SIGNAL")
             for signal in lifecycle_signals:
@@ -1281,6 +1309,12 @@ def compare_legacy_source_rows(
             key: dict(sorted(value.items())) for key, value in sorted(source_field_presence.items())
         },
         "lifecycle_provenance_risk": {
+            "independent_context_freshness": {
+                "counts": dict(sorted(lifecycle_freshness_counts.items())),
+                "sample_legacy_ids": dict(sorted(lifecycle_freshness_samples.items())),
+                "source_approval": "NOT_APPROVED_FROZEN_V1",
+                "writes_authorized": 0,
+            },
             "signal_pattern_counts": dict(sorted(lifecycle_signal_patterns.items())),
             "signal_pattern_samples": dict(sorted(lifecycle_pattern_examples.items())),
             "unexplained_scalar_period_review": {
@@ -1486,7 +1520,7 @@ def inspect_cohort(*, runtime_env_path: str, source_path: str) -> dict[str, Any]
             ]
             connection.rollback()
             return {
-                "schema": "GXP_LEGACY_V1_COHORT_DB_ONLY_AUDIT_V19",
+                "schema": "GXP_LEGACY_V1_COHORT_DB_ONLY_AUDIT_V20",
                 "database": REHEARSAL_DB,
                 "revision": revision,
                 "source_sha256": sha256(data).hexdigest(),

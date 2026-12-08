@@ -402,3 +402,32 @@ authority, and verify complete owner state in an ACID transaction.
 The current implementation remains read-only, no rollback/apply
 engine is present, and 59 missing InspectionPlan child records
 must remain blocked.
+
+## V13 independent persisted inspection-period segments
+
+An extra read-only query now inspects the actual
+`inspection_period_segment` records belonging to eligible legacy
+`InspectionOutcome` owners. This addresses an important missing
+reconciliation dimension: the scalar `inspected_on` /
+`inspected_to_on` projection can disagree with source while the
+normalized actual visit segment already matches the source. For
+each of the 1,412 one-visit source rows, V13 distinguishes:
+`EXACT_SINGLE_SEGMENT_MATCH`,
+`SINGLE_SEGMENT_CONFLICT`, `NO_PERSISTED_SEGMENTS`,
+`MULTIPLE_PERSISTED_SEGMENTS`, and
+`NO_INSPECTION_OUTCOME_OWNER`, with up to 30 source legacy IDs
+per class. Synthetic tests cover exact, conflicting, missing and
+duplicate-segment structures, and mark absent query evidence
+`SEGMENTS_NOT_QUERIED` rather than implying successful validation.
+
+A match in `inspection_period_segment` is **not** evidence to
+overwrite scalar dates automatically. In particular, multiple visits
+must remain multiple visits, and the source V1 snapshot cannot
+override later operator amendments without authoritative review.
+No segment writer, scalar date writer, rollback writer, or approval
+path exists in this PR.
+
+The aggregate V13 output must be reviewed alongside the V12
+per-owner independent field gate and cross-group owner bundle
+conflict summary. This is one read-only diagnostic batch;
+the operator is not asked to run separate source/owner/segment passes.

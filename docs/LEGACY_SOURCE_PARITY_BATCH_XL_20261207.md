@@ -1110,3 +1110,14 @@ reviewer, date, notes and conclusion remain empty. Every Case stays
 Human conclusions must be stored separately under a future distinct approval
 schema and cannot be produced by this builder. No SQL, API, migration,
 automatic adjudication or historical write path is added.
+
+
+### V40 — whole-cohort batch scheduling without per-Case export
+`tools/plan_legacy_period_review_batches.py` verifies the complete private
+V34 report and immutable V38 queue and computes zero-based review group
+windows (maximum 60 records). It reuses V39's exact source-pinned packet
+builder to hash each planned batch, enforces full 1424-Case/1437-visit
+coverage without overlap, and prints no Case IDs or exact dates. At size
+60 the frozen V35 group totals yield 26 planned batches: 1 multivisit,
+20 scalar-and-segments, and 5 segments-only. These are schedules for
+human review, NOT approvals or migration instructions. Database writes remain 0.

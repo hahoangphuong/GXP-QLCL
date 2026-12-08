@@ -1051,3 +1051,8 @@ them with the auditor's independent V27 cohort totals. This distinguishes
 a code-proven historic fallback mechanism from case-specific causation:
 a date match remains diagnostic only, never proof that a given row was
 written by the old importer, and never permits a historical write.
+
+
+### V35 — qualified aggregate-only review triage
+
+Only a V34-qualified private ledger can be processed by `tools/triage_legacy_period_review_ledger.py`. It builds mutually exclusive **review** buckets: multivisit sequence (12 cases), scalar and segment mismatch (1143), and scalar exact / missing segments (269). Their source-segment counts must total 1437. Each bucket includes non-identifying histograms for minutes/inspection-date alias, minutes chronology and lifecycle signals. No Case IDs, owner UUIDs or dates appear on stdout. Prioritization does not infer old-importer writer attribution or authorize correction. The tool neither opens a database connection nor writes to the database.

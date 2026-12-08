@@ -7,6 +7,9 @@ This tool never fills blanks, invents evidence or publishes campaign metadata.
 from __future__ import annotations
 
 import argparse
+from contextlib import contextmanager
+import fcntl
+import os
 from hashlib import sha256
 import json
 from pathlib import Path
@@ -22,7 +25,9 @@ from tools.prepare_legacy_period_evidence_intake import verify_intake
 from tools.prepare_legacy_period_pending_worklist import _load, verify_pending_worklist
 from tools.legacy_period_qualification_scope import qualification_scope
 from tools.private_historical_review_files import _private_dir
-from tools.publish_legacy_period_campaign_head import _load_head
+from tools.publish_legacy_period_campaign_head import (
+    LOCK_NAME, _load_head, _regular_owned_private,
+)
 from tools.qualify_legacy_period_review_ledger import _require
 
 REVIEW_FIELDS = frozenset({
@@ -137,6 +142,37 @@ def prepare_additions(source: dict, queue: dict, batch: dict, register: dict,
     }
 
 
+@contextmanager
+def pinned_campaign_head(root: Path, expected_sha: str):
+    """Share V45/V50 exclusive head lock across V53 validation AND output.
+
+    Without this lock a V50 publisher could advance the head after V53's
+    stale check but before V53 writes a genuine-looking V41 additions file.
+    Only cooperating campaign publishers are covered by the lock.
+    """
+    _require(_sha(expected_sha), "V53_INVALID_HEAD_PIN")
+    fd = _private_dir(root)
+    lock_fd = None
+    try:
+        flags = os.O_RDWR | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0)
+        lock_fd = os.open(LOCK_NAME, flags, 0o600, dir_fd=fd)
+        _regular_owned_private(lock_fd)
+        fcntl.flock(lock_fd, fcntl.LOCK_EX)
+        try:
+            head = _load_head(fd)
+            _require(head is not None and
+                     head["campaign_file_sha256"] == expected_sha,
+                     "V53_STALE_CURRENT_HEAD")
+            yield head
+            _require(_load_head(fd) == head, "V53_STALE_CURRENT_HEAD")
+        finally:
+            fcntl.flock(lock_fd, fcntl.LOCK_UN)
+    finally:
+        if lock_fd is not None:
+            os.close(lock_fd)
+        os.close(fd)
+
+
 def main() -> int:
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--operation", choices=("verify-only", "write"), required=True)
@@ -158,52 +194,41 @@ def main() -> int:
                    args.output_filename is None) or
                   (args.operation == "write" and _name(args.output_filename))),
                  "V53_ARGUMENTS_INVALID")
-        refs = {}
-        for key in ("source_report", "private_queue", "chain", "handoff",
-                    "batch", "register", "worklist", "blank_intake",
-                    "completed_intake"):
-            name = getattr(args, key + "_filename")
-            digest = getattr(args, key + "_file_sha256")
-            _require(_name(name) and _sha(digest), "V53_FILE_REFERENCE")
-            refs[key] = _load(root, name, digest)
-        fd = _private_dir(root)
-        try:
-            head = _load_head(fd)
-            _require(head is not None and
-                     head["campaign_file_sha256"] == args.expected_head_sha256,
-                     "V53_STALE_CURRENT_HEAD")
-        finally:
-            import os
-            os.close(fd)
-        worklist = refs["worklist"]
-        _require(sha256(canonical_bytes(worklist)).hexdigest() ==
-                 args.expected_worklist_canonical_sha256,
-                 "V53_WORKLIST_CANONICAL_PIN_DRIFT")
-        with qualification_scope(refs["source_report"], refs["private_queue"]):
-            verify_pending_worklist(
-                refs["source_report"], refs["private_queue"], refs["chain"],
-                head, refs["handoff"], worklist,
-                lambda name, digest: _load(root, name, digest))
-        _require(worklist.get("current_head_file_sha256") ==
-                 args.expected_head_sha256 and
-                 worklist.get("batch_file_sha256") ==
-                 args.batch_file_sha256 and
-                 worklist.get("register_file_sha256") ==
-                 args.register_file_sha256,
-                 "V53_WORKLIST_REFERENCE_DRIFT")
-        additions, receipt = prepare_additions(
-            refs["source_report"], refs["private_queue"], refs["batch"],
-            refs["register"], worklist, args.worklist_file_sha256,
-            refs["blank_intake"], refs["completed_intake"])
-        fd = _private_dir(root)
-        try:
-            _require(_load_head(fd) == head, "V53_STALE_CURRENT_HEAD")
+        with pinned_campaign_head(root, args.expected_head_sha256) as head:
+            refs = {}
+            for key in ("source_report", "private_queue", "chain", "handoff",
+                        "batch", "register", "worklist", "blank_intake",
+                        "completed_intake"):
+                name = getattr(args, key + "_filename")
+                digest = getattr(args, key + "_file_sha256")
+                _require(_name(name) and _sha(digest), "V53_FILE_REFERENCE")
+                refs[key] = _load(root, name, digest)
+            worklist = refs["worklist"]
+            _require(sha256(canonical_bytes(worklist)).hexdigest() ==
+                     args.expected_worklist_canonical_sha256,
+                     "V53_WORKLIST_CANONICAL_PIN_DRIFT")
+            with qualification_scope(refs["source_report"], refs["private_queue"]):
+                verify_pending_worklist(
+                    refs["source_report"], refs["private_queue"], refs["chain"],
+                    head, refs["handoff"], worklist,
+                    lambda name, digest: _load(root, name, digest))
+            _require(worklist.get("current_head_file_sha256") ==
+                     args.expected_head_sha256 and
+                     worklist.get("batch_file_sha256") ==
+                     args.batch_file_sha256 and
+                     worklist.get("register_file_sha256") ==
+                     args.register_file_sha256,
+                     "V53_WORKLIST_REFERENCE_DRIFT")
+            additions, receipt = prepare_additions(
+                refs["source_report"], refs["private_queue"], refs["batch"],
+                refs["register"], worklist, args.worklist_file_sha256,
+                refs["blank_intake"], refs["completed_intake"])
+            # The V45/V50 publisher cannot advance this head between
+            # validation, immutable additions creation and final check.
             if args.operation == "write":
                 write_private_exclusive(root / args.output_filename, additions)
                 receipt["additions_file_sha256"] = sha256(
-                    canonical_bytes(additions) + b"\n").hexdigest()
-        finally:
-            os.close(fd)
+                    canonical_bytes(additions) + b"\\n").hexdigest()
         print(json.dumps(receipt, sort_keys=True, ensure_ascii=False))
         return 0
     except Exception as exc:

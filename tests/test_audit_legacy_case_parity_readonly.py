@@ -1512,3 +1512,58 @@ def test_operator_business_rule_minutes_and_inspection_dates_remain_independent(
     assert evidence["category_is_auto_repair"] is False
     assert result["historical_corrections_authorized"] == 0
     assert result["read_only_preflight"]["historical_writes_authorized"] == 0
+
+
+def test_v24_minutes_date_is_independent_and_earlier_minutes_only_flags_review():
+    from tools.audit_legacy_case_parity_readonly import classify_minutes_chronology
+    visits = [(1, "2025-10-10", "2025-10-10"),
+              (2, "2025-10-15", "2025-10-17")]
+    assert classify_minutes_chronology(visits, "2025-10-17") == (
+        "MINUTES_ON_LAST_SOURCE_VISIT", 0,
+    )
+    assert classify_minutes_chronology(visits, "2025-10-25") == (
+        "MINUTES_AFTER_LAST_SOURCE_VISIT", 8,
+    )
+    assert classify_minutes_chronology(visits, "2025-10-15") == (
+        "MINUTES_BEFORE_LAST_SOURCE_VISIT_REVIEW", -2,
+    )
+    assert classify_minutes_chronology(visits, None) == (
+        "MINUTES_DATE_NOT_RECORDED", None,
+    )
+    assert classify_minutes_chronology(visits, "invalid") == (
+        "MINUTES_DATE_UNPARSEABLE_REVIEW", None,
+    )
+
+
+def test_v24_minutes_chronology_uses_last_visit_not_scalar_projection():
+    from tools.audit_legacy_case_parity_readonly import compare_legacy_source_rows
+    src = [
+        {"ID": "1", "ID CƠ SỞ": "2", "Ngày K.tra": "10/10/2025; 15-17/10/2025"},
+        {"ID": "2", "ID CƠ SỞ": "2", "Ngày K.tra": "11-12/03/2016"},
+        {"ID": "3", "ID CƠ SỞ": "2", "Ngày K.tra": "11-12/03/2016"},
+    ]
+    target = [
+        {"legacy_inspection_id": 1, "legacy_site_id": 2,
+         "inspected_on": None, "inspected_to_on": None,
+         "outcome_minutes_recorded_on": "2025-10-16"},
+        {"legacy_inspection_id": 2, "legacy_site_id": 2,
+         "inspected_on": "2016-03-25", "inspected_to_on": None,
+         "outcome_minutes_recorded_on": "2016-03-25"},
+        {"legacy_inspection_id": 3, "legacy_site_id": 2,
+         "inspected_on": "2016-03-12", "inspected_to_on": None,
+         "outcome_minutes_recorded_on": None},
+    ]
+    audit = compare_legacy_source_rows(src, target)
+    chronology = audit["independent_minutes_chronology"]
+    assert chronology["status_counts"] == {
+        "MINUTES_BEFORE_LAST_SOURCE_VISIT_REVIEW": 1,
+        "MINUTES_AFTER_LAST_SOURCE_VISIT": 1,
+        "MINUTES_DATE_NOT_RECORDED": 1,
+    }
+    assert chronology["by_source_visit_count"]["2"] == {
+        "MINUTES_BEFORE_LAST_SOURCE_VISIT_REVIEW": 1,
+    }
+    assert chronology["reference_date"] == "LAST_SOURCE_VISIT_END_NOT_SCALAR_INSPECTED_ON"
+    assert chronology["minutes_and_inspection_are_independent"] is True
+    assert chronology["earlier_minutes_is_review_not_auto_correction"] is True
+    assert chronology["writes_authorized"] == 0

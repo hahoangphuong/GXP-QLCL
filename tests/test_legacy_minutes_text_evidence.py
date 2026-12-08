@@ -47,14 +47,9 @@ def test_date_and_datetime_values_supported_without_excel_serial_guess():
 ])
 def test_fail_closed_on_nonexplicit_or_partial_date_expressions(value):
     r = classify_minutes_text(value)
-    # A trailing newline is ordinary cell formatting and is accepted.
-    if value == "12/12/2024\n":
-        assert r["parse_class"] == "SINGLE_DATE_TEXT"
-        assert r["explicit_dates"] == ["2024-12-12"]
-    else:
-        assert r == {"source_value_present": True,
-                     "parse_class": "PRESENT_UNRESOLVED_EXPRESSION",
-                     "explicit_dates": []}
+    assert r == {"source_value_present": True,
+                 "parse_class": "PRESENT_UNRESOLVED_EXPRESSION",
+                 "explicit_dates": []}
 
 
 @pytest.mark.parametrize("value", [None, "", "  "])
@@ -90,3 +85,11 @@ def test_known_missing_sentinels_are_not_claimed_as_dates(value):
     assert classify_minutes_text(value) == {
         "source_value_present": False, "parse_class": "MISSING_SENTINEL",
         "explicit_dates": []}
+
+
+def test_trailing_newline_is_cell_whitespace_not_an_extra_date():
+    assert classify_minutes_text("12/12/2024\n") == {
+        "source_value_present": True,
+        "parse_class": "SINGLE_DATE_TEXT",
+        "explicit_dates": ["2024-12-12"],
+    }

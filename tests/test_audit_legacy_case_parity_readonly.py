@@ -725,3 +725,59 @@ def test_v10_second_snapshot_blocks_missing_and_duplicated_targets():
     assert self_only["by_group"]["ASSESSMENT_MISSING_SOURCE_PRESENT"] == {
         "SELF_CONSISTENT_NOT_INDEPENDENT": 1
     }
+
+
+def test_v11_owner_bundle_merges_nonoverlapping_outcome_and_period_fields():
+    from tools.audit_legacy_case_parity_readonly import summarize_owner_bundle_conflicts
+    common = {
+        "legacy_inspection_id": 1455, "site_legacy_id": 2,
+        "case_id": "case1455", "owner_id": "outcome1455",
+        "owner": "inspection_outcome", "owner_updated_at": "version1",
+    }
+    proposals = [
+        {**common, "group": "OUTCOME_VALUE_DIFFERENT",
+         "before": {"outcome_result": "Đạt"}, "after": {"outcome_result": "A"}},
+        {**common, "group": "PERIOD_END_ONLY_LEGACY_PROJECTION",
+         "before": {"inspected_on": "2025-10-17", "inspected_to_on": None},
+         "after": {"inspected_on": "2025-10-15", "inspected_to_on": "2025-10-17"}},
+    ]
+    first = summarize_owner_bundle_conflicts(proposals)
+    second = summarize_owner_bundle_conflicts(list(reversed(proposals)))
+    assert first["owner_bundle_count"] == 1
+    assert first["bundle_status_counts"] == {"BUNDLE_CONSISTENT_NOT_AUTHORIZED": 1}
+    assert first["unique_field_counts"] == {
+        "inspected_on": 1, "inspected_to_on": 1, "outcome_result": 1,
+    }
+    assert first["bundle_sha256"] == second["bundle_sha256"]
+    assert first["owner_bundle_writes_authorized"] == 0
+
+
+def test_v11_bundle_blocks_same_field_conflict_and_owner_version_drift():
+    from tools.audit_legacy_case_parity_readonly import summarize_owner_bundle_conflicts
+    base = {
+        "legacy_inspection_id": 10, "site_legacy_id": 1,
+        "case_id": "case10", "owner_id": "outcome10",
+        "owner": "inspection_outcome", "owner_updated_at": "v1",
+        "group": "OUTCOME_VALUE_DIFFERENT",
+        "before": {"outcome_result": "B"}, "after": {"outcome_result": "A"},
+    }
+    disagree = {
+        **base, "group": "ANOTHER_GROUP",
+        "before": {"outcome_result": "C"}, "after": {"outcome_result": "D"},
+    }
+    report = summarize_owner_bundle_conflicts([base, disagree])
+    assert report["bundle_status_counts"] == {"BLOCKED_OVERLAPPING_FIELD_CONFLICT": 1}
+    changed = summarize_owner_bundle_conflicts([
+        base, {**base, "group": "OTHER", "owner_updated_at": "v2"},
+    ])
+    assert changed["bundle_status_counts"] == {"BLOCKED_OWNER_IDENTITY_CONFLICT": 1}
+    missing = summarize_owner_bundle_conflicts([
+        {**base, "owner_id": None, "owner_updated_at": None},
+    ])
+    assert missing["bundle_status_counts"] == {
+        "BLOCKED_MISSING_CHILD+BLOCKED_MISSING_VERSION": 1
+    }
+    assert all(
+        report["owner_bundle_writes_authorized"] == 0
+        for report in (report, changed, missing)
+    )

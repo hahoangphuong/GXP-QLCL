@@ -127,6 +127,9 @@ def inspect_multivisit(source: dict, queue: dict, chain: dict, head: dict,
         ranges, warnings = classify_visit_calendar(visits)
         scalar_dates = _dates(record["observed_scalar_before"])
         minutes_dates = _dates(record["observed_minutes_before"])
+        # Ledger V34's source_minutes_before is a misleading historical label:
+        # it is actually the persisted InspectionOutcome.minutes_recorded_on.
+        # Never treat absence of that scalar as absence of db.ktra.B. bản.
         minutes_evidence = classify_minutes_text(record["observed_minutes_before"])
         minutes_classes[minutes_evidence["parse_class"]] += 1
         chronology = _safe_code(record["minutes_chronology_review"])
@@ -140,6 +143,8 @@ def inspect_multivisit(source: dict, queue: dict, chain: dict, head: dict,
             "source_visits": ranges,
             "observed_scalar_iso_dates": scalar_dates,
             "observed_minutes_iso_dates": minutes_dates,
+            "minutes_observation_owner": "CANONICAL_INSPECTION_OUTCOME_MINUTES_RECORDED_ON",
+            "snapshot_minutes_raw_compared": False,
             "minutes_source_value_present": minutes_evidence["source_value_present"],
             "minutes_source_parse_class": minutes_evidence["parse_class"],
             "minutes_source_explicit_dates": minutes_evidence["explicit_dates"],
@@ -154,6 +159,8 @@ def inspect_multivisit(source: dict, queue: dict, chain: dict, head: dict,
     return {
         "status": "V56_FROZEN_MULTIVISIT_CALENDAR_TRIAGE_ONLY",
         "source_workbook_compared": False,
+        "snapshot_minutes_raw_compared": False,
+        "minutes_observation_owner": "CANONICAL_INSPECTION_OUTCOME_MINUTES_RECORDED_ON",
         "inspection_dates_human_verified": 0,
         "minutes_dates_human_verified": 0,
         "reviewed_case_count": 0,

@@ -2177,3 +2177,106 @@ def test_v28_prospective_minutes_import_is_independent(raw, days, scalar):
         records = session.scalars(select(InspectionMinutesRecord).order_by(InspectionMinutesRecord.ordinal)).all()
         assert [str(record.recorded_on) for record in records] == days
         assert [record.ordinal for record in records] == list(range(1, len(days) + 1))
+
+
+def test_v29_existing_outcome_minutes_replay_idempotent_and_refuses_missing_children():
+    from backend.app.db.models.phase1 import InspectionMinutesRecord
+
+    snapshot = sample_snapshot()
+    snapshot["db.ktra"][0]["B. bản"] = "21-06-2019; 15/02/2020"
+    engine = create_engine("sqlite:///:memory:", future=True)
+    replay_options = ImportExecutionOptions(
+        ensure_schema=False,
+        reset_existing_data=False,
+        allow_existing_records=True,
+        persist_audit_event=False,
+    )
+    with Session(engine) as session:
+        import_snapshot(session, snapshot)
+        session.commit()
+        before = session.scalars(
+            select(InspectionMinutesRecord).order_by(InspectionMinutesRecord.ordinal)
+        ).all()
+        assert len(before) == 2
+        before_ids = [item.id for item in before]
+
+        import_snapshot(session, snapshot, options=replay_options)
+        session.commit()
+        after = session.scalars(
+            select(InspectionMinutesRecord).order_by(InspectionMinutesRecord.ordinal)
+        ).all()
+        assert [item.id for item in after] == before_ids
+
+        session.delete(after[1])
+        session.commit()
+        with pytest.raises(ImportCollisionError, match="inspection_minutes_record source sequence"):
+            import_snapshot(session, snapshot, options=replay_options)
+        session.rollback()
+        assert session.scalar(select(func.count()).select_from(InspectionMinutesRecord)) == 1
+
+
+def test_v29_existing_outcome_missing_visit_segments_is_not_silently_backfilled():
+    snapshot = sample_snapshot()
+    engine = create_engine("sqlite:///:memory:", future=True)
+    with Session(engine) as session:
+        import_snapshot(session, snapshot)
+        session.commit()
+        segments = session.scalars(select(InspectionPeriodSegment)).all()
+        assert len(segments) == 1
+        session.delete(segments[0])
+        session.commit()
+        with pytest.raises(ImportCollisionError, match="historical backfill requires separate authorization"):
+            import_snapshot(
+                session,
+                snapshot,
+                options=ImportExecutionOptions(
+                    ensure_schema=False,
+                    reset_existing_data=False,
+                    allow_existing_records=True,
+                    persist_audit_event=False,
+                ),
+            )
+        session.rollback()
+        assert session.scalar(select(func.count()).select_from(InspectionPeriodSegment)) == 0
+
+
+def test_v29_source_minutes_snapshot_full_cohort_is_parsed_without_inference():
+    from backend.app.domain.inspection_minutes_source import parse_source_minutes
+
+    source = json.loads(
+        (Path(__file__).resolve().parents[1] / "artifacts/phase3c/legacy_snapshot.json")
+        .read_text(encoding="utf-8")
+    )
+    rows = source["db.ktra"]
+    assert len(rows) == 1543
+    counts = {"singleton": 0, "repeatable": 0, "raw_only": 0, "absent": 0}
+    for row in rows:
+        raw = str(row.get("B. bản") or "").strip()
+        occurrences = parse_source_minutes(raw)
+        if not raw or raw == "-":
+            assert not occurrences
+            counts["absent"] += 1
+        elif not occurrences:
+            counts["raw_only"] += 1
+        elif len(occurrences) == 1:
+            counts["singleton"] += 1
+        else:
+            assert len(occurrences) == 2
+            counts["repeatable"] += 1
+        assert [item["ordinal"] for item in occurrences] == list(range(1, len(occurrences) + 1))
+    assert counts == {
+        "singleton": 1150,
+        "repeatable": 6,
+        "raw_only": 3,
+        "absent": 384,
+    }
+
+
+@pytest.mark.parametrize("raw", [
+    "01/01/2025;", ";01/01/2025", "01/01/2025 &", "01/01/2025 và unknown",
+    "01/01/2025 12:99", "01/01/2025 (đã ký)", "1/1/2025, 2/1/2025",
+])
+def test_v29_minutes_parser_rejects_ambiguous_and_partial_expressions(raw):
+    from backend.app.domain.inspection_minutes_source import parse_source_minutes
+
+    assert parse_source_minutes(raw) == []

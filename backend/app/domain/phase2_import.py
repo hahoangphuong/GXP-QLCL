@@ -694,6 +694,7 @@ def _ensure_inspection_period_segments(
     inspection_outcome_id: str,
     segments: tuple[Any, ...],
     options: ImportExecutionOptions,
+    outcome_was_existing: bool,
 ) -> None:
     """Persist the source sequence exactly; a rerun may not silently reshape it."""
     existing = list(
@@ -712,6 +713,11 @@ def _ensure_inspection_period_segments(
             )
         stats.record_existing("inspection_period_segment")
         return
+    if outcome_was_existing and expected:
+        raise ImportCollisionError(
+            "existing inspection_outcome has no source-proven inspection_period_segment children; "
+            "historical backfill requires separate authorization"
+        )
     for ordinal, started_on, ended_on in expected:
         session.add(
             InspectionPeriodSegment(
@@ -1946,6 +1952,7 @@ def import_snapshot(
             inspection_outcome_id=outcome.id,
             segments=inspection_segments,
             options=resolved_options,
+            outcome_was_existing=existing_outcome is not None,
         )
         if submitted_at:
             _ensure_inspection_event(

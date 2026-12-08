@@ -965,3 +965,14 @@ missing minutes children. Reset deletes minutes and period children before
 their parent. No historical writer or reconciliation apply is authorized.
 The audit V26/V27 scalar source comparison is intentionally unchanged for
 baseline continuity; the new importer parser requires separate qualification.
+
+
+### V29 — prospective replay containment and frozen source cohort
+
+The V28 prospective minutes projection must be source-only and idempotent.
+New regression checks cover complete two-occurrence replay, missing minutes
+child fail-closed, missing inspection-period child fail-closed, and source
+snapshot classification (1150 singleton, 6 repeatable, 3 raw-only,
+384 absent, totaling 1543). A pre-existing outcome never gains source visit
+segments or minutes children merely because the original snapshot is replayed.
+Those are separate, not-yet-authorized historical correction operations.

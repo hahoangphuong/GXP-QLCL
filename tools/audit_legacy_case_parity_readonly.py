@@ -745,6 +745,8 @@ def compare_legacy_source_rows(
     unexplained_lineage_pattern_counts: Counter[str] = Counter()
     unexplained_gap_bands: Counter[str] = Counter()
     unexplained_lineage_sample_ids: dict[str, list[int]] = defaultdict(list)
+    minute_alias_by_scalar_subtype: dict[str, Counter[str]] = defaultdict(Counter)
+    minute_alias_subtype_examples: dict[str, list[int]] = defaultdict(list)
     source_minutes_alias_counts: Counter[str] = Counter()
     minutes_alias_sample_ids: dict[str, list[int]] = defaultdict(list)
     minutes_alias_earlier_later: dict[str, Counter[str]] = defaultdict(Counter)
@@ -1093,6 +1095,18 @@ def compare_legacy_source_rows(
                             "write_authorized": False,
                         })
                 shape = stratum + ":" + shape
+                minutes_date = actual.get("outcome_minutes_recorded_on")
+                minutes_date = str(minutes_date)[:10] if minutes_date is not None else None
+                alias_state = (
+                    "START_EQUALS_MINUTES"
+                    if start is not None and minutes_date is not None and start == minutes_date
+                    else "MINUTES_DATE_ABSENT"
+                    if minutes_date is None
+                    else "START_DIFFERS_FROM_MINUTES"
+                )
+                minute_alias_by_scalar_subtype[shape][alias_state] += 1
+                if len(minute_alias_subtype_examples[shape + ":" + alias_state]) < 15:
+                    minute_alias_subtype_examples[shape + ":" + alias_state].append(identity)
                 scalar_shape_counts[shape] += 1
                 scalar_shape_segment_counts[shape] += 1
                 scalar_shape_lifecycle_patterns[shape][signal_pattern] += 1
@@ -1425,6 +1439,15 @@ def compare_legacy_source_rows(
                 "historical_writes_authorized": 0,
             },
             "single_visit_scalar_subtypes": {
+                "minutes_date_negative_control": {
+                    "by_subtype": {
+                        key: dict(sorted(value.items()))
+                        for key, value in sorted(minute_alias_by_scalar_subtype.items())
+                    },
+                    "sample_legacy_ids": dict(sorted(minute_alias_subtype_examples.items())),
+                    "control_cohort_is_all_single_visit_cases": True,
+                    "historical_writes_authorized": 0,
+                },
                 "counts": dict(sorted(scalar_shape_counts.items())),
                 "segments_by_subtype": dict(sorted(scalar_shape_segment_counts.items())),
                 "sample_legacy_ids": dict(sorted(scalar_shape_samples.items())),
@@ -1620,7 +1643,7 @@ def inspect_cohort(*, runtime_env_path: str, source_path: str) -> dict[str, Any]
             ]
             connection.rollback()
             return {
-                "schema": "GXP_LEGACY_V1_COHORT_DB_ONLY_AUDIT_V22",
+                "schema": "GXP_LEGACY_V1_COHORT_DB_ONLY_AUDIT_V23",
                 "database": REHEARSAL_DB,
                 "revision": revision,
                 "source_sha256": sha256(data).hexdigest(),

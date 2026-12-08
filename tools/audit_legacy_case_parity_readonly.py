@@ -705,6 +705,38 @@ def classify_minutes_chronology(
     return "MINUTES_AFTER_LAST_SOURCE_VISIT", lag
 
 
+def classify_source_minutes_vs_visits(
+    source_segments: list[tuple[int, str, str]],
+    source_minutes_day: str | None,
+) -> str:
+    """V27: partition source minutes relative to source visits, not target projections.
+
+    This is independent *chronology evidence*, never importer attribution or
+    historical repair authorization. Disconnected visits retain their order.
+    """
+    from datetime import date
+
+    if not source_segments or source_minutes_day is None:
+        return "NOT_APPLICABLE"
+    minutes = date.fromisoformat(source_minutes_day)
+    starts = [date.fromisoformat(item[1]) for item in source_segments]
+    ends = [date.fromisoformat(item[2]) for item in source_segments]
+    if minutes < min(starts):
+        return "SOURCE_MINUTES_BEFORE_ALL_VISITS_REVIEW"
+    if minutes > max(ends):
+        return "SOURCE_MINUTES_AFTER_LAST_VISIT"
+    if minutes == max(ends):
+        return "SOURCE_MINUTES_ON_LAST_VISIT_END"
+    for index, (start, end) in enumerate(zip(starts, ends)):
+        if start <= minutes <= end:
+            return (
+                "SOURCE_MINUTES_WITHIN_PRIOR_VISIT_REVIEW"
+                if index < len(source_segments) - 1
+                else "SOURCE_MINUTES_DURING_LAST_VISIT_REVIEW"
+            )
+    return "SOURCE_MINUTES_BETWEEN_VISITS_REVIEW"
+
+
 def classify_early_minutes_evidence(
     source_segments: list[tuple[int, str, str]], minutes_raw: Any,
 ) -> str:
@@ -808,6 +840,8 @@ def compare_legacy_source_rows(
     source_minutes_comparison_ids: dict[str, list[int]] = defaultdict(list)
     source_minutes_to_inspected_start_counts: Counter[str] = Counter()
     source_minutes_to_inspected_start_ids: dict[str, list[int]] = defaultdict(list)
+    source_minutes_triple_visit_relation: Counter[str] = Counter()
+    source_minutes_triple_visit_relation_ids: dict[str, list[int]] = defaultdict(list)
     source_minutes_lineage_by_scalar_shape: dict[str, Counter[str]] = defaultdict(Counter)
     inspected_vs_source_minutes_by_shape: dict[str, Counter[str]] = defaultdict(Counter)
     minutes_chronology_by_scalar_shape: dict[str, Counter[str]] = defaultdict(Counter)
@@ -1023,6 +1057,13 @@ def compare_legacy_source_rows(
                         triple = "TARGET_INSPECTED_EQUALS_SOURCE_MINUTES_ONLY"
                 else:
                     triple = "TARGET_INSPECTED_DIFFERS_FROM_SOURCE_MINUTES"
+                if triple == "TARGET_INSPECTED_EQUALS_BOTH_SOURCE_AND_TARGET_MINUTES":
+                    visit_relation = classify_source_minutes_vs_visits(
+                        expected_segments, source_minutes_date,
+                    )
+                    source_minutes_triple_visit_relation[visit_relation] += 1
+                    if len(source_minutes_triple_visit_relation_ids[visit_relation]) < 50:
+                        source_minutes_triple_visit_relation_ids[visit_relation].append(identity)
                 source_minutes_to_inspected_start_counts[triple] += 1
                 if len(source_minutes_to_inspected_start_ids[triple]) < 50:
                     source_minutes_to_inspected_start_ids[triple].append(identity)
@@ -1570,6 +1611,13 @@ def compare_legacy_source_rows(
             "target_inspected_vs_source_minutes_ids": dict(sorted(
                 source_minutes_to_inspected_start_ids.items()
             )),
+            "triple_equal_source_minutes_vs_source_visits": dict(sorted(
+                source_minutes_triple_visit_relation.items()
+            )),
+            "triple_equal_source_minutes_vs_source_visits_ids": dict(sorted(
+                source_minutes_triple_visit_relation_ids.items()
+            )),
+            "triple_equal_visit_relation_is_review_only": True,
             "complex_minutes_are_not_coerced_to_scalar": True,
             "identical_dates_do_not_prove_historical_writer": True,
             "historical_writes_authorized": 0,

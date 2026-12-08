@@ -1056,3 +1056,19 @@ written by the old importer, and never permits a historical write.
 ### V35 — qualified aggregate-only review triage
 
 Only a V34-qualified private ledger can be processed by `tools/triage_legacy_period_review_ledger.py`. It builds mutually exclusive **review** buckets: multivisit sequence (12 cases), scalar and segment mismatch (1143), and scalar exact / missing segments (269). Their source-segment counts must total 1437. Each bucket includes non-identifying histograms for minutes/inspection-date alias, minutes chronology and lifecycle signals. No Case IDs, owner UUIDs or dates appear on stdout. Prioritization does not infer old-importer writer attribution or authorize correction. The tool neither opens a database connection nor writes to the database.
+
+
+### V36 — privacy-fenced human review queue (no migration path)
+
+The offline queue builder `tools/build_legacy_period_private_review_queue.py`
+consumes only a qualified, SHA-pinned V34 private ledger. It produces an
+exclusive 0600 file inside a private directory, containing all 1,424
+Case-level records and 1,437 raw-source visits; displays ONLY aggregate
+counts and a digest. Each row carries exactly the observed owner versions,
+source visits, independent minutes chronology, review group and an
+explicit `DO_NOT_MIGRATE` decision. All reviews start pending; approvals,
+historical writer attribution and source authorization are never inferred.
+This private queue is NOT a replacement for the previously established
+human-review dossier, regulator source verification, rollback requirements,
+or transactional writer authorization. No database connection, DML,
+production deploy or repair script is added.

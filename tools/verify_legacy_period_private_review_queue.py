@@ -12,11 +12,16 @@ from tools.private_historical_review_files import read_pinned_private
 
 from tools.build_legacy_period_private_review_queue import canonical_bytes, review_queue
 from tools.qualify_legacy_period_review_ledger import _require
+from tools.legacy_period_qualification_scope import cached, remember
 
 
 def verify_queue(source_report: dict, private_queue: dict,
                  *, expected_cases: int = 1424,
                  expected_segments: int = 1437) -> dict:
+    key = (expected_cases, expected_segments)
+    hit = cached("queue", source_report, private_queue, key)
+    if hit is not None:
+        return hit
     expected, summary = review_queue(
         source_report, expected_cases=expected_cases,
         expected_segments=expected_segments,
@@ -29,7 +34,7 @@ def verify_queue(source_report: dict, private_queue: dict,
              "PRIVATE_QUEUE_SOURCE_AUTHORIZATION")
     _require(private_queue.get("no_auto_adjudication") is True,
              "PRIVATE_QUEUE_AUTO_ADJUDICATION")
-    return {
+    return remember("queue", source_report, private_queue, key, {
         "status": "V37_PRIVATE_REVIEW_QUEUE_VERIFIED_NO_WRITE",
         "queue_sha256": summary["queue_sha256"],
         "source_ledger_sha256": summary["ledger_sha256"],
@@ -39,7 +44,7 @@ def verify_queue(source_report: dict, private_queue: dict,
         "historical_writes_authorized": 0,
         "database_mutated": False,
         "review_approval_inferred": False,
-    }
+    })
 
 
 def main() -> int:

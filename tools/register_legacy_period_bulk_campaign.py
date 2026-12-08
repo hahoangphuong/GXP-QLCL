@@ -19,6 +19,7 @@ from tools.build_legacy_period_private_review_queue import (
     canonical_bytes, write_private_exclusive,
 )
 from tools.manage_legacy_period_human_review_register import new_register
+from tools.legacy_period_qualification_scope import qualification_scope
 from tools.manage_legacy_period_review_campaign import (
     _digest, _name, _sha, next_campaign, verify_campaign,
 )
@@ -201,12 +202,13 @@ def execute_bulk(root: Path, source: dict, queue: dict, *,
                      "V48_STALE_CURRENT_HEAD")
             chain = _load_private(root, existing_chain_filename,
                                   existing_chain_sha256)
-            staged, successor_head, receipt = prepare_bulk(
+            with qualification_scope(source, queue):
+                staged, successor_head, receipt = prepare_bulk(
                 source, queue, chain, head,
                 lambda name, digest: _load_private(root, name, digest),
                 expect_new_windows=expect_new_windows,
                 expected_cases=expected_cases,
-                expected_segments=expected_segments)
+                    expected_segments=expected_segments)
             if publish:
                 _persist_immutable(root, staged)
                 # Repeat the CAS immediately before publication, inside lock.

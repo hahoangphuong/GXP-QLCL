@@ -14,6 +14,7 @@ from pathlib import Path
 from tools.build_legacy_period_private_review_queue import canonical_bytes
 from tools.private_historical_review_files import read_pinned_private
 from tools.qualify_legacy_period_review_ledger import _require
+from tools.legacy_period_qualification_scope import cached, remember
 from tools.prepare_legacy_period_review_batch import MAX_BATCH, build_batch
 from tools.triage_legacy_period_review_ledger import PRIORITY_ORDER
 from tools.verify_legacy_period_private_review_queue import verify_queue
@@ -24,6 +25,10 @@ def plan_all_batches(source_report: dict, queue: dict, *, limit: int = MAX_BATCH
                      expected_segments: int = 1437) -> dict:
     _require(type(limit) is int and 1 <= limit <= MAX_BATCH,
              "BATCH_PLAN_INVALID_LIMIT")
+    key = (limit, expected_cases, expected_segments)
+    hit = cached("plan", source_report, queue, key)
+    if hit is not None:
+        return hit
     verification = verify_queue(source_report, queue,
                                 expected_cases=expected_cases,
                                 expected_segments=expected_segments)
@@ -59,7 +64,7 @@ def plan_all_batches(source_report: dict, queue: dict, *, limit: int = MAX_BATCH
     _require(dict(group_counts) == {
         key: value for key, value in verification["group_counts"].items() if value},
         "BATCH_PLAN_GROUP_COVERAGE")
-    return {
+    return remember("plan", source_report, queue, key, {
         "status": "V40_COMPLETE_REVIEW_BATCH_PLAN_NOT_APPROVED",
         "source_queue_sha256": verification["queue_sha256"],
         "source_ledger_sha256": verification["source_ledger_sha256"],
@@ -72,7 +77,7 @@ def plan_all_batches(source_report: dict, queue: dict, *, limit: int = MAX_BATCH
         "human_reviews_completed": 0,
         "historical_writes_authorized": 0,
         "database_mutated": False,
-    }
+    })
 
 
 def main() -> int:

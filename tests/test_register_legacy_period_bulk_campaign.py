@@ -187,3 +187,26 @@ def test_v48_concurrent_bulk_publish_has_only_one_winner(tmp_path):
     assert sorted(results) == ["PUBLISHED", "STALE"]
     head = json.loads((tmp_path / HEAD_NAME).read_bytes())
     assert head["campaign_filename"].startswith("v48-campaign-")
+
+
+def test_v48_scoped_proofs_are_isolated_and_rejected_on_mutation(tmp_path):
+    from tools.legacy_period_qualification_scope import qualification_scope
+    from tools.verify_legacy_period_private_review_queue import verify_queue
+    from tools.plan_legacy_period_review_batches import plan_all_batches
+
+    source, queue, _, _, _ = _setup(tmp_path)
+    with qualification_scope(source, queue):
+        first = verify_queue(source, queue, expected_cases=1, expected_segments=2)
+        second = verify_queue(source, queue, expected_cases=1, expected_segments=2)
+        assert first == second
+        first["case_count"] = -123
+        assert verify_queue(source, queue, expected_cases=1,
+                            expected_segments=2)["case_count"] == 1
+        a = plan_all_batches(source, queue, expected_cases=1, expected_segments=2)
+        a["batch_windows"].clear()
+        b = plan_all_batches(source, queue, expected_cases=1, expected_segments=2)
+        assert len(b["batch_windows"]) == 1
+    with pytest.raises(ValueError, match="V48_FROZEN_INPUT_MUTATED"):
+        with qualification_scope(source, queue):
+            verify_queue(source, queue, expected_cases=1, expected_segments=2)
+            queue["records"].clear()

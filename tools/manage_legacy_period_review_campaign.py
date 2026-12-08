@@ -21,6 +21,7 @@ from tools.plan_legacy_period_review_batches import plan_all_batches
 from tools.private_historical_review_files import read_pinned_private
 from tools.prepare_legacy_period_review_batch import verify_batch
 from tools.qualify_legacy_period_review_ledger import _require
+from tools.legacy_period_qualification_scope import cached, remember
 from tools.verify_legacy_period_human_review_successor import verify_successor
 
 SCHEMA = "gxp-private-historical-period-review-campaign/v1"
@@ -68,6 +69,10 @@ def verify_campaign(source: dict, queue: dict, campaign: dict, loader, *,
                     expected_cases: int = 1424,
                     expected_segments: int = 1437) -> dict:
     """The loader(name, file_sha256) returns JSON after a pinned private read."""
+    key = (expected_cases, expected_segments, _digest(campaign), loader)
+    hit = cached("campaign", source, queue, key)
+    if hit is not None:
+        return hit
     plan = plan_all_batches(source, queue, expected_cases=expected_cases,
                             expected_segments=expected_segments)
     _require(type(campaign) is dict and set(campaign) == _FIELDS and
@@ -141,7 +146,7 @@ def verify_campaign(source: dict, queue: dict, campaign: dict, loader, *,
              "CAMPAIGN_BATCH_COUNT")
     total = len(seen_legacy)
     _require(len(reviewed) <= total, "CAMPAIGN_REVIEW_COUNT")
-    return {
+    return remember("campaign", source, queue, key, {
         "status": "V43_PRIVATE_CAMPAIGN_VERIFIED_NOT_APPROVED",
         "campaign_sha256": _digest(campaign),
         "source_queue_sha256": plan["source_queue_sha256"],
@@ -157,7 +162,7 @@ def verify_campaign(source: dict, queue: dict, campaign: dict, loader, *,
         "migration_authorized": False,
         "historical_writes_authorized": 0,
         "database_mutated": False,
-    }
+    })
 
 
 def next_campaign(source: dict, queue: dict, previous: dict, loader, *,

@@ -1038,3 +1038,16 @@ rollback writer exists and no source authorization was provided. It prints
 only aggregate statuses and digests: owner UUIDs and dates remain exclusively
 in the private audit JSON. Operators must pin the complete audit file SHA.
 The qualifier cannot and does not authorize a historical repair.
+
+
+### V34 — cross-owner date contamination triage in private ledger
+
+Every source-period Case ledger row now records three independent, enum-only
+date checks: B. bản source-versus-target date comparison; whether imported
+inspected_on matches the separately stored minutes date; and the minutes
+date's chronology relative to the source's actual visits. The offline
+qualification recomputes histograms from *all* per-Case rows and compares
+them with the auditor's independent V27 cohort totals. This distinguishes
+a code-proven historic fallback mechanism from case-specific causation:
+a date match remains diagnostic only, never proof that a given row was
+written by the old importer, and never permits a historical write.

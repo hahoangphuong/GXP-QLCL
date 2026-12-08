@@ -23,6 +23,9 @@ def _report():
         "persisted_visits": [],
         "scalar_before": {"inspected_on": "2013-12-13", "inspected_to_on": None,
                           "inspection_period_state": None},
+        "source_minutes_target_relation": "EXACT_SOURCE_MINUTES_MATCH",
+        "source_minutes_inspected_alias": "TARGET_INSPECTED_EQUALS_BOTH_SOURCE_AND_TARGET_MINUTES",
+        "minutes_chronology_review": "MINUTES_BEFORE_LAST_SOURCE_VISIT_REVIEW",
         "admission_review_status": "SOURCE_VISITS_STABLE_MISSING_NOT_AUTHORIZED",
         "source_status": "MISSING_ALL_SOURCE_VISITS",
         "lifecycle_freshness": "LIFECYCLE_CONTEXT_STABLE_NOT_AUTHORIZED",
@@ -64,6 +67,12 @@ def _report():
             },
             "independent_source_minutes_lineage": {
                 "minutes_source_target_counts": {"EXACT_SOURCE_MINUTES_MATCH": 1},
+                "target_inspected_vs_source_minutes": {
+                    "TARGET_INSPECTED_EQUALS_BOTH_SOURCE_AND_TARGET_MINUTES": 1,
+                },
+            },
+            "independent_minutes_chronology": {
+                "status_counts": {"MINUTES_BEFORE_LAST_SOURCE_VISIT_REVIEW": 1},
             },
             "source_visit_case_review_ledger": {
                 "records": rows, "record_count": 1, "expected_segment_count": 2,
@@ -104,6 +113,11 @@ def test_qualifies_nonchronological_source_ordinal_without_reordering():
         SOURCE_VISITS_STABLE_MISSING_NOT_AUTHORIZED=2),
     lambda r: r["comparison"]["source_visit_case_review_ledger"].update(
         canonical_digest_sha256="0"*64),
+    lambda r: r["comparison"]["independent_source_minutes_lineage"][
+        "target_inspected_vs_source_minutes"].update(
+        TARGET_INSPECTED_EQUALS_BOTH_SOURCE_AND_TARGET_MINUTES=2),
+    lambda r: r["comparison"]["independent_minutes_chronology"][
+        "status_counts"].update(MINUTES_BEFORE_LAST_SOURCE_VISIT_REVIEW=2),
 ])
 def test_private_ledger_fail_closed_on_drift(mutation):
     report = _report()

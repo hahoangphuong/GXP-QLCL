@@ -79,6 +79,9 @@ def qualify(report: dict, *, expected_cases: int = 1424, expected_segments: int 
     source_statuses: Counter[str] = Counter()
     lifecycle: Counter[str] = Counter()
     strata: Counter[str] = Counter()
+    minutes_source_relation: Counter[str] = Counter()
+    minutes_inspected_alias: Counter[str] = Counter()
+    minutes_chronology: Counter[str] = Counter()
     visit_count = 0
     prior_id: int | None = None
     for record in records:
@@ -105,6 +108,10 @@ def qualify(report: dict, *, expected_cases: int = 1424, expected_segments: int 
         source_statuses[f"{len(source_visits)}_VISITS:{record['source_status']}"] += 1
         lifecycle[record["lifecycle_freshness"]] += 1
         strata[record["source_visit_stratum"]] += 1
+        minutes_source_relation[record["source_minutes_target_relation"]] += 1
+        if record["source_minutes_inspected_alias"] != "SOURCE_MINUTES_NOT_SINGLE_DATE":
+            minutes_inspected_alias[record["source_minutes_inspected_alias"]] += 1
+        minutes_chronology[record["minutes_chronology_review"]] += 1
     _require(visit_count == expected_segments == packet["expected_segment_count"],
              "SOURCE_SEGMENT_COUNT")
     _require(dict(statuses) == comp["source_visit_restore_preview"]["status_counts"],
@@ -119,8 +126,15 @@ def qualify(report: dict, *, expected_cases: int = 1424, expected_segments: int 
              "LIFECYCLE_COUNT_DRIFT")
     _require(dict(strata) == comp["lifecycle_provenance_risk"]["visit_context_strata"],
              "STRATUM_COUNT_DRIFT")
-    _require(sum(comp["independent_source_minutes_lineage"]["minutes_source_target_counts"].values())
-             == expected_cases, "MINUTES_LINEAGE_COUNT_DRIFT")
+    _require(dict(minutes_source_relation) ==
+             comp["independent_source_minutes_lineage"]["minutes_source_target_counts"],
+             "MINUTES_SOURCE_RELATION_DRIFT")
+    _require(dict(minutes_inspected_alias) ==
+             comp["independent_source_minutes_lineage"]["target_inspected_vs_source_minutes"],
+             "MINUTES_INSPECTED_ALIAS_DRIFT")
+    _require(dict(minutes_chronology) ==
+             comp["independent_minutes_chronology"]["status_counts"],
+             "MINUTES_CHRONOLOGY_DRIFT")
     return {
         "status": "V32_PRIVATE_CASE_REVIEW_QUALIFIED_READ_ONLY",
         "database": "gxp_legacy_rehearsal",
@@ -132,6 +146,9 @@ def qualify(report: dict, *, expected_cases: int = 1424, expected_segments: int 
         "admission_review_status_counts": dict(sorted(statuses.items())),
         "lifecycle_freshness_counts": dict(sorted(lifecycle.items())),
         "source_visit_strata_counts": dict(sorted(strata.items())),
+        "minutes_source_relation_counts": dict(sorted(minutes_source_relation.items())),
+        "minutes_inspected_alias_counts": dict(sorted(minutes_inspected_alias.items())),
+        "minutes_chronology_counts": dict(sorted(minutes_chronology.items())),
         "historical_writes_authorized": 0,
         "no_historical_repair_performed": True,
     }

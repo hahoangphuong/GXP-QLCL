@@ -331,6 +331,88 @@ def classify_source_target(
     return "MATCH" if expected == actual else "SOURCE_PRESENT_TARGET_WRONG"
 
 
+
+def reconciliation_preflight_guard(
+    proposal: dict[str, Any], current: dict[str, Any],
+) -> str:
+    """Pure stale-data guard; NEVER writes or grants permission to apply.
+
+    This is an admission simulation only. A production implementation would
+    need a separately authorized transaction with row locks, approval audit
+    and verified rollback. It must not assume this check authorizes a write.
+    """
+    if not proposal.get("case_id") or not proposal.get("owner_id"):
+        return "BLOCKED_OWNER_ID_MISSING"
+    if proposal.get("owner") not in {"case_assessment", "inspection_outcome", "inspection_plan"}:
+        return "BLOCKED_OWNER_UNKNOWN"
+    for field in ("case_id", "owner_id", "legacy_inspection_id", "site_legacy_id", "owner_updated_at"):
+        if current.get(field) != proposal.get(field):
+            return "BLOCKED_STALE_IDENTITY_OR_VERSION"
+    before, after = proposal.get("before"), proposal.get("after")
+    if not isinstance(before, dict) or not isinstance(after, dict) or not before:
+        return "BLOCKED_INVALID_FIELD_SET"
+    allowed = {
+        "case_assessment": {"assessment_result"},
+        "inspection_outcome": {"outcome_result", "inspected_on", "inspected_to_on"},
+        "inspection_plan": {"decision_reference", "decision_date"},
+    }[proposal["owner"]]
+    if set(before) != set(after) or not set(before) <= allowed:
+        return "BLOCKED_CROSS_OWNER_FIELD_SET"
+    if proposal["owner"] == "inspection_outcome" and (
+        ("inspected_on" in before) != ("inspected_to_on" in before)
+    ):
+        return "BLOCKED_PARTIAL_PERIOD_PAIR"
+    for field, old in before.items():
+        if current.get(field) != old:
+            return "BLOCKED_BEFORE_VALUE_CHANGED"
+    if before == after:
+        return "BLOCKED_NO_DIFFERENCE"
+    return "PREFLIGHT_CONSISTENT_NOT_AUTHORIZED"
+
+
+def summarize_reconciliation_preflight(
+    proposals: list[dict[str, Any]],
+) -> dict[str, Any]:
+    """Hash all proposed field transitions without emitting mass personal data."""
+    from collections import Counter, defaultdict
+    from hashlib import sha256
+
+    groups: dict[str, Counter[str]] = defaultdict(Counter)
+    witnesses: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    seen: set[tuple[str, int]] = set()
+    canonical = sorted(proposals, key=lambda item: (item["group"], item["legacy_inspection_id"]))
+    for proposal in canonical:
+        identity = (proposal["group"], proposal["legacy_inspection_id"])
+        if identity in seen:
+            raise ValueError("BLOCKED_DUPLICATE_PREFLIGHT_PROPOSAL")
+        seen.add(identity)
+        current = {
+            field: proposal.get(field)
+            for field in ("case_id", "owner_id", "legacy_inspection_id", "site_legacy_id", "owner_updated_at")
+        }
+        current.update(proposal["before"])
+        classification = reconciliation_preflight_guard(proposal, current)
+        groups[proposal["group"]][classification] += 1
+        if len(witnesses[proposal["group"]]) < 3:
+            witnesses[proposal["group"]].append({
+                "legacy_inspection_id": proposal["legacy_inspection_id"],
+                "owner_id_present": bool(proposal["owner_id"]),
+                "guard": classification,
+                "before": proposal["before"], "after": proposal["after"],
+            })
+    encoded = json.dumps(canonical, ensure_ascii=False, sort_keys=True, separators=(",", ":"), default=str)
+    return {
+        "proposal_count": len(canonical),
+        "proposal_sha256": sha256(encoded.encode("utf-8")).hexdigest(),
+        "by_group": {name: dict(sorted(count.items())) for name, count in sorted(groups.items())},
+        "bounded_witnesses": dict(sorted(witnesses.items())),
+        "source_approval": "NOT_APPROVED_FROZEN_V1",
+        "transactional_writer_implemented": False,
+        "rollback_writer_implemented": False,
+        "historical_writes_authorized": 0,
+    }
+
+
 def compare_legacy_source_rows(source_rows: list[dict[str, Any]], target_rows: list[dict[str, Any]]) -> dict[str, Any]:
     """Pure, deterministic cohort comparison of persisted canonical owners.
 
@@ -392,6 +474,7 @@ def compare_legacy_source_rows(source_rows: list[dict[str, Any]], target_rows: l
     review_groups: dict[str, set[int]] = defaultdict(set)
     review_examples: dict[str, list[dict[str, Any]]] = defaultdict(list)
     group_owner_status: dict[str, Counter[str]] = defaultdict(Counter)
+    preflight_proposals: list[dict[str, Any]] = []
     owner_verification_counts: dict[str, Counter[str]] = defaultdict(Counter)
     source_field_presence: dict[str, Counter[str]] = defaultdict(Counter)
     field_impact_ids: dict[str, set[int]] = defaultdict(set)
@@ -452,6 +535,31 @@ def compare_legacy_source_rows(source_rows: list[dict[str, Any]], target_rows: l
                 "write_authorized": False,
             }
 
+        def add_guarded_proposal(
+            group: str, owner: str, before: dict[str, Any], after: dict[str, Any],
+        ) -> None:
+            owner_id_key = {
+                "case_assessment": "assessment_id",
+                "inspection_outcome": "outcome_id",
+                "inspection_plan": "inspection_plan_id",
+            }[owner]
+            updated_key = {
+                "case_assessment": "assessment_updated_at",
+                "inspection_outcome": "outcome_updated_at",
+                "inspection_plan": "inspection_plan_updated_at",
+            }[owner]
+            preflight_proposals.append({
+                "group": group,
+                "legacy_inspection_id": identity,
+                "site_legacy_id": source_site_id,
+                "owner": owner,
+                "case_id": str(actual["case_id"]) if actual.get("case_id") else None,
+                "owner_id": str(actual[owner_id_key]) if actual.get(owner_id_key) else None,
+                "owner_updated_at": _json_safe(actual.get(updated_key)),
+                "before": before,
+                "after": after,
+            })
+
         def count_group_owner(group: str, owner: str) -> None:
             owner_id_key = {
                 "case_assessment": "assessment_id",
@@ -498,6 +606,11 @@ def compare_legacy_source_rows(source_rows: list[dict[str, Any]], target_rows: l
                 # Require one provable source visit; no cross-owner merge.
                 group = "PERIOD_" + period_category
                 review_groups[group].add(identity)
+                add_guarded_proposal(
+                    group, "inspection_outcome",
+                    {"inspected_on": persisted_start, "inspected_to_on": persisted_end},
+                    {"inspected_on": period_start, "inspected_to_on": period_end},
+                )
                 count_group_owner(group, "inspection_outcome")
                 if len(review_examples[group]) < 12:
                     review_examples[group].append({
@@ -545,6 +658,12 @@ def compare_legacy_source_rows(source_rows: list[dict[str, Any]], target_rows: l
         ):
             group = "DECISION_REFERENCE_AND_DATE_BOTH_MISSING"
             review_groups[group].add(identity)
+            add_guarded_proposal(
+                group, "inspection_plan",
+                {"decision_reference": None, "decision_date": None},
+                {"decision_reference": expected["decision_reference"],
+                 "decision_date": expected["decision_date"]},
+            )
             count_group_owner(group, "inspection_plan")
             if len(review_examples[group]) < 12:
                 review_examples[group].append({
@@ -560,6 +679,11 @@ def compare_legacy_source_rows(source_rows: list[dict[str, Any]], target_rows: l
         if expected["assessment_result"] is not None and observed.get("assessment_result") is None:
             group = "ASSESSMENT_MISSING_SOURCE_PRESENT"
             review_groups[group].add(identity)
+            add_guarded_proposal(
+                group, "case_assessment",
+                {"assessment_result": None},
+                {"assessment_result": expected["assessment_result"]},
+            )
             count_group_owner(group, "case_assessment")
             if len(review_examples[group]) < 12:
                 review_examples[group].append({
@@ -576,6 +700,11 @@ def compare_legacy_source_rows(source_rows: list[dict[str, Any]], target_rows: l
                 group = ("OUTCOME_MISSING" if observed_outcome is None
                          else "OUTCOME_VALUE_DIFFERENT")
                 review_groups[group].add(identity)
+                add_guarded_proposal(
+                    group, "inspection_outcome",
+                    {"outcome_result": observed_outcome},
+                    {"outcome_result": expected["outcome_result"]},
+                )
                 count_group_owner(group, "inspection_outcome")
                 if len(review_examples[group]) < 12:
                     review_examples[group].append({
@@ -651,6 +780,7 @@ def compare_legacy_source_rows(source_rows: list[dict[str, Any]], target_rows: l
         "duplicate_target_ids": len(ambiguous_target),
         "source_id_missing": len(blocked_source),
         "affected_case_count": len(affected),
+        "read_only_preflight": summarize_reconciliation_preflight(preflight_proposals),
         "reconciliation_readonly_groups": {
             key: {"candidate_cases": len(value), "sample_legacy_ids": sorted(value)[:30],
                   "owner_identity_evidence_counts": dict(sorted(group_owner_status[key].items())),
@@ -776,7 +906,7 @@ def inspect_cohort(*, runtime_env_path: str, source_path: str) -> dict[str, Any]
             ]
             connection.rollback()
             return {
-                "schema": "GXP_LEGACY_V1_COHORT_DB_ONLY_AUDIT_V8",
+                "schema": "GXP_LEGACY_V1_COHORT_DB_ONLY_AUDIT_V9",
                 "database": REHEARSAL_DB,
                 "revision": revision,
                 "source_sha256": sha256(data).hexdigest(),

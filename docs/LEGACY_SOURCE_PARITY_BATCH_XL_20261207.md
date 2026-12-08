@@ -796,3 +796,37 @@ potential historical cross-field projection investigation, not
 proof that the minutes date was wrong. Frozen V1 is unapproved for
 data writes; all 1,437 segments remain a read-only restoration
 preview.
+
+## V24 VM PASS and V25 early-minutes review
+
+The V24 operator qualification PASS confirmed all 1,424 source-known
+Case visit histories were partitioned against the independent minutes
+date: 1,017 minutes dates on the source last visit, 115 after,
+17 before and 275 not recorded. The last-visit anchor is derived from
+the ordered source visits, not `InspectionOutcome.inspected_on`.
+Of the 17 earlier dates, 16 occurred in a single source visit and
+one in a two-visit Case. The scalar subtype crosscheck places ten
+earlier minutes in `MULTIDAY_END_MISSING` and six in the
+unexplained early-start group; the one remaining belongs to a
+two-visit Case. This pattern needs separate evidence review, not
+automated correction.
+
+The same V24 comparison showed 772 end-only projection Cases,
+240 single-day missing-end Cases, ten multi-day missing-end Cases
+and all 120 unexplained Case starts equal the independently stored
+minutes date. This correlation is compatible with an importer
+misprojection but does not identify the writing code or prove
+minutes data was invalid.
+
+V25 further divides the 17 earlier minutes dates by their position
+relative to source visit intervals: before *all* known visits,
+within an earlier visit, in a gap between visits, or during a visit
+but before its final day. Each Case enters exactly one class and
+every class is labeled for review only. These distinctions are
+important because an interim visit record or an unusual historical
+timeline is not necessarily a data entry error.
+
+The V25 qualification remains read-only, uses the same pinned source
+and twice-read destination owners, and authorizes zero historical
+writes. No minutes date is inferred from an inspection date or vice
+versa.

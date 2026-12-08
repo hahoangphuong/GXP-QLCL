@@ -1323,3 +1323,66 @@ def test_v20_lifecycle_without_independent_observation_cannot_be_considered_fres
         source, [row], verification_rows=[row, row],
     )["lifecycle_provenance_risk"]["independent_context_freshness"]
     assert duplicate["counts"] == {"LIFECYCLE_SECOND_READ_AMBIGUOUS": 1}
+
+
+def test_v21_unexplained_date_lineage_is_evidence_only_and_counts_multiple_exact_matches():
+    from tools.audit_legacy_case_parity_readonly import (
+        classify_unexplained_date_lineage, compare_legacy_source_rows,
+    )
+    details = classify_unexplained_date_lineage(
+        actual_start="2025-10-25",
+        source_start="2025-10-15", source_end="2025-10-17",
+        candidate_dates={
+            "minutes_recorded_on": "2025-10-25",
+            "inspection_decision_date": "2025-10-25",
+            "assessment_date": "2025-10-20T12:00:00",
+            "application_submitted_on": None,
+        },
+    )
+    assert details["exact_other_owner_matches"] == [
+        "inspection_decision_date", "minutes_recorded_on",
+    ]
+    assert details["gap_from_source_end_days"] == 8
+    assert details["review_required"] is True
+    src = [
+        {"ID": "1", "ID CƠ SỞ": "2", "Ngày K.tra": "15-17/10/2025"},
+        {"ID": "2", "ID CƠ SỞ": "2", "Ngày K.tra": "15-17/10/2025"},
+    ]
+    target = [
+        {"legacy_inspection_id": 1, "legacy_site_id": 2,
+         "inspected_on": "2025-10-25", "inspected_to_on": None,
+         "outcome_minutes_recorded_on": "2025-10-25",
+         "decision_date": "2025-10-25"},
+        {"legacy_inspection_id": 2, "legacy_site_id": 2,
+         "inspected_on": "2025-10-10", "inspected_to_on": None},
+    ]
+    info = compare_legacy_source_rows(src, target)[
+        "lifecycle_provenance_risk"]["unexplained_scalar_period_review"]
+    assert info["category_counts"] == {
+        "START_ONLY_EARLIER_THAN_SOURCE": 1,
+        "START_ONLY_LATER_THAN_SOURCE": 1,
+    }
+    assert info["other_owner_date_match_counts"] == {
+        "inspection_decision_date+minutes_recorded_on": 1,
+        "NO_EXACT_OTHER_FIELD_DATE_MATCH": 1,
+    }
+    assert info["gap_from_source_end_bands"] == {
+        "8_30_DAYS": 1, "NEGATIVE": 1,
+    }
+    assert info["date_matches_do_not_prove_causation"] is True
+    assert info["historical_writes_authorized"] == 0
+
+
+def test_v21_date_lineage_does_not_conclude_error_from_calendar_coincidence():
+    from tools.audit_legacy_case_parity_readonly import classify_unexplained_date_lineage
+    d = classify_unexplained_date_lineage(
+        actual_start="2013-09-11", source_start="2003-09-10",
+        source_end="2003-09-11", candidate_dates={
+            "inspection_decision_date": "2013-09-11",
+            "minutes_recorded_on": "nonsense",
+        },
+    )
+    assert d["same_month_day_as_source_end"] is True
+    assert d["gap_from_source_end_days"] > 365
+    assert d["exact_other_owner_matches"] == ["inspection_decision_date"]
+    assert d["review_required"] is True

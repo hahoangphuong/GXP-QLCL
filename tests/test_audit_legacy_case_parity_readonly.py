@@ -1386,3 +1386,40 @@ def test_v21_date_lineage_does_not_conclude_error_from_calendar_coincidence():
     assert d["gap_from_source_end_days"] > 365
     assert d["exact_other_owner_matches"] == ["inspection_decision_date"]
     assert d["review_required"] is True
+
+
+def test_v22_all_unexplained_dates_alias_minutes_without_implying_write_authority():
+    from tools.audit_legacy_case_parity_readonly import compare_legacy_source_rows
+    source = [
+        {"ID": "1", "ID CƠ SỞ": "2", "Ngày K.tra": "15-17/10/2025"},
+        {"ID": "2", "ID CƠ SỞ": "2", "Ngày K.tra": "15-17/10/2025"},
+        {"ID": "3", "ID CƠ SỞ": "2", "Ngày K.tra": "15-17/10/2025"},
+    ]
+    target = [
+        {"legacy_inspection_id": 1, "legacy_site_id": 2,
+         "inspected_on": "2025-10-25", "inspected_to_on": None,
+         "outcome_minutes_recorded_on": "2025-10-25"},
+        {"legacy_inspection_id": 2, "legacy_site_id": 2,
+         "inspected_on": "2025-10-10", "inspected_to_on": None,
+         "outcome_minutes_recorded_on": "2025-10-10"},
+        {"legacy_inspection_id": 3, "legacy_site_id": 2,
+         "inspected_on": "2025-10-20", "inspected_to_on": None,
+         "outcome_minutes_recorded_on": "2025-10-21"},
+    ]
+    report = compare_legacy_source_rows(source, target)
+    e = report["lifecycle_provenance_risk"]["unexplained_scalar_period_review"]
+    alias = e["minutes_date_alias_evidence"]
+    assert alias["counts"] == {
+        "TARGET_START_EQUALS_MINUTES_RECORDED": 2,
+        "TARGET_START_NOT_MINUTES_RECORDED": 1,
+    }
+    assert alias["chronology_by_alias"]["TARGET_START_EQUALS_MINUTES_RECORDED"] == {
+        "START_ONLY_EARLIER_THAN_SOURCE": 1,
+        "START_ONLY_LATER_THAN_SOURCE": 1,
+    }
+    assert alias["legacy_ids"]["TARGET_START_EQUALS_MINUTES_RECORDED"] == [1, 2]
+    assert alias["legacy_ids"]["TARGET_START_NOT_MINUTES_RECORDED"] == [3]
+    assert alias["source_field_mapping_proven"] is False
+    assert alias["same_day_does_not_prove_assignment"] is True
+    assert alias["historical_writes_authorized"] == 0
+    assert report["historical_corrections_authorized"] == 0

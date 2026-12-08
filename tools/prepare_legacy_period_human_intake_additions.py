@@ -84,6 +84,17 @@ def prepare_additions(source: dict, queue: dict, batch: dict, register: dict,
                  supplied["rationale"] is not None and
                  type(supplied["evidence"]) is list and
                  bool(supplied["evidence"]), "V53_PARTIAL_REVIEW_NOT_ACCEPTED")
+        if supplied["conclusion"] in {
+                "SOURCE_VISITS_SUPPORTED", "CURRENT_SCALAR_SUPPORTED"}:
+            # Different evidence type labels on the same physical record
+            # are not independent documentary corroboration.
+            references = {
+                str(x["reference"]).strip().casefold()
+                for x in supplied["evidence"] if type(x) is dict
+                and type(x.get("reference")) is str
+            }
+            _require(len(references) >= 2,
+                     "V53_POSITIVE_NEEDS_DISTINCT_DOCUMENT_REFERENCES")
         rows.append({
             **{k: supplied[k] for k in (
                 "legacy_inspection_id", "case_id", "outcome_id",

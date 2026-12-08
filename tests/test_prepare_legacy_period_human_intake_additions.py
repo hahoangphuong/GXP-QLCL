@@ -88,3 +88,32 @@ def test_v53_rejects_empty_unreviewed_intake_and_changed_wrapper(tmp_path):
     ctx[9]["review_complete"] = True
     with pytest.raises(ValueError, match="V53_COMPLETED_INTAKE_HEADER_DRIFT"):
         _convert(ctx)
+
+
+def test_v53_positive_cannot_relabel_one_document_as_two_sources(tmp_path):
+    ctx = list(_sample(tmp_path))
+    row = ctx[9]["cases"][0]
+    row["conclusion"] = "SOURCE_VISITS_SUPPORTED"
+    row["evidence"] = [
+        {"type": "INSPECTION_DECISION", "reference": "Doc-001",
+         "location": "Archive", "observed_on": None},
+        {"type": "VISIT_RECORD", "reference": " doc-001 ",
+         "location": "Archive", "observed_on": None},
+    ]
+    with pytest.raises(ValueError, match="V53_POSITIVE_NEEDS_DISTINCT_DOCUMENT_REFERENCES"):
+        _convert(ctx)
+    row["evidence"][1]["reference"] = "Visit-record-002"
+    additions, receipt = _convert(ctx)
+    assert receipt["new_human_review_count"] == 1
+    assert additions["entries"][0]["conclusion"] == "SOURCE_VISITS_SUPPORTED"
+
+
+def test_v53_rejects_inserted_extra_case_and_unchanged_completed_header(tmp_path):
+    ctx = list(_sample(tmp_path))
+    ctx[9]["cases"].append(deepcopy(ctx[9]["cases"][0]))
+    with pytest.raises(ValueError, match="V53_COMPLETED_INTAKE_SCHEMA"):
+        _convert(ctx)
+    ctx = list(_sample(tmp_path))
+    ctx[9]["current_head_file_sha256"] = "0"*64
+    with pytest.raises(ValueError, match="V53_COMPLETED_INTAKE_HEADER_DRIFT"):
+        _convert(ctx)

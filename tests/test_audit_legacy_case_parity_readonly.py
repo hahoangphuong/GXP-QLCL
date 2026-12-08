@@ -1201,3 +1201,69 @@ def test_v18_multivisit_never_enters_scalar_subtype_inventory():
     assert risk["visit_context_strata"] == {
         "MULTIVISIT_REQUIRES_SEQUENCE_REVIEW": 1
     }
+
+
+def test_v19_unexplained_period_review_covers_all_temporal_relations():
+    import pytest
+    from tools.audit_legacy_case_parity_readonly import classify_unexplained_period_mismatch
+    source_start, source_end = "2025-10-15", "2025-10-17"
+    cases = [
+        (None, "2025-10-16", "TARGET_END_WITHOUT_START"),
+        ("2025-10-18", "2025-10-16", "TARGET_REVERSED_RANGE"),
+        ("2025-10-14", None, "START_ONLY_EARLIER_THAN_SOURCE"),
+        ("2025-10-18", None, "START_ONLY_LATER_THAN_SOURCE"),
+        ("2025-10-16", None, "START_ONLY_WITHIN_SOURCE_RANGE"),
+        ("2025-10-14", "2025-10-14", "SINGLE_DAY_BEFORE_SOURCE"),
+        ("2025-10-18", "2025-10-18", "SINGLE_DAY_AFTER_SOURCE"),
+        ("2025-10-16", "2025-10-16", "SINGLE_DAY_WITHIN_SOURCE_RANGE"),
+        ("2025-10-11", "2025-10-12", "RANGE_ENTIRELY_BEFORE_SOURCE"),
+        ("2025-10-19", "2025-10-20", "RANGE_ENTIRELY_AFTER_SOURCE"),
+        ("2025-10-14", "2025-10-18", "TARGET_RANGE_CONTAINS_SOURCE"),
+        ("2025-10-16", "2025-10-17", "TARGET_RANGE_WITHIN_SOURCE"),
+        ("2025-10-14", "2025-10-16", "PARTIALLY_OVERLAPPING_RANGE"),
+    ]
+    for start, end, expected in cases:
+        assert classify_unexplained_period_mismatch(
+            source_start, source_end, start, end,
+        ) == expected
+
+
+def test_v19_explained_projection_cannot_enter_unexplained_review():
+    from tools.audit_legacy_case_parity_readonly import compare_legacy_source_rows
+    source = [
+        {"ID": "1", "ID CƠ SỞ": "2", "Ngày K.tra": "15-17/10/2025"},
+        {"ID": "2", "ID CƠ SỞ": "2", "Ngày K.tra": "15-17/10/2025"},
+        {"ID": "3", "ID CƠ SỞ": "2", "Ngày K.tra": "15-17/10/2025"},
+    ]
+    target = [
+        {"legacy_inspection_id": 1, "legacy_site_id": 2,
+         "inspected_on": "2025-10-17", "inspected_to_on": None},
+        {"legacy_inspection_id": 2, "legacy_site_id": 2,
+         "inspected_on": "2025-10-15", "inspected_to_on": None},
+        {"legacy_inspection_id": 3, "legacy_site_id": 2,
+         "inspected_on": "2025-10-16", "inspected_to_on": "2025-10-18"},
+    ]
+    report = compare_legacy_source_rows(source, target)
+    review = report["lifecycle_provenance_risk"]["unexplained_scalar_period_review"]
+    assert review["category_counts"] == {"PARTIALLY_OVERLAPPING_RANGE": 1}
+    assert review["category_legacy_ids"] == {"PARTIALLY_OVERLAPPING_RANGE": [3]}
+    assert review["bounded_witnesses"][0]["persisted_dates"] == [
+        "2025-10-16", "2025-10-18",
+    ]
+    assert review["category_is_auto_repair"] is False
+    assert review["historical_writes_authorized"] == 0
+    assert report["historical_corrections_authorized"] == 0
+
+
+def test_v19_disconnected_source_visits_remain_outside_scalar_review():
+    from tools.audit_legacy_case_parity_readonly import compare_legacy_source_rows
+    report = compare_legacy_source_rows(
+        [{"ID": "1", "ID CƠ SỞ": "2",
+          "Ngày K.tra": "10/10/2025; 15/10/2025"}],
+        [{"legacy_inspection_id": 1, "legacy_site_id": 2,
+          "inspected_on": "2025-10-12", "inspected_to_on": None}],
+        segment_rows=[], verification_segment_rows=[],
+    )
+    review = report["lifecycle_provenance_risk"]["unexplained_scalar_period_review"]
+    assert review["category_counts"] == {}
+    assert report["historical_corrections_authorized"] == 0

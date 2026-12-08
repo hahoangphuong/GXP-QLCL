@@ -808,6 +808,8 @@ def compare_legacy_source_rows(
     source_minutes_comparison_ids: dict[str, list[int]] = defaultdict(list)
     source_minutes_to_inspected_start_counts: Counter[str] = Counter()
     source_minutes_to_inspected_start_ids: dict[str, list[int]] = defaultdict(list)
+    source_minutes_lineage_by_scalar_shape: dict[str, Counter[str]] = defaultdict(Counter)
+    inspected_vs_source_minutes_by_shape: dict[str, Counter[str]] = defaultdict(Counter)
     minutes_chronology_by_scalar_shape: dict[str, Counter[str]] = defaultdict(Counter)
     source_minutes_alias_counts: Counter[str] = Counter()
     minutes_alias_sample_ids: dict[str, list[int]] = defaultdict(list)
@@ -1007,6 +1009,7 @@ def compare_legacy_source_rows(
             if len(source_minutes_comparison_ids[source_minutes_comparison]) < 50:
                 source_minutes_comparison_ids[source_minutes_comparison].append(identity)
 
+            triple = "SOURCE_MINUTES_NOT_SINGLE_DATE"
             if source_minutes_date is not None:
                 persisted_inspected_raw = actual.get("inspected_on")
                 persisted_inspected = (
@@ -1244,6 +1247,8 @@ def compare_legacy_source_rows(
                     else "START_DIFFERS_FROM_MINUTES"
                 )
                 minute_alias_by_scalar_subtype[shape][alias_state] += 1
+                source_minutes_lineage_by_scalar_shape[shape][source_minutes_comparison] += 1
+                inspected_vs_source_minutes_by_shape[shape][triple] += 1
                 minutes_chronology_by_scalar_shape[shape][minutes_status] += 1
                 if len(minute_alias_subtype_examples[shape + ":" + alias_state]) < 15:
                     minute_alias_subtype_examples[shape + ":" + alias_state].append(identity)
@@ -1549,6 +1554,14 @@ def compare_legacy_source_rows(
         "independent_source_minutes_lineage": {
             "source_column": "db.ktra.B. bản",
             "source_inspection_column": "db.ktra.Ngày K.tra",
+            "minutes_source_target_by_scalar_subtype": {
+                key: dict(sorted(counter.items()))
+                for key, counter in sorted(source_minutes_lineage_by_scalar_shape.items())
+            },
+            "inspected_alias_to_source_minutes_by_scalar_subtype": {
+                key: dict(sorted(counter.items()))
+                for key, counter in sorted(inspected_vs_source_minutes_by_shape.items())
+            },
             "minutes_source_target_counts": dict(sorted(source_minutes_comparison_counts.items())),
             "minutes_source_target_ids": dict(sorted(source_minutes_comparison_ids.items())),
             "target_inspected_vs_source_minutes": dict(sorted(

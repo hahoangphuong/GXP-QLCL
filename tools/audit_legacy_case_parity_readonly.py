@@ -345,6 +345,8 @@ def reconciliation_preflight_guard(
         return "BLOCKED_OWNER_ID_MISSING"
     if proposal.get("owner") not in {"case_assessment", "inspection_outcome", "inspection_plan"}:
         return "BLOCKED_OWNER_UNKNOWN"
+    if proposal.get("owner_updated_at") is None:
+        return "BLOCKED_OWNER_VERSION_MISSING"
     for field in ("case_id", "owner_id", "legacy_inspection_id", "site_legacy_id", "owner_updated_at"):
         if current.get(field) != proposal.get(field):
             return "BLOCKED_STALE_IDENTITY_OR_VERSION"

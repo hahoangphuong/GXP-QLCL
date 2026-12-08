@@ -1132,3 +1132,72 @@ def test_v17_multivisit_context_remains_distinct_from_scalar_date_projections():
         "MULTIVISIT_REQUIRES_SEQUENCE_REVIEW": 2,
     }
     assert v["strata_are_approval"] is False
+
+
+def test_v18_single_visit_scalar_subtypes_are_exclusive_and_preserve_unexplained_review():
+    from tools.audit_legacy_case_parity_readonly import compare_legacy_source_rows
+    dates = [
+        ("2025-10-15", "2025-10-17"),  # exact
+        ("2025-10-17", None),          # old end-only projection
+        ("2025-10-15", None),          # multiday end missing
+        (None, None),                  # both missing
+        ("2025-10-16", "2025-10-17"),  # genuinely different
+    ]
+    src = [
+        {"ID": str(i), "ID CƠ SỞ": "2", "Ngày K.tra": "15-17/10/2025"}
+        for i in range(1, 6)
+    ]
+    src.append({"ID": "6", "ID CƠ SỞ": "2", "Ngày K.tra": "18/10/2025"})
+    rows = [
+        {"legacy_inspection_id": i, "legacy_site_id": 2,
+         "case_id": f"case{i}", "outcome_id": f"outcome{i}",
+         "outcome_updated_at": "v1", "inspection_period_state": None,
+         "case_state": "APPLICATION_RECEIVED", "inspected_on": start,
+         "inspected_to_on": end}
+        for i, (start, end) in enumerate(dates, 1)
+    ]
+    rows.append({
+        "legacy_inspection_id": 6, "legacy_site_id": 2,
+        "case_id": "case6", "outcome_id": "outcome6",
+        "outcome_updated_at": "v1", "inspection_period_state": None,
+        "inspected_on": "2025-10-18", "inspected_to_on": None,
+    })
+    risk = compare_legacy_source_rows(
+        src, rows, verification_rows=rows,
+        segment_rows=[], verification_segment_rows=[],
+    )["lifecycle_provenance_risk"]
+    subt = risk["single_visit_scalar_subtypes"]
+    counts = subt["counts"]
+    assert counts == {
+        "SCALAR_PERIOD_EXACT_SEGMENT_MISSING:FULL_PERIOD_MATCH": 1,
+        "STATE_NULL_SCALAR_DIFF_SEGMENT_MISSING:END_ONLY_LEGACY_PROJECTION": 1,
+        "STATE_NULL_SCALAR_DIFF_SEGMENT_MISSING:MULTIDAY_END_MISSING": 1,
+        "STATE_NULL_SCALAR_DIFF_SEGMENT_MISSING:BOTH_DATES_MISSING": 1,
+        "STATE_NULL_SCALAR_DIFF_SEGMENT_MISSING:OTHER_PERIOD_MISMATCH_REQUIRES_SOURCE_REVIEW": 1,
+        "STATE_NULL_SCALAR_DIFF_SEGMENT_MISSING:SINGLE_DAY_END_MISSING": 1,
+    }
+    assert sum(counts.values()) == 6
+    assert subt["sample_legacy_ids"][
+        "STATE_NULL_SCALAR_DIFF_SEGMENT_MISSING:OTHER_PERIOD_MISMATCH_REQUIRES_SOURCE_REVIEW"
+    ] == [5]
+    assert subt["other_mismatch_requires_individual_review"] is True
+    assert subt["writes_authorized"] == 0
+    assert risk["strata_are_approval"] is False
+
+
+def test_v18_multivisit_never_enters_scalar_subtype_inventory():
+    from tools.audit_legacy_case_parity_readonly import compare_legacy_source_rows
+    source = [{"ID": "2", "ID CƠ SỞ": "2",
+               "Ngày K.tra": "10/10/2025; 15/10/2025"}]
+    target = [{"legacy_inspection_id": 2, "legacy_site_id": 2,
+               "case_id": "case2", "outcome_id": "outcome2",
+               "outcome_updated_at": "v1", "inspected_on": None,
+               "inspected_to_on": None, "inspection_period_state": None}]
+    risk = compare_legacy_source_rows(
+        source, target, verification_rows=target,
+        segment_rows=[], verification_segment_rows=[],
+    )["lifecycle_provenance_risk"]
+    assert risk["single_visit_scalar_subtypes"]["counts"] == {}
+    assert risk["visit_context_strata"] == {
+        "MULTIVISIT_REQUIRES_SEQUENCE_REVIEW": 1
+    }

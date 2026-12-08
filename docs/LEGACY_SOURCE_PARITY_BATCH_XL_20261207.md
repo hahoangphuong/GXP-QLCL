@@ -740,3 +740,27 @@ comparing specificity before asserting that historical importer code
 misassigned minutes dates. The observed business history and source
 approval constraints remain in force. No restore or update is
 authorized by any correlation.
+
+## Operator-confirmed business rule: inspection dates are distinct from minutes dates
+
+The operator explicitly clarified on 2026-12-08 that `db.ktra.Ngày K.tra`
+(actual inspection dates, including ordered visits) and `B. bản`
+(the minutes record date) are **two independent business fields**.
+Typically the minutes record date is **on or after** the last
+inspection day. This is a typical chronological expectation, not an
+unconditional database constraint: a minutes date earlier than the
+last inspection day requires review rather than automatic rewriting.
+
+Therefore, equality between target `InspectionOutcome.inspected_on`
+and `minutes_recorded_on` for 120 unexplained mismatches is evidence
+of a *possible source-field mapping mistake*, **not** evidence that
+minutes dates should be changed or that inspected_on is correct.
+Preserve `InspectionOutcome.minutes_recorded_on` as a separate owner
+field and preserve `InspectionPeriodSegment` as the actual visit
+sequence. Any historical reconciliation of `inspected_on` and
+`inspected_to_on` is distinct from minutes-field reconciliation.
+
+Do not infer one date from the other, do not backdate minutes to
+visit end, and do not automatically move an anomalous date between
+fields. All 120 remain evidence-review-only and
+`historical_writes_authorized=0`.

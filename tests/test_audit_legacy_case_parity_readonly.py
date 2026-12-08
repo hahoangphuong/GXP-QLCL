@@ -636,3 +636,22 @@ def test_v9_preflight_duplicates_fail_closed_and_never_emit_writer():
     }
     with pytest.raises(ValueError, match="BLOCKED_DUPLICATE_PREFLIGHT_PROPOSAL"):
         summarize_reconciliation_preflight([proposal, dict(proposal)])
+
+
+def test_v9_owner_freshness_timestamp_required_even_with_matching_values():
+    from tools.audit_legacy_case_parity_readonly import reconciliation_preflight_guard
+    proposal = {
+        "legacy_inspection_id": 7, "site_legacy_id": 1,
+        "case_id": "case7", "owner_id": "assessment7",
+        "owner": "case_assessment", "owner_updated_at": None,
+        "before": {"assessment_result": None},
+        "after": {"assessment_result": "Đạt"},
+    }
+    current = {
+        "legacy_inspection_id": 7, "site_legacy_id": 1,
+        "case_id": "case7", "owner_id": "assessment7",
+        "owner_updated_at": None, "assessment_result": None,
+    }
+    assert reconciliation_preflight_guard(
+        proposal, current
+    ) == "BLOCKED_OWNER_VERSION_MISSING"

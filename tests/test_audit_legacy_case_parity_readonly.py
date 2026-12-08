@@ -918,3 +918,86 @@ def test_v14_inventory_proves_exact_source_sequence_and_detects_extra_visit():
         "2_VISITS:VISIT_SEQUENCE_CONFLICT": 1,
     }
     assert report["historical_corrections_authorized"] == 0
+
+
+def test_v15_visit_admission_proves_1437_segments_for_stable_missing_owners():
+    from tools.audit_legacy_case_parity_readonly import compare_legacy_source_rows
+    src = [
+        {"ID": "1", "ID CƠ SỞ": "2", "Ngày K.tra": "15-17/10/2025"},
+        {"ID": "2", "ID CƠ SỞ": "2", "Ngày K.tra": "10/10/2025; 15/10/2025"},
+    ]
+    rows = [
+        {"legacy_inspection_id": 1, "legacy_site_id": 2,
+         "case_id": "case1", "outcome_id": "outcome1", "outcome_updated_at": "v1",
+         "inspected_on": "2025-10-17", "inspected_to_on": None,
+         "inspection_period_state": None},
+        {"legacy_inspection_id": 2, "legacy_site_id": 2,
+         "case_id": "case2", "outcome_id": "outcome2", "outcome_updated_at": "v1",
+         "inspected_on": None, "inspected_to_on": None,
+         "inspection_period_state": None},
+    ]
+    result = compare_legacy_source_rows(
+        src, rows, verification_rows=list(reversed(rows)),
+        segment_rows=[], verification_segment_rows=[],
+    )["source_visit_restore_preview"]
+    assert result["status_counts"] == {"SOURCE_VISITS_STABLE_MISSING_NOT_AUTHORIZED": 2}
+    assert result["expected_segment_counts_by_status"] == {
+        "SOURCE_VISITS_STABLE_MISSING_NOT_AUTHORIZED": 3,
+    }
+    assert result["writes_authorized"] == 0
+    assert result["transactional_writer_implemented"] is False
+    assert result["rollback_writer_implemented"] is False
+
+
+def test_v15_visit_admission_blocks_owner_state_drift_and_independent_segment_insert():
+    from tools.audit_legacy_case_parity_readonly import compare_legacy_source_rows
+    src = [{"ID": "1", "ID CƠ SỞ": "2", "Ngày K.tra": "15-17/10/2025"}]
+    row = {
+        "legacy_inspection_id": 1, "legacy_site_id": 2, "case_id": "case1",
+        "outcome_id": "o1", "outcome_updated_at": "v1",
+        "inspected_on": "2025-10-17", "inspected_to_on": None,
+        "inspection_period_state": "KNOWN",
+    }
+    def inventory(fresh, second_segments):
+        return compare_legacy_source_rows(
+            src, [row], verification_rows=[fresh],
+            segment_rows=[], verification_segment_rows=second_segments,
+        )["source_visit_restore_preview"]["status_counts"]
+    assert inventory({**row, "inspection_period_state": "PENDING_INPUT"}, []) == {
+        "BLOCKED_OWNER_OR_PROJECTION_STALE": 1
+    }
+    new_segment = [{"inspection_outcome_id": "o1", "ordinal": 1,
+                    "started_on": "2025-10-15", "ended_on": "2025-10-17"}]
+    assert inventory(row, new_segment) == {
+        "BLOCKED_SEGMENTS_CHANGED_BETWEEN_READS": 1
+    }
+    assert inventory({**row, "outcome_updated_at": "v2"}, []) == {
+        "BLOCKED_OWNER_OR_PROJECTION_STALE": 1
+    }
+
+
+def test_v15_visit_admission_rejects_existing_or_missing_owner_and_without_second_read():
+    from tools.audit_legacy_case_parity_readonly import compare_legacy_source_rows
+    src = [{"ID": "1", "ID CƠ SỞ": "2", "Ngày K.tra": "15-17/10/2025"}]
+    row = {"legacy_inspection_id": 1, "legacy_site_id": 2,
+           "case_id": "case1", "outcome_id": "o1",
+           "outcome_updated_at": "v1"}
+    seg = {"inspection_outcome_id": "o1", "ordinal": 1,
+           "started_on": "2025-10-15", "ended_on": "2025-10-17"}
+    present = compare_legacy_source_rows(
+        src, [row], verification_rows=[row],
+        segment_rows=[seg], verification_segment_rows=[seg],
+    )["source_visit_restore_preview"]
+    assert present["status_counts"] == {"BLOCKED_PERSISTED_VISITS_EXIST": 1}
+    missing_child = compare_legacy_source_rows(
+        src, [{**row, "outcome_id": None}],
+        verification_rows=[{**row, "outcome_id": None}],
+        segment_rows=[], verification_segment_rows=[],
+    )["source_visit_restore_preview"]
+    assert missing_child["status_counts"] == {
+        "BLOCKED_MISSING_CASE_OR_OUTCOME_OWNER": 1
+    }
+    no_second = compare_legacy_source_rows(
+        src, [row], segment_rows=[],
+    )["source_visit_restore_preview"]
+    assert no_second["status_counts"] == {"BLOCKED_NO_INDEPENDENT_SNAPSHOT": 1}

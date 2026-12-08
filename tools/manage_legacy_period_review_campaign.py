@@ -224,9 +224,67 @@ def next_campaign(source: dict, queue: dict, previous: dict, loader, *,
     return successor, progress
 
 
+
+def verify_campaign_transition(source: dict, queue: dict, predecessor: dict,
+                               successor: dict, loader, *,
+                               expected_cases: int = 1424,
+                               expected_segments: int = 1437) -> dict:
+    """V44 independent one-window transition proof; no implicit approvals.
+
+    A stand-alone successor may be internally valid while silently rewriting
+    other windows. Reconstruct the uniquely allowed successor using the
+    predecessor and the single new/advanced window, then compare full bytes.
+    This proves the transition, not that predecessor is the current global tip.
+    """
+    before = verify_campaign(
+        source, queue, predecessor, loader,
+        expected_cases=expected_cases, expected_segments=expected_segments)
+    after = verify_campaign(
+        source, queue, successor, loader,
+        expected_cases=expected_cases, expected_segments=expected_segments)
+    _require(successor["previous_campaign_sha256"] == _digest(predecessor),
+             "CAMPAIGN_PREDECESSOR_MISMATCH")
+    old = {(x["review_group"], x["offset"]): x
+           for x in predecessor["batch_entries"]}
+    new = {(x["review_group"], x["offset"]): x
+           for x in successor["batch_entries"]}
+    _require(set(old).issubset(new), "CAMPAIGN_WINDOW_REMOVED")
+    changed = [key for key in new if key not in old or
+               canonical_bytes(old[key]) != canonical_bytes(new[key])]
+    _require(len(changed) == 1, "CAMPAIGN_TRANSITION_NOT_SINGLE_WINDOW")
+    item = new[changed[0]]
+    expected, receipt = next_campaign(
+        source, queue, predecessor, loader,
+        batch_filename=item["batch_filename"],
+        batch_file_sha256=item["batch_file_sha256"],
+        register_filename=item["register_filename"],
+        register_file_sha256=item["register_file_sha256"],
+        expected_cases=expected_cases, expected_segments=expected_segments)
+    _require(canonical_bytes(successor) == canonical_bytes(expected),
+             "CAMPAIGN_TRANSITION_UNAUTHORIZED_CHANGE")
+    _require(after["reviewed_case_count"] >= before["reviewed_case_count"] and
+             after["registered_case_count"] >= before["registered_case_count"],
+             "CAMPAIGN_TRANSITION_PROGRESS_LOST")
+    return {
+        "status": "V44_TRANSITION_VERIFIED_NO_HISTORICAL_WRITE",
+        "predecessor_campaign_sha256": _digest(predecessor),
+        "successor_campaign_sha256": _digest(successor),
+        "transition_kind": ("REGISTER_ADVANCED" if receipt["existing_window_advanced"]
+                            else "BATCH_REGISTERED"),
+        "registered_batch_count": after["registered_batch_count"],
+        "registered_case_count": after["registered_case_count"],
+        "reviewed_case_count": after["reviewed_case_count"],
+        "remaining_unregistered_case_count":
+            after["remaining_unregistered_case_count"],
+        "migration_authorized": False,
+        "historical_writes_authorized": 0,
+        "database_mutated": False,
+    }
+
+
 def main() -> int:
     p = argparse.ArgumentParser(description=__doc__)
-    p.add_argument("--operation", choices=("init", "verify", "advance"), required=True)
+    p.add_argument("--operation", choices=("init", "verify", "advance", "verify-transition"), required=True)
     p.add_argument("--source-report", required=True, type=Path)
     p.add_argument("--expected-report-sha256", required=True)
     p.add_argument("--private-queue", required=True, type=Path)
@@ -234,6 +292,8 @@ def main() -> int:
     p.add_argument("--private-dir", required=True, type=Path)
     p.add_argument("--campaign", type=Path)
     p.add_argument("--expected-campaign-sha256")
+    p.add_argument("--predecessor-campaign", type=Path)
+    p.add_argument("--expected-predecessor-campaign-sha256")
     p.add_argument("--batch-filename")
     p.add_argument("--batch-file-sha256")
     p.add_argument("--register-filename")
@@ -249,6 +309,10 @@ def main() -> int:
             _require(_name(name), "CAMPAIGN_FILENAME")
             return json.loads(read_pinned_private(
                 args.private_dir / name, file_sha))
+        if args.operation != "verify-transition":
+            _require(args.predecessor_campaign is None and
+                     args.expected_predecessor_campaign_sha256 is None,
+                     "CAMPAIGN_UNEXPECTED_PREDECESSOR")
         if args.operation == "init":
             _require(args.campaign is None and
                      args.expected_campaign_sha256 is None and
@@ -266,7 +330,19 @@ def main() -> int:
                      "CAMPAIGN_INPUT_REQUIRED")
             obj = json.loads(read_pinned_private(
                 args.campaign, args.expected_campaign_sha256))
-            if args.operation == "verify":
+            if args.operation == "verify-transition":
+                _require(args.predecessor_campaign is not None and
+                         args.predecessor_campaign.parent == args.private_dir and
+                         args.expected_predecessor_campaign_sha256 is not None and
+                         args.output is None and args.batch_filename is None and
+                         args.register_filename is None,
+                         "CAMPAIGN_TRANSITION_ARGUMENTS")
+                predecessor = json.loads(read_pinned_private(
+                    args.predecessor_campaign,
+                    args.expected_predecessor_campaign_sha256))
+                result = verify_campaign_transition(
+                    source, queue, predecessor, obj, loader)
+            elif args.operation == "verify":
                 _require(args.output is None and args.batch_filename is None
                          and args.register_filename is None,
                          "CAMPAIGN_VERIFY_ARGUMENTS")

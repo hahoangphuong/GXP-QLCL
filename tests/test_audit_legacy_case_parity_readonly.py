@@ -1629,3 +1629,69 @@ def test_v25_earlier_minutes_cases_are_partitioned_without_writes():
     assert review["earlier_is_review_not_invalid"] is True
     assert review["historical_writes_authorized"] == 0
     assert report["historical_corrections_authorized"] == 0
+
+
+def test_v26_independent_source_minutes_prove_three_way_lineage_without_repair():
+    from tools.audit_legacy_case_parity_readonly import compare_legacy_source_rows
+    source = [
+        {"ID": "1", "ID CƠ SỞ": "2", "Ngày K.tra": "11-12/03/2016",
+         "B. bản": "2016-03-25 00:00:00+00:00"},
+        {"ID": "2", "ID CƠ SỞ": "2", "Ngày K.tra": "11-12/03/2016",
+         "B. bản": "-"},
+        {"ID": "3", "ID CƠ SỞ": "2", "Ngày K.tra": "11-12/03/2016",
+         "B. bản": "20-03-2016; 22-03-2016"},
+        {"ID": "4", "ID CƠ SỞ": "2", "Ngày K.tra": "11-12/03/2016",
+         "B. bản": "2016-03-12 00:00:00+00:00"},
+    ]
+    targets = [
+        {"legacy_inspection_id": 1, "legacy_site_id": 2,
+         "inspected_on": "2016-03-25", "inspected_to_on": None,
+         "outcome_minutes_recorded_on": "2016-03-25"},
+        {"legacy_inspection_id": 2, "legacy_site_id": 2,
+         "inspected_on": "2016-03-12", "inspected_to_on": None,
+         "outcome_minutes_recorded_on": None},
+        {"legacy_inspection_id": 3, "legacy_site_id": 2,
+         "inspected_on": "2016-03-12", "inspected_to_on": None,
+         "outcome_minutes_recorded_on": None},
+        {"legacy_inspection_id": 4, "legacy_site_id": 2,
+         "inspected_on": "2016-03-25", "inspected_to_on": None,
+         "outcome_minutes_recorded_on": "2016-03-25"},
+    ]
+    report = compare_legacy_source_rows(source, targets)
+    provenance = report["independent_source_minutes_lineage"]
+    assert provenance["minutes_source_target_counts"] == {
+        "EXACT_SOURCE_MINUTES_MATCH": 1,
+        "SOURCE_MINUTES_EMPTY_TARGET_EMPTY": 1,
+        "SOURCE_MINUTES_COMPLEX_OR_UNPARSEABLE_REVIEW": 1,
+        "SOURCE_MINUTES_DIFFER_TARGET_REVIEW": 1,
+    }
+    assert provenance["target_inspected_vs_source_minutes"] == {
+        "TARGET_INSPECTED_EQUALS_BOTH_SOURCE_AND_TARGET_MINUTES": 1,
+        "TARGET_INSPECTED_DIFFERS_FROM_SOURCE_MINUTES": 1,
+    }
+    assert provenance["minutes_source_target_ids"][
+        "SOURCE_MINUTES_COMPLEX_OR_UNPARSEABLE_REVIEW"
+    ] == [3]
+    assert provenance["complex_minutes_are_not_coerced_to_scalar"] is True
+    assert provenance["identical_dates_do_not_prove_historical_writer"] is True
+    assert provenance["historical_writes_authorized"] == 0
+    assert report["historical_corrections_authorized"] == 0
+
+
+def test_v26_source_minutes_must_not_override_stored_minutes_or_visit():
+    from tools.audit_legacy_case_parity_readonly import compare_legacy_source_rows
+    result = compare_legacy_source_rows(
+        [{"ID": "1", "ID CƠ SỞ": "2", "Ngày K.tra": "11-12/03/2016",
+          "B. bản": "2016-03-25 00:00:00+00:00"}],
+        [{"legacy_inspection_id": 1, "legacy_site_id": 2,
+          "inspected_on": "2016-03-25", "inspected_to_on": None,
+          "outcome_minutes_recorded_on": None}],
+    )
+    lineage = result["independent_source_minutes_lineage"]
+    assert lineage["minutes_source_target_counts"] == {
+        "SOURCE_MINUTES_KNOWN_TARGET_MISSING": 1,
+    }
+    assert lineage["target_inspected_vs_source_minutes"] == {
+        "TARGET_INSPECTED_EQUALS_SOURCE_MINUTES_ONLY": 1,
+    }
+    assert lineage["historical_writes_authorized"] == 0

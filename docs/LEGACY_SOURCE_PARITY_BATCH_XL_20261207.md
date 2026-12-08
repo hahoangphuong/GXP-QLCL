@@ -431,3 +431,41 @@ The aggregate V13 output must be reviewed alongside the V12
 per-owner independent field gate and cross-group owner bundle
 conflict summary. This is one read-only diagnostic batch;
 the operator is not asked to run separate source/owner/segment passes.
+
+## V13 VM receipt: all 1,412 single-source visits lack persisted child rows
+
+The operator's V13 rehearsal read-only audit returned:
+`proposal_count=3040`, `owner_bundle_count=2173`,
+`owner_bundle_sha256=d265e1d339d5029bed7051ed2f442e4047839bef8daf4488d8ccce08cebef77d`.
+Of 2,173 distinct owner bundles, 2,114 were independently
+self-consistent and not authorized for writes; 59 were blocked because
+the `inspection_plan` child is missing. The source of record remains
+frozen V1, not a current approved workbook.
+
+Most importantly, V13 found **zero persisted
+`inspection_period_segment` records for all 1,412 Cases with one
+known source visit**, despite the source period parser proving one
+date segment per Case. The source parser also reported 11 Cases with
+two source visits and one with three. This is a systematic legacy
+migration gap in the current rehearsal population, not a request to
+construct an enclosing date span. Merely importing scalar start/end
+dates would leave a normalized owner missing.
+
+V14 independently measures the *global* segment table count and
+the number of its rows associated with Cases carrying legacy IDs.
+It classifies source visit sequence availability for **every KNOWN
+source period**, including disconnected two-/three-visit sources;
+the previous V13 audit classified only single-visit sources. The
+bounded witness includes exact source visit ordinals and date ranges,
+actual persisted visit tuples, owner presence and explicitly
+`write_authorized=false`. This avoids concluding that the global
+segment table is empty solely from a legacy-cohort query.
+
+The current PR still does not deploy or execute a backfill. The
+existing importer already calls `_ensure_inspection_period_segments`
+during source-bound import, but the rehearsal DB may have been
+populated by an earlier importer or migration revision. An explicit
+historical repair would require source authority, approval,
+transactional identity checks, coordination with scalar fields,
+segment ownership, and a complete rollback plan; no historical
+write has been authorized.

@@ -84,3 +84,40 @@ def test_v52_rejects_tampered_template_and_fake_worklist_review(tmp_path):
     extra["cases"][0]["approved"] = True
     with pytest.raises(ValueError, match="V52_INTAKE_SCHEMA"):
         verify_intake(worklist, raw_sha, extra)
+
+
+def test_v55_remaining_pending_after_first_genuine_review_is_supported(tmp_path):
+    # A V51 worklist can legitimately have reviewed_count>0 after V50
+    # publishes the previous batch review. V52 must still prepare a new
+    # blank intake for only the remaining pending Cases, without refilling
+    # already reviewed Cases. Full provenance is verified by V51/V53.
+    from copy import deepcopy
+    from test_prepare_legacy_period_pending_worklist import _context
+    from tools.prepare_legacy_period_pending_worklist import build_pending_worklist
+    from tools.prepare_legacy_period_evidence_intake import prepare_intake
+    from hashlib import sha256
+    from tools.build_legacy_period_private_review_queue import canonical_bytes
+    source, queue, chain, head, handoff, load = _context(tmp_path)
+    worklist, _ = build_pending_worklist(
+        source, queue, chain, head, handoff, load,
+        review_group="REVIEW_MULTIVISIT_SEQUENCE", offset=0,
+        expected_cases=1, expected_segments=2)
+    later = deepcopy(worklist)
+    later["reviewed_count"] = 1
+    later["pending"][0]["legacy_inspection_id"] = 321
+    raw_sha = sha256(canonical_bytes(later) + b"\n").hexdigest()
+    draft, receipt = prepare_intake(later, raw_sha)
+    assert receipt["pending_case_count"] == 1
+    assert draft["cases"][0]["legacy_inspection_id"] == 321
+    assert draft["cases"][0]["reviewer_reference"] is None
+    assert draft["cases"][0]["conclusion"] is None
+    assert draft["is_v41_additions"] is False
+    assert draft["historical_writes_authorized"] == 0
+    too_many = deepcopy(later)
+    too_many["reviewed_count"] = 60
+    with pytest.raises(ValueError, match="V52_UNVERIFIED_WORKLIST_STRUCTURE"):
+        prepare_intake(too_many, raw_sha)
+    invalid = deepcopy(later)
+    invalid["reviewed_count"] = True
+    with pytest.raises(ValueError, match="V52_UNVERIFIED_WORKLIST_STRUCTURE"):
+        prepare_intake(invalid, raw_sha)

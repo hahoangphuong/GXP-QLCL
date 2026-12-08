@@ -46,12 +46,14 @@ CASE_FIELDS = frozenset({
 def prepare_intake(worklist: dict, raw_sha: str) -> tuple[dict, dict]:
     _require(type(worklist) is dict and
              worklist.get("schema") == WORKLIST_SCHEMA and
-             worklist.get("reviewed_count") == 0 and
+             type(worklist.get("reviewed_count")) is int and
+             0 <= worklist["reviewed_count"] <= 59 and
              worklist.get("conclusions_generated") is False and
              worklist.get("historical_writes_authorized") == 0 and
              worklist.get("migration_authorized") is False and
              type(worklist.get("pending")) is list and
-             1 <= len(worklist["pending"]) <= 60,
+             1 <= len(worklist["pending"]) <= 60 and
+             len(worklist["pending"]) + worklist["reviewed_count"] <= 60,
              "V52_UNVERIFIED_WORKLIST_STRUCTURE")
     _require(_sha(raw_sha), "V52_WORKLIST_RAW_SHA_INVALID")
     _require(all(type(x) is dict and set(x) == ITEM_FIELDS and

@@ -1501,3 +1501,16 @@ and write; stale/changed pointers fail closed. The private output is still
 **not** a campaign register or head publication. A non-cooperating writer
 is outside the flock guarantee. No additional reviewer conclusions, source
 modifications, SQL operations, or authorization to migrate are created.
+
+
+### V55 — resume worklist after a genuine V50 review
+
+V52 no longer requires `reviewed_count=0` when preparing a blank
+intake. After a genuine V50 register/head advancement, V49/V51 can
+regenerate a fully pinned **remaining-pending** worklist containing a
+nonzero reviewed count. V52 now creates a blank intake for those remaining
+Cases only, retaining the 60-Case batch bound. This avoids blocking the
+second and later reviewer iterations. Prior V52 zero-review file bytes and
+canonical hashes are unchanged; the existing V52 artifact is not rewritten.
+V53 continues to require independently reverified V51 provenance against
+the current chain/head, so a counterfeit reviewed count has no authority.

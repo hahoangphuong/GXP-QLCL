@@ -372,6 +372,89 @@ def reconciliation_preflight_guard(
     return "PREFLIGHT_CONSISTENT_NOT_AUTHORIZED"
 
 
+
+def summarize_owner_bundle_conflicts(
+    proposals: list[dict[str, Any]],
+) -> dict[str, Any]:
+    """Read-only grouping of candidate transitions targeting one DB child row.
+
+    Never turn compatible proposals into SQL. Fail closed on conflicting
+    before/after values, identity/version disagreement and missing owners.
+    """
+    from collections import Counter, defaultdict
+    from hashlib import sha256
+
+    bundles: dict[tuple[int, str], list[dict[str, Any]]] = defaultdict(list)
+    for proposal in proposals:
+        key = (proposal["legacy_inspection_id"], proposal["owner"])
+        bundles[key].append(proposal)
+
+    status_counts: Counter[str] = Counter()
+    field_counts: Counter[str] = Counter()
+    guarded: list[dict[str, Any]] = []
+    bounded_examples: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    for (legacy_id, owner), members in sorted(bundles.items()):
+        fields_before: dict[str, Any] = {}
+        fields_after: dict[str, Any] = {}
+        identity = (
+            "case_id", "site_legacy_id", "owner_id", "owner_updated_at"
+        )
+        baseline = {key: members[0].get(key) for key in identity}
+        reasons: set[str] = set()
+        if not baseline["owner_id"]:
+            reasons.add("BLOCKED_MISSING_CHILD")
+        if baseline["owner_updated_at"] is None:
+            reasons.add("BLOCKED_MISSING_VERSION")
+        for member in members:
+            if any(member.get(k) != baseline[k] for k in identity):
+                reasons.add("BLOCKED_OWNER_IDENTITY_CONFLICT")
+            for field, before in member["before"].items():
+                after = member["after"][field]
+                if field in fields_before and (
+                    fields_before[field] != before or fields_after[field] != after
+                ):
+                    reasons.add("BLOCKED_OVERLAPPING_FIELD_CONFLICT")
+                else:
+                    fields_before[field] = before
+                    fields_after[field] = after
+        if not reasons:
+            status = "BUNDLE_CONSISTENT_NOT_AUTHORIZED"
+        else:
+            status = "+".join(sorted(reasons))
+        status_counts[status] += 1
+        for field in fields_before:
+            field_counts[field] += 1
+        bundle = {
+            "legacy_inspection_id": legacy_id,
+            "owner": owner,
+            "owner_id": baseline["owner_id"],
+            "owner_updated_at": baseline["owner_updated_at"],
+            "member_groups": sorted(member["group"] for member in members),
+            "before": fields_before,
+            "after": fields_after,
+            "status": status,
+        }
+        guarded.append(bundle)
+        if len(bounded_examples[status]) < 3:
+            bounded_examples[status].append({
+                "legacy_inspection_id": legacy_id, "owner": owner,
+                "member_groups": bundle["member_groups"],
+                "fields": sorted(fields_before),
+            })
+    digest = json.dumps(
+        guarded, sort_keys=True, separators=(",", ":"), ensure_ascii=False,
+        default=str,
+    )
+    return {
+        "owner_bundle_count": len(guarded),
+        "bundle_sha256": sha256(digest.encode("utf-8")).hexdigest(),
+        "bundle_status_counts": dict(sorted(status_counts.items())),
+        "unique_field_counts": dict(sorted(field_counts.items())),
+        "bounded_examples": dict(sorted(bounded_examples.items())),
+        "owner_bundle_writes_authorized": 0,
+    }
+
+
 def summarize_reconciliation_preflight(
     proposals: list[dict[str, Any]],
     verification_rows: list[dict[str, Any]] | None = None,
@@ -443,6 +526,7 @@ def summarize_reconciliation_preflight(
             })
     encoded = json.dumps(canonical, ensure_ascii=False, sort_keys=True, separators=(",", ":"), default=str)
     return {
+        "owner_bundle_integrity": summarize_owner_bundle_conflicts(canonical),
         "proposal_count": len(canonical),
         "proposal_sha256": sha256(encoded.encode("utf-8")).hexdigest(),
         "by_group": {name: dict(sorted(count.items())) for name, count in sorted(groups.items())},
@@ -969,7 +1053,7 @@ def inspect_cohort(*, runtime_env_path: str, source_path: str) -> dict[str, Any]
             ]
             connection.rollback()
             return {
-                "schema": "GXP_LEGACY_V1_COHORT_DB_ONLY_AUDIT_V10",
+                "schema": "GXP_LEGACY_V1_COHORT_DB_ONLY_AUDIT_V11",
                 "database": REHEARSAL_DB,
                 "revision": revision,
                 "source_sha256": sha256(data).hexdigest(),

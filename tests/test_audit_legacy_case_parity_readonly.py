@@ -1783,3 +1783,23 @@ def test_v27_triple_equal_minutes_are_partitioned_against_source_not_target_date
     assert lineage["triple_equal_visit_relation_is_review_only"] is True
     assert lineage["historical_writes_authorized"] == 0
     assert report["historical_corrections_authorized"] == 0
+
+
+def test_v28_chronology_independent_of_source_ordinal():
+    from tools.audit_legacy_case_parity_readonly import (
+        classify_source_minutes_vs_visits, classify_early_minutes_evidence,
+    )
+    visits = [(1, "2015-09-03", "2015-09-03"),
+              (2, "2013-12-13", "2013-12-13")]
+    for sequence in (visits, list(reversed(visits))):
+        assert classify_source_minutes_vs_visits(sequence, "2013-12-13") == (
+            "SOURCE_MINUTES_WITHIN_PRIOR_VISIT_REVIEW"
+        )
+        assert classify_early_minutes_evidence(sequence, "2013-12-13") == (
+            "MINUTES_WITHIN_PRIOR_VISIT_REVIEW"
+        )
+    overlapping = [(1, "2025-01-01", "2025-01-20"),
+                   (2, "2025-01-10", "2025-01-11")]
+    assert classify_source_minutes_vs_visits(overlapping, "2025-01-10") == (
+        "SOURCE_MINUTES_DURING_LAST_VISIT_REVIEW"
+    )

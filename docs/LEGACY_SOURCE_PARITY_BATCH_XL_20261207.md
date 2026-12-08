@@ -945,3 +945,23 @@ production importer use).
 7. Until all prerequisites are met, maintain
    `historical_writes_authorized=0`; the V27 audit has no DML or
    changed apply authorization.
+
+
+### V28 — prospective minutes mapping and chronology correction
+
+The V27 VM receipt passed. ID 800 has source visits in descending calendar
+order (2015 then 2013). Ordinal is preserved; chronology identifies the
+latest visit by its end date. The expected corrected triple-equal split is
+1016 last-day, 115 later, 10 during last visit, 1 prior visit, 6 before all.
+These counts are predictions pending V28 qualification.
+
+The prospective V1 importer uses a strict source-bound full-clause parser
+for B. bản, independent of visit dates. Preserve raw source, materialize
+ordered minutes records for fully parsed expressions, and project a scalar
+only for a singleton. Mixed date separators are supported; prose, invalid
+dates and partially parsed expressions remain raw-only. Existing outcome
+replay validates scalar/raw and exact child sequence rather than backfilling
+missing minutes children. Reset deletes minutes and period children before
+their parent. No historical writer or reconciliation apply is authorized.
+The audit V26/V27 scalar source comparison is intentionally unchanged for
+baseline continuity; the new importer parser requires separate qualification.

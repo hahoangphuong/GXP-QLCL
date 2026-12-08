@@ -43,6 +43,7 @@ from backend.app.db.models.phase1 import (
     InspectionEvent,
     InspectionOutcome,
     InspectionPeriodSegment,
+    InspectionMinutesRecord,
     LegacyIdMap,
     MigrationAnomaly,
     Site,
@@ -50,6 +51,7 @@ from backend.app.db.models.phase1 import (
 from backend.app.domain.legacy_snapshot import read_core_sheet_rows
 from backend.app.domain.evaluation_scope import parse_legacy_evaluation_scope, validate_taxonomy_integrity
 from backend.app.domain.inspection_periods import InspectionPeriodSourceState, parse_legacy_inspection_periods
+from backend.app.domain.inspection_minutes_source import parse_source_minutes
 
 CONFIRMED_BLANKED_ROWS_PATH = Path(__file__).resolve().parents[3] / "artifacts" / "phase3q" / "confirmed_blanked_rows.json"
 CONFIRMED_BLANKED_RESURRECTIONS_PATH = (
@@ -977,6 +979,8 @@ def _reset_import_tables(session: Session) -> None:
         CertificateVersion,
         Certificate,
         InspectionEvent,
+        InspectionMinutesRecord,
+        InspectionPeriodSegment,
         InspectionOutcome,
         CaseAssessment,
         CaseApplication,
@@ -1880,6 +1884,15 @@ def import_snapshot(
             ),
             options=resolved_options,
         )
+        minutes_raw = row.get("bbkt_reference") or None
+        minutes_records = parse_source_minutes(minutes_raw)
+        minutes_scalar = minutes_records[0] if len(minutes_records) == 1 else {}
+        minutes_fields = {
+            "minutes_recorded_on": minutes_scalar.get("recorded_on"),
+            "minutes_recorded_time": minutes_scalar.get("recorded_time"),
+            "minutes_legacy_raw": minutes_raw,
+        }
+        existing_outcome = session.scalar(select(InspectionOutcome).filter_by(case_id=entity.id))
         outcome = _ensure_single_child(
             session,
             stats,
@@ -1893,6 +1906,7 @@ def import_snapshot(
                 "inspection_period_state": inspection_period_result.state.value,
                 "decision_reference": row.get("decision_reference") or None,
                 "bbkt_reference": row.get("bbkt_reference") or None,
+                **minutes_fields,
                 "outcome_result": row.get("outcome_result") or None,
             },
             build_entity=lambda: InspectionOutcome(
@@ -1902,10 +1916,30 @@ def import_snapshot(
                 inspection_period_state=inspection_period_result.state.value,
                 decision_reference=row.get("decision_reference") or None,
                 bbkt_reference=row.get("bbkt_reference") or None,
+                **minutes_fields,
                 outcome_result=row.get("outcome_result") or None,
             ),
             options=resolved_options,
         )
+        existing_minutes = list(session.scalars(
+            select(InspectionMinutesRecord)
+            .where(InspectionMinutesRecord.inspection_outcome_id == outcome.id)
+            .order_by(InspectionMinutesRecord.ordinal)
+        ))
+        if existing_outcome is not None:
+            actual_minutes = [
+                {key: getattr(record, key) for key in (
+                    "ordinal", "recorded_on", "recorded_time", "precision",
+                    "source_format", "legacy_raw",
+                )} for record in existing_minutes
+            ]
+            if actual_minutes != minutes_records:
+                raise ImportCollisionError("inspection_minutes_record source sequence differs; historical repair not authorized")
+        else:
+            for record in minutes_records:
+                session.add(InspectionMinutesRecord(inspection_outcome_id=outcome.id, **record))
+                stats.record_inserted("inspection_minutes_record")
+            session.flush()
         _ensure_inspection_period_segments(
             session,
             stats,

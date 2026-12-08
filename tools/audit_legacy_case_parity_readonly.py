@@ -727,13 +727,13 @@ def classify_source_minutes_vs_visits(
         return "SOURCE_MINUTES_AFTER_LAST_VISIT"
     if minutes == max(ends):
         return "SOURCE_MINUTES_ON_LAST_VISIT_END"
-    for index, (start, end) in enumerate(zip(starts, ends)):
-        if start <= minutes <= end:
-            return (
-                "SOURCE_MINUTES_WITHIN_PRIOR_VISIT_REVIEW"
-                if index < len(source_segments) - 1
-                else "SOURCE_MINUTES_DURING_LAST_VISIT_REVIEW"
-            )
+    # Ordinals preserve workbook order, which need not be chronological.
+    # Prefer membership in a visit ending on the latest calendar date.
+    if any(start <= minutes <= end and end == max(ends)
+           for start, end in zip(starts, ends)):
+        return "SOURCE_MINUTES_DURING_LAST_VISIT_REVIEW"
+    if any(start <= minutes <= end for start, end in zip(starts, ends)):
+        return "SOURCE_MINUTES_WITHIN_PRIOR_VISIT_REVIEW"
     return "SOURCE_MINUTES_BETWEEN_VISITS_REVIEW"
 
 
@@ -755,11 +755,12 @@ def classify_early_minutes_evidence(
         return "NOT_EARLIER_THAN_LAST_VISIT"
     if minutes < min(starts):
         return "MINUTES_BEFORE_ALL_VISITS_REVIEW"
-    if any(start <= minutes <= end for start, end in zip(starts, ends)):
-        if len(source_segments) > 1 and minutes < max(starts):
-            return "MINUTES_WITHIN_PRIOR_VISIT_REVIEW"
-        return "MINUTES_DURING_SOURCE_VISIT_BEFORE_FINAL_DAY_REVIEW"
-    return "MINUTES_BETWEEN_SOURCE_VISITS_REVIEW"
+    relation = classify_source_minutes_vs_visits(source_segments, minutes.isoformat())
+    return {
+        "SOURCE_MINUTES_WITHIN_PRIOR_VISIT_REVIEW": "MINUTES_WITHIN_PRIOR_VISIT_REVIEW",
+        "SOURCE_MINUTES_DURING_LAST_VISIT_REVIEW": "MINUTES_DURING_SOURCE_VISIT_BEFORE_FINAL_DAY_REVIEW",
+        "SOURCE_MINUTES_BETWEEN_VISITS_REVIEW": "MINUTES_BETWEEN_SOURCE_VISITS_REVIEW",
+    }[relation]
 
 
 def compare_legacy_source_rows(
@@ -1886,7 +1887,7 @@ def inspect_cohort(*, runtime_env_path: str, source_path: str) -> dict[str, Any]
             ]
             connection.rollback()
             return {
-                "schema": "GXP_LEGACY_V1_COHORT_DB_ONLY_AUDIT_V26",
+                "schema": "GXP_LEGACY_V1_COHORT_DB_ONLY_AUDIT_V28",
                 "database": REHEARSAL_DB,
                 "revision": revision,
                 "source_sha256": sha256(data).hexdigest(),

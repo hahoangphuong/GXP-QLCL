@@ -2148,3 +2148,32 @@ def test_approved_administrative_certificate_with_site_only_remediation_keeps_nu
         certificate = session.scalars(select(Certificate)).one()
         assert certificate.case_id is None
         assert certificate.issuance_basis == "administrative_no_inspection"
+
+
+@pytest.mark.parametrize("raw,days,scalar", [
+    ("2016-09-01 00:00:00+00:00", ["2016-09-01"], "2016-09-01"),
+    ("24-6/2015", ["2015-06-24"], "2015-06-24"),
+    ("21-06-2019; 15/02/2020", ["2019-06-21", "2020-02-15"], None),
+    ("09-12-2021 & 03/4/2024", ["2021-12-09", "2024-04-03"], None),
+    ("15-10-2022 và 02/8/2023", ["2022-10-15", "2023-08-02"], None),
+    ("31/02/2025", [], None),
+    ("text 01/01/2025", [], None),
+    ("01/01/2025; unknown", [], None),
+    ("-", [], None),
+    ("", [], None),
+])
+def test_v28_prospective_minutes_import_is_independent(raw, days, scalar):
+    from backend.app.db.models.phase1 import InspectionMinutesRecord
+    snapshot = sample_snapshot()
+    snapshot["db.ktra"][0]["B. bản"] = raw
+    engine = create_engine("sqlite:///:memory:", future=True)
+    with Session(engine) as session:
+        import_snapshot(session, snapshot)
+        outcome = session.scalars(select(InspectionOutcome)).one()
+        assert str(outcome.inspected_on) == "2016-08-26"
+        assert str(outcome.inspected_to_on) == "2016-08-27"
+        assert outcome.minutes_legacy_raw == (raw or None)
+        assert (str(outcome.minutes_recorded_on) if outcome.minutes_recorded_on else None) == scalar
+        records = session.scalars(select(InspectionMinutesRecord).order_by(InspectionMinutesRecord.ordinal)).all()
+        assert [str(record.recorded_on) for record in records] == days
+        assert [record.ordinal for record in records] == list(range(1, len(days) + 1))

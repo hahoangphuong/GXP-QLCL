@@ -8,7 +8,13 @@ from test_prepare_legacy_period_pending_worklist import _context
 from tools.prepare_legacy_period_pending_worklist import build_pending_worklist
 from tools.prepare_legacy_period_evidence_intake import prepare_intake
 from tools.advance_legacy_period_review_case import prepare_review_update
-from tools.prepare_legacy_period_human_intake_additions import prepare_additions
+from tools.prepare_legacy_period_human_intake_additions import (
+    prepare_additions, pinned_campaign_head,
+)
+from tools.publish_legacy_period_campaign_head import (
+    HEAD_NAME, LOCK_NAME, _store_head,
+)
+from tools.private_historical_review_files import _private_dir
 from tools.build_legacy_period_private_review_queue import canonical_bytes
 
 
@@ -120,3 +126,37 @@ def test_v53_rejects_inserted_extra_case_and_unchanged_completed_header(tmp_path
     ctx[9]["current_head_file_sha256"] = "0"*64
     with pytest.raises(ValueError, match="V53_COMPLETED_INTAKE_HEADER_DRIFT"):
         _convert(ctx)
+
+
+def test_v54_head_lock_rejects_stale_and_preserves_private_current_head(tmp_path):
+    import json
+    from pathlib import Path
+    ctx = _sample(tmp_path)
+    _, _, _, head, _, _, _, _, _, _, _, _ = ctx
+    before = (tmp_path / HEAD_NAME).read_bytes()
+    with pinned_campaign_head(tmp_path, head["campaign_file_sha256"]) as pinned:
+        assert pinned == head
+        assert (tmp_path / LOCK_NAME).is_file()
+        assert (tmp_path / HEAD_NAME).read_bytes() == before
+    assert (tmp_path / HEAD_NAME).read_bytes() == before
+    with pytest.raises(ValueError, match="V53_STALE_CURRENT_HEAD"):
+        with pinned_campaign_head(tmp_path, "0"*64):
+            pytest.fail("stale head must not enter critical section")
+
+
+def test_v54_head_lock_rejects_change_while_section_active(tmp_path):
+    from tools.publish_legacy_period_campaign_head import HEAD_NAME
+    import os
+    ctx = _sample(tmp_path)
+    head = ctx[3]
+    previous = (tmp_path / HEAD_NAME).read_bytes()
+    with pytest.raises(ValueError, match="V53_STALE_CURRENT_HEAD"):
+        with pinned_campaign_head(tmp_path, head["campaign_file_sha256"]):
+            # An unmanaged out-of-band writer is detected at exit.
+            path = tmp_path / HEAD_NAME
+            path.write_bytes(
+                previous.replace(head["campaign_file_sha256"].encode(),
+                                 ("0"*64).encode()))
+    assert (tmp_path / HEAD_NAME).read_bytes() != previous
+    # Restore only the synthetic fixture for test cleanliness.
+    (tmp_path / HEAD_NAME).write_bytes(previous)

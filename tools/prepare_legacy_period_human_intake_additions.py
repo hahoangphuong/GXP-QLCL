@@ -228,7 +228,7 @@ def main() -> int:
             if args.operation == "write":
                 write_private_exclusive(root / args.output_filename, additions)
                 receipt["additions_file_sha256"] = sha256(
-                    canonical_bytes(additions) + b"\\n").hexdigest()
+                    canonical_bytes(additions) + b"\n").hexdigest()
         print(json.dumps(receipt, sort_keys=True, ensure_ascii=False))
         return 0
     except Exception as exc:

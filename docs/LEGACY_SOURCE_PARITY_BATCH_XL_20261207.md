@@ -1488,3 +1488,16 @@ V53 additionally requires the pinned **full V48/V50 chain** and
 against the frozen source/queue and current-head. A byte-pinned but
 counterfeit or outdated worklist is not accepted. Operators must pin both
 the raw-file SHA and canonical worklist SHA.
+
+
+### V54 — V53 stale-head race hardening
+
+The V53 converter now uses the exact V45/V50 `campaign-current-head.lock`
+exclusive flock through *all* input reads, provenance checks, V41 validation,
+and optional immutable additions-file creation. Before leaving the locked
+section the current head is re-read and compared with the pinned head.
+A competing cooperating head publisher cannot advance between validation
+and write; stale/changed pointers fail closed. The private output is still
+**not** a campaign register or head publication. A non-cooperating writer
+is outside the flock guarantee. No additional reviewer conclusions, source
+modifications, SQL operations, or authorization to migrate are created.

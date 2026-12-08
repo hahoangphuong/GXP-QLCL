@@ -775,6 +775,7 @@ def compare_legacy_source_rows(
     current workbook. This is read-only mismatch *discovery*, not an apply plan.
     """
     from collections import Counter, defaultdict
+    from hashlib import sha256
     from backend.app.domain.phase2_import import parse_dt, parse_int
     from backend.app.domain.legacy_db_ktra_reconciliation import parse_legacy_inspection_decision
     from backend.app.domain.inspection_periods import (
@@ -1339,6 +1340,7 @@ def compare_legacy_source_rows(
                 },
                 "source_minutes_before": _json_safe(actual.get("outcome_minutes_recorded_on")),
                 "admission_review_status": admission,
+                "source_status": source_status,
                 "lifecycle_freshness": freshness,
                 "lifecycle_signals": sorted(lifecycle_signals),
                 "source_visit_stratum": stratum,
@@ -1762,7 +1764,7 @@ def compare_legacy_source_rows(
             "expected_segment_count": sum(
                 len(row["source_visits"]) for row in source_visit_case_review_ledger
             ),
-            "canonical_digest_sha256": __import__("hashlib").sha256(
+            "canonical_digest_sha256": sha256(
                 json.dumps(source_visit_case_review_ledger, ensure_ascii=False,
                            sort_keys=True, separators=(",", ":"), allow_nan=False)
                 .encode("utf-8")

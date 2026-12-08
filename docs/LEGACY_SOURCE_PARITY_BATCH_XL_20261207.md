@@ -1024,3 +1024,17 @@ counts and hashes. Current workbook or explicit source authorization,
 fresh Case/Outcome evidence, independent verification, an authorized
 transactional writer and rollback still remain mandatory before repair.
 No DML, repair executable, migration or deployment is added.
+
+
+### V33 — independent offline receipt gate (no database connection)
+
+The V32 complete private per-Case ledger is independently verified by
+`tools/qualify_legacy_period_review_ledger.py`. It recomputes canonical
+SHA-256, validates 1424 unique ordered Case identities / 1437 source visit
+segments, independently cross-checks admission and lifecycle cohort
+aggregates, refuses existing historical visit children, asserts the
+read-only rehearsal DB and frozen V1 source contract, checks no writer or
+rollback writer exists and no source authorization was provided. It prints
+only aggregate statuses and digests: owner UUIDs and dates remain exclusively
+in the private audit JSON. Operators must pin the complete audit file SHA.
+The qualifier cannot and does not authorize a historical repair.

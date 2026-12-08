@@ -58,6 +58,38 @@ def _safe_code(value: object) -> str:
     return value if type(value) is str and SAFE_CODE.fullmatch(value) else "UNCLASSIFIED"
 
 
+def classify_visit_calendar(visits: list[dict]) -> tuple[list[dict], list[str]]:
+    """Distinguish reversed ordinal order from genuine interval overlap.
+
+    Source ordinal is never silently reordered; date inconsistencies merely
+    become human-verification flags, not corrected dates or conclusions.
+    """
+    _require(type(visits) is list and len(visits) >= 2,
+             "V57_VISIT_SEQUENCE_INVALID")
+    ranges = []
+    warnings = set()
+    previous_start = previous_end = None
+    for j, visit in enumerate(visits, 1):
+        _require(type(visit) is dict and
+                 type(visit.get("ordinal")) is int and
+                 visit["ordinal"] == j,
+                 "V56_ORDINAL_DRIFT")
+        start = date.fromisoformat(visit["started_on"])
+        end = date.fromisoformat(visit["ended_on"])
+        _require(start <= end, "V56_INVALID_VISIT_RANGE")
+        if previous_end is not None:
+            if start < previous_start:
+                warnings.add("VISIT_ORDINAL_REVERSED_CHRONOLOGY")
+            elif start <= previous_end:
+                warnings.add("VISIT_DATE_RANGES_OVERLAP")
+            elif (start - previous_end).days > 1:
+                warnings.add("INTER_VISIT_GAP")
+        previous_start, previous_end = start, end
+        ranges.append({"ordinal": j, "start": start.isoformat(),
+                       "end": end.isoformat()})
+    return ranges, sorted(warnings)
+
+
 def inspect_multivisit(source: dict, queue: dict, chain: dict, head: dict,
                        handoff: dict, worklist: dict, blank_intake: dict,
                        loader, raw_worklist_sha: str, *,
@@ -89,21 +121,7 @@ def inspect_multivisit(source: dict, queue: dict, chain: dict, head: dict,
         visits = record["source_visits"]
         _require(len(visits) == candidate["source_visits_count"] and
                  len(visits) >= 2, "V56_VISIT_SCOPE")
-        ranges = []
-        warnings = []
-        previous_end = None
-        for j, visit in enumerate(visits, 1):
-            _require(type(visit) is dict and visit["ordinal"] == j,
-                     "V56_ORDINAL_DRIFT")
-            start, end = date.fromisoformat(visit["started_on"]), date.fromisoformat(visit["ended_on"])
-            _require(start <= end, "V56_INVALID_VISIT_RANGE")
-            if previous_end is not None:
-                if start <= previous_end:
-                    warnings.append("VISIT_DATE_RANGES_OVERLAP_OR_TOUCH")
-                elif (start - previous_end).days > 1:
-                    warnings.append("INTER_VISIT_GAP")
-            previous_end = end
-            ranges.append({"ordinal": j, "start": start.isoformat(), "end": end.isoformat()})
+        ranges, warnings = classify_visit_calendar(visits)
         scalar_dates = _dates(record["observed_scalar_before"])
         minutes_dates = _dates(record["observed_minutes_before"])
         chronology = _safe_code(record["minutes_chronology_review"])

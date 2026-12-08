@@ -1536,3 +1536,25 @@ conclusions, even when its date strings are internally consistent. Every
 Case remains `NOT_DONE_CURRENT_WORKBOOK_AND_PRIMARY_DOCUMENTS` until a
 human reviews genuine primary records. A reviewer must examine both
 `Ngày K.tra` and `B. bản` separately; no database or head writes.
+
+
+### V57 — correct reversed source-ordinal chronology classification
+
+Actual V56 VM reconnaissance for the 12-Case/25-segment source identified
+**MV-05**, where ordinal 1 is **2015-09-03** but ordinal 2 is
+**2013-12-13**. The previous calendar classifier mistakenly labelled
+this `VISIT_DATE_RANGES_OVERLAP_OR_TOUCH`. V57 separates three
+non-adjudicating review signals:
+`VISIT_ORDINAL_REVERSED_CHRONOLOGY` when a later ordinal begins earlier
+than the preceding ordinal; `VISIT_DATE_RANGES_OVERLAP` when chronological
+inclusive intervals overlap; and `INTER_VISIT_GAP` when there are one or
+more whole unvisited days between sequential intervals. Consecutive days
+are not flagged. The order, dates, signed decisions, minutes, and Case data
+are never automatically repaired, re-ordered or approved.
+
+The previous V56 result was a valid *data-provenance and read-only
+qualification*, but its MV-05 calendar flag is superseded. On the
+unmodified frozen source, the new expected aggregate is **11 gap Cases,
+1 reversed-ordinal Case, 0 genuine overlap Cases**; this expected
+aggregation must be independently replayed on VM before qualification.
+The six cases with no ISO minutes date remain pending documentary review.

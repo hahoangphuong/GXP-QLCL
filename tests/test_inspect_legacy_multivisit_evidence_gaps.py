@@ -90,3 +90,11 @@ def test_v57_invalid_visit_dates_fail_closed():
             {"ordinal": 3, "started_on": "2024-09-03",
              "ended_on": "2024-09-04"},
         ])
+
+
+def test_v60_legacy_minutes_label_is_canonical_observation_not_snapshot():
+    from pathlib import Path
+    src = Path("tools/inspect_legacy_multivisit_evidence_gaps.py").read_text(encoding="utf-8")
+    assert '"minutes_observation_owner": "CANONICAL_INSPECTION_OUTCOME_MINUTES_RECORDED_ON"' in src
+    assert '"snapshot_minutes_raw_compared": False' in src
+    assert 'minutes_evidence = classify_minutes_text(record["observed_minutes_before"])' in src

@@ -546,3 +546,93 @@ def test_v8_group_owner_counts_include_all_candidates_not_only_twelve_samples():
         "CASE_AND_CHILD_ID_PRESENT": 15, "CASE_OR_CHILD_ID_MISSING": 2,
     }
     assert summary["historical_corrections_authorized"] == 0
+
+
+def test_v9_preflight_rejects_stale_identity_version_value_and_cross_owner_fields():
+    from tools.audit_legacy_case_parity_readonly import reconciliation_preflight_guard
+    proposal = {
+        "group": "PERIOD_END_ONLY_LEGACY_PROJECTION",
+        "legacy_inspection_id": 1455, "site_legacy_id": 2,
+        "owner": "inspection_outcome", "case_id": "case-uuid",
+        "owner_id": "outcome-uuid", "owner_updated_at": "2026-09-13T00:00:00Z",
+        "before": {"inspected_on": "2025-10-17", "inspected_to_on": None},
+        "after": {"inspected_on": "2025-10-15", "inspected_to_on": "2025-10-17"},
+    }
+    now = {
+        **{key: proposal[key] for key in (
+            "legacy_inspection_id", "site_legacy_id", "case_id",
+            "owner_id", "owner_updated_at")},
+        **proposal["before"],
+    }
+    assert reconciliation_preflight_guard(proposal, now) == "PREFLIGHT_CONSISTENT_NOT_AUTHORIZED"
+    assert reconciliation_preflight_guard(
+        proposal, {**now, "owner_updated_at": "2026-10-14T00:00:00Z"}
+    ) == "BLOCKED_STALE_IDENTITY_OR_VERSION"
+    assert reconciliation_preflight_guard(
+        proposal, {**now, "inspected_on": "2025-10-15"}
+    ) == "BLOCKED_BEFORE_VALUE_CHANGED"
+    assert reconciliation_preflight_guard(
+        proposal, {**now, "site_legacy_id": 3}
+    ) == "BLOCKED_STALE_IDENTITY_OR_VERSION"
+    assert reconciliation_preflight_guard(
+        {**proposal, "owner_id": None}, now
+    ) == "BLOCKED_OWNER_ID_MISSING"
+    assert reconciliation_preflight_guard(
+        {**proposal, "before": {"assessment_result": None},
+         "after": {"assessment_result": "Đạt"}}, now
+    ) == "BLOCKED_CROSS_OWNER_FIELD_SET"
+    assert reconciliation_preflight_guard(
+        {**proposal, "before": {"inspected_on": "2025-10-17"},
+         "after": {"inspected_on": "2025-10-15"}}, now
+    ) == "BLOCKED_PARTIAL_PERIOD_PAIR"
+
+
+def test_v9_manifest_has_all_cases_and_fails_closed_on_missing_plan():
+    from tools.audit_legacy_case_parity_readonly import compare_legacy_source_rows
+    source = [
+        {"ID": "1455", "ID CƠ SỞ": "2", "Kết quả": "Đạt",
+         "Đ. giá": "A", "Ngày K.tra": "15-17/10/2025"},
+        {"ID": "260", "ID CƠ SỞ": "2", "Q. định": "289/QĐ-QLD ngày 08/08/2011"},
+    ]
+    target = [
+        {"legacy_inspection_id": 1455, "legacy_site_id": 2,
+         "case_id": "case1455", "assessment_id": "assessment1455",
+         "assessment_updated_at": "2026-09-13T02:32:28+00:00",
+         "outcome_id": "outcome1455",
+         "outcome_updated_at": "2026-09-13T02:32:28+00:00",
+         "assessment_result": None, "outcome_result": "Đạt",
+         "inspected_on": "2025-10-17", "inspected_to_on": None},
+        {"legacy_inspection_id": 260, "legacy_site_id": 2,
+         "case_id": "case260", "inspection_plan_id": None,
+         "decision_reference": None, "decision_date": None},
+    ]
+    first = compare_legacy_source_rows(source, target)["read_only_preflight"]
+    second = compare_legacy_source_rows(source, list(reversed(target)))["read_only_preflight"]
+    assert first["proposal_sha256"] == second["proposal_sha256"]
+    assert first["proposal_count"] == 4
+    assert first["by_group"]["DECISION_REFERENCE_AND_DATE_BOTH_MISSING"] == {
+        "BLOCKED_OWNER_ID_MISSING": 1,
+    }
+    for group in (
+        "ASSESSMENT_MISSING_SOURCE_PRESENT", "OUTCOME_VALUE_DIFFERENT",
+        "PERIOD_END_ONLY_LEGACY_PROJECTION",
+    ):
+        assert first["by_group"][group] == {"PREFLIGHT_CONSISTENT_NOT_AUTHORIZED": 1}
+    assert first["transactional_writer_implemented"] is False
+    assert first["rollback_writer_implemented"] is False
+    assert first["historical_writes_authorized"] == 0
+
+
+def test_v9_preflight_duplicates_fail_closed_and_never_emit_writer():
+    import pytest
+    from tools.audit_legacy_case_parity_readonly import summarize_reconciliation_preflight
+    proposal = {
+        "group": "OUTCOME_MISSING", "legacy_inspection_id": 10,
+        "site_legacy_id": 2, "owner": "inspection_outcome",
+        "case_id": "case10", "owner_id": "outcome10",
+        "owner_updated_at": "timestamp",
+        "before": {"outcome_result": None},
+        "after": {"outcome_result": "A"},
+    }
+    with pytest.raises(ValueError, match="BLOCKED_DUPLICATE_PREFLIGHT_PROPOSAL"):
+        summarize_reconciliation_preflight([proposal, dict(proposal)])

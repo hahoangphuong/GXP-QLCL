@@ -16,6 +16,9 @@ def _report():
         "legacy_site_id": 2,
         "case_id": "case-800",
         "outcome_id": "outcome-800",
+        "outcome_updated_at": "2026-01-01T00:00:00",
+        "case_updated_at": "2026-01-01T00:00:00",
+        "source_minutes_before": "2013-12-13",
         "source_visits": [
             {"ordinal": 1, "started_on": "2015-09-03", "ended_on": "2015-09-03"},
             {"ordinal": 2, "started_on": "2013-12-13", "ended_on": "2013-12-13"},

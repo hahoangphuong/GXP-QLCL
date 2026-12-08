@@ -535,3 +535,33 @@ and any post-import edits are established.
 The V16 qualifier does **not** implement or propose SQL updates,
 inserts, deletion, rollback or automatic correction, and never treats
 the absence of a lifecycle marker as permission to write.
+
+## V16 rehearsal result and V17 nontrivial stratification
+
+V16 operator read-only qualification PASS preserved 1,496 eligible
+Case identities, 3,040 proposed scalar changes and exactly 1,424
+missing-source-visit cases / 1,437 source visit segments. All 1,424
+Cases were marked `REQUIRES_INDEPENDENT_LIFECYCLE_REVIEW`.
+The six signals were nonexclusive: 1,290 had a final evaluation,
+1,196 had inspection-decision rows, 1,420 had inspection-event rows,
+1,149 had recorded minutes, 1,408 had noninitial Case state and
+1,408 had some same-Site certificate context. These totals MUST NOT
+be summed or interpreted as certificate links to the same Case.
+The uniform all-flagged result is not discriminative and does not
+establish source approval.
+
+V17 replaces reliance on this uniform flag for prioritization by
+reporting two additional **mutually exclusive** stratifications of
+the 1,424 source-known-visit Cases: exact combinations of the six
+lifecycle context signals, and source/scalar/period-state/visit-count
+conditions. The latter includes exact scalar period but missing
+segment, scalar mismatch with known or null period state, non-KNOWN
+period state, multiple visit sequences, and existing-segment
+conflicts. The output provides counts, expected segment counts, and
+bounded sample legacy IDs per category. Tests verify the categories
+remain exclusive, do not flatten disconnected visits, and do not
+equate an empty risk-signal set with authorization.
+
+This is a review worklist, NOT a safe automated backfill list.
+Frozen V1 source authority remains unapproved. No historic writes,
+migrations or rollback executors are introduced.

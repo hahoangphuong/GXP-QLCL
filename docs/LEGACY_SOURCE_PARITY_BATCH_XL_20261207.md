@@ -565,3 +565,40 @@ equate an empty risk-signal set with authorization.
 This is a review worklist, NOT a safe automated backfill list.
 Frozen V1 source authority remains unapproved. No historic writes,
 migrations or rollback executors are introduced.
+
+## V17 rehearsal PASS: 269 exact scalar, 1,143 scalar differences, 12 multi-visit
+
+The operator's V17 read-only rehearsal run verified 1,496 eligible Cases,
+1,424 source-known-visit Cases and all 1,437 missing source segments.
+It partitioned the 1,424 source-known-visit Cases into:
+- 269 single-visit Cases where scalar dates already match the source;
+- 1,143 single-visit Cases where scalar dates differ and the recorded
+  `inspection_period_state` is NULL; and
+- 12 multi-visit Cases (25 source segments) requiring ordered sequence
+  review: IDs 554, 576, 650, 778, 800, 964, 1004, 1113,
+  1169, 1173, 1258 and 1345.
+
+The V17 lifecycle patterns are mutually exclusive combinations of
+six overlapping risk signals; none establishes the currency of frozen
+source facts. All 1,424 cases still require historical provenance review.
+
+V18 adds a stricter **single-visit scalar subtype inventory** across the
+1,412 singleton Cases. Each appears in exactly one date-shape class:
+`FULL_PERIOD_MATCH`, `END_ONLY_LEGACY_PROJECTION`,
+`SINGLE_DAY_END_MISSING`, `MULTIDAY_END_MISSING`,
+`BOTH_DATES_MISSING`, or
+`OTHER_PERIOD_MISMATCH_REQUIRES_SOURCE_REVIEW`.
+The final category is never converted into a proposed scalar repair:
+a different existing date may reflect later legitimate operator work.
+The audit also provides a bounded list of IDs and a lifecycle-signal
+combination breakdown per subtype, so the same V18 qualification
+can prioritize a large batch rather than requesting one VM command
+per subpopulation. Multi-visit rows do not enter the scalar inventory.
+
+Expected partition given V17 and earlier period-shape evidence (to
+verify on the pinned V18 commit): 269 exact, 772 end-only, 240
+single-day missing end, 10 multi-day missing end, 1 both missing,
+and 120 other mismatches. These are counts of Cases, not approval to
+overwrite any scalar date. The frozen V1 source is not approved as
+current or legally authoritative. The tool performs no UPDATE, INSERT
+or DELETE and does not contain a rollback executor.

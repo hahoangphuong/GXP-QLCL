@@ -1001,3 +1001,59 @@ def test_v15_visit_admission_rejects_existing_or_missing_owner_and_without_secon
         src, [row], segment_rows=[],
     )["source_visit_restore_preview"]
     assert no_second["status_counts"] == {"BLOCKED_NO_INDEPENDENT_SNAPSHOT": 1}
+
+
+def test_v16_lifecycle_risk_distinguishes_active_case_and_same_site_certificate():
+    from tools.audit_legacy_case_parity_readonly import compare_legacy_source_rows
+    source = [
+        {"ID": "1", "ID CƠ SỞ": "2", "Ngày K.tra": "15-17/10/2025"},
+        {"ID": "2", "ID CƠ SỞ": "2", "Ngày K.tra": "19/10/2025"},
+    ]
+    common = {
+        "legacy_site_id": 2,
+        "case_state": "APPLICATION_RECEIVED",
+        "inspection_event_count": 0, "inspection_decision_count": 0,
+        "site_certificate_context_count": 0,
+        "outcome_final_evaluation": None,
+        "outcome_minutes_recorded_on": None,
+    }
+    rows = [
+        {**common, "legacy_inspection_id": 1, "case_id": "case1",
+         "outcome_id": "outcome1", "outcome_updated_at": "v1"},
+        {**common, "legacy_inspection_id": 2, "case_id": "case2",
+         "outcome_id": "outcome2", "outcome_updated_at": "v2",
+         "case_state": "CERTIFIED", "inspection_event_count": 3,
+         "site_certificate_context_count": 2,
+         "outcome_final_evaluation": "Đạt"},
+    ]
+    report = compare_legacy_source_rows(
+        source, rows, verification_rows=list(reversed(rows)),
+        segment_rows=[], verification_segment_rows=[],
+    )
+    risk = report["lifecycle_provenance_risk"]
+    assert risk["guard_counts"] == {
+        "NO_FLAGGED_SIGNALS_STILL_NOT_AUTHORIZED": 1,
+        "REQUIRES_INDEPENDENT_LIFECYCLE_REVIEW": 1,
+    }
+    assert risk["signal_counts"]["NONINITIAL_CASE_STATE"] == 1
+    assert risk["signal_counts"]["INSPECTION_EVENTS_PRESENT"] == 1
+    assert risk["signal_counts"]["SITE_CERTIFICATE_CONTEXT_NOT_CASE_LINK"] == 1
+    assert risk["absence_of_signals_proves_unchanged"] is False
+    assert risk["historical_writes_authorized"] == 0
+    assert report["source_visit_restore_preview"]["status_counts"] == {
+        "SOURCE_VISITS_STABLE_MISSING_NOT_AUTHORIZED": 2,
+    }
+
+
+def test_v16_lifecycle_review_never_reclassifies_source_placeholder_into_visit():
+    from tools.audit_legacy_case_parity_readonly import compare_legacy_source_rows
+    report = compare_legacy_source_rows(
+        [{"ID": "1", "ID CƠ SỞ": "2", "Ngày K.tra": "-"}],
+        [{"legacy_inspection_id": 1, "legacy_site_id": 2,
+          "case_state": "CERTIFIED", "inspection_event_count": 9,
+          "case_id": "case1", "outcome_id": "outcome1"}],
+        verification_rows=[], segment_rows=[], verification_segment_rows=[],
+    )
+    assert report["source_visit_restore_preview"]["status_counts"] == {}
+    assert report["lifecycle_provenance_risk"]["signal_counts"] == {}
+    assert report["historical_corrections_authorized"] == 0

@@ -343,3 +343,38 @@ remain unchanged. Final historical restoration would need a separately
 reviewed and authorized migration with transactional row locks and
 a durable before-image rollback receipt. Do not use the V9 digest
 to authorize any write.
+
+## V10 read-only rehearsal result and V11 cross-group owner bundling
+
+The operator's V10 rehearsal qualification was **PASS**:
+`SECOND_INDEPENDENT_DB_SELECT`, 1,496 eligible Case identities,
+1,475 affected, all 3,040 candidate proposals retained in the same
+inventory digest
+`7b10ea88d16fe7ec6ccffabe52d7727e2f49e008fdc83d140513cb23f71b9299`.
+The second read agreed with the first for the 2,981 proposals targeting
+existing children; 59 missing `InspectionPlan` children were blocked.
+This supports within-audit stability only: it cannot prove no edit will
+happen after the second read or distinguish intentional historical edits
+from import mistakes. `source_approval` stayed
+`NOT_APPROVED_FROZEN_V1` and `historical_writes_authorized=0`.
+
+**V11** adds a separate owner-bundle integrity analysis over all 3,040
+proposals. It identifies when independent suggested changes to the same
+`InspectionOutcome` share the same Case, Site, owner ID, and freshness
+version, and combines only disjoint field descriptions for *diagnostics*.
+It rejects overlapping field disagreements, owner identity/version
+changes, missing child ID and missing freshness timestamp. It reports
+the count of distinct owner bundles (not just proposals), unique
+field counts, a deterministic bundle digest and three bounded witnesses
+per result status. It deliberately produces no executable UPDATE,
+INSERT or DELETE plan. A bundle tagged
+`BUNDLE_CONSISTENT_NOT_AUTHORIZED` is not permission to write.
+
+Further qualification still required: independently approved current
+source or specific historical restoration authority, source-lineage
+review (including decisions spanning multiple QĐKT events), validation
+of existing inspection-period segment owners, a transactional
+CAS/row-lock migration tested on a disposable DB, and a durable
+before-image/rollback receipt. The 59 Cases without an
+`InspectionPlan` belong to a separately authorized create flow and
+must never be included in an UPDATE plan.

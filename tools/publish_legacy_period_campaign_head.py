@@ -22,6 +22,7 @@ from tools.manage_legacy_period_review_campaign import (
 )
 from tools.private_historical_review_files import _private_dir, read_pinned_private
 from tools.qualify_legacy_period_review_ledger import _require
+from tools.verify_legacy_period_campaign_chain import verify_campaign_chain
 
 HEAD_SCHEMA = "gxp-private-historical-period-campaign-head/v1"
 HEAD_NAME = "campaign-current-head.json"
@@ -86,6 +87,8 @@ def publish_campaign_head(
     predecessor_filename: str | None = None,
     predecessor_file_sha256: str | None = None,
     expected_cases: int = 1424, expected_segments: int = 1437,
+    adoption_chain_filename: str | None = None,
+    adoption_chain_file_sha256: str | None = None,
 ) -> dict:
     """Compare-and-swap under interprocess flock; no historical writes.
 
@@ -100,6 +103,13 @@ def publish_campaign_head(
     _require(initial or (_name(predecessor_filename) and
                          _sha(predecessor_file_sha256)),
              "CAMPAIGN_HEAD_PREDECESSOR_REFERENCE")
+
+    adopting = (adoption_chain_filename is not None or
+                adoption_chain_file_sha256 is not None)
+    _require(not adopting or (initial and
+             _name(adoption_chain_filename) and
+             _sha(adoption_chain_file_sha256)),
+             "CAMPAIGN_HEAD_ADOPTION_REFERENCE")
 
     dir_fd = _private_dir(private_dir)
     lock_fd = None
@@ -123,7 +133,19 @@ def publish_campaign_head(
                 return json.loads(read_pinned_private(private_dir / name, digest))
 
             successor = load(successor_filename, successor_file_sha256)
-            if initial:
+            if initial and adopting:
+                chain = load(adoption_chain_filename, adoption_chain_file_sha256)
+                progress = verify_campaign_chain(
+                    source, queue, chain, load,
+                    expected_cases=expected_cases,
+                    expected_segments=expected_segments)
+                _require(progress["manifest_count"] >= 2 and
+                         progress["final_campaign_filename"] == successor_filename and
+                         progress["final_campaign_file_sha256"] ==
+                         successor_file_sha256,
+                         "CAMPAIGN_HEAD_ADOPTION_CHAIN_TIP_MISMATCH")
+                transition = "ADOPTED_ATTESTED_CHAIN"
+            elif initial:
                 progress = verify_campaign(
                     source, queue, successor, load,
                     expected_cases=expected_cases,
@@ -174,6 +196,8 @@ def main() -> int:
     p.add_argument("--successor-file-sha256", required=True)
     p.add_argument("--predecessor-filename")
     p.add_argument("--predecessor-file-sha256")
+    p.add_argument("--adoption-chain-filename")
+    p.add_argument("--adoption-chain-sha256")
     args = p.parse_args()
     try:
         _require(args.source_report.parent == args.private_dir and
@@ -188,7 +212,9 @@ def main() -> int:
             successor_filename=args.successor_filename,
             successor_file_sha256=args.successor_file_sha256,
             predecessor_filename=args.predecessor_filename,
-            predecessor_file_sha256=args.predecessor_file_sha256)
+            predecessor_file_sha256=args.predecessor_file_sha256,
+            adoption_chain_filename=args.adoption_chain_filename,
+            adoption_chain_file_sha256=args.adoption_chain_sha256)
     except Exception:
         print("BLOCKED=CAMPAIGN_PRIVATE_HEAD_PUBLICATION_FAILED")
         return 2

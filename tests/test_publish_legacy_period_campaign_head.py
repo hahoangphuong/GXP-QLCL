@@ -11,6 +11,7 @@ from test_manage_legacy_period_review_campaign import (
 from tools.build_legacy_period_private_review_queue import canonical_bytes
 from tools.manage_legacy_period_human_review_register import new_register
 from tools.manage_legacy_period_review_campaign import new_campaign
+from test_verify_legacy_period_campaign_chain import _fixture
 from tools.publish_legacy_period_campaign_head import (
     HEAD_NAME, publish_campaign_head,
 )
@@ -129,3 +130,68 @@ def test_v45_concurrent_same_predecessor_allows_exactly_one_publication(tmp_path
         results = list(pool.map(attempt, range(2)))
     assert sorted(results) == ["PUBLISHED", "STALE"]
     assert (tmp_path / HEAD_NAME).exists()
+
+
+def test_v47_adopts_entire_attested_existing_campaign(tmp_path):
+    tmp_path.chmod(0o700)
+    source, queue, objects, chain = _fixture()
+    for name, obj in objects.items():
+        _save(tmp_path, name, obj, trailing_newline=False)
+    chain_sha = _save(tmp_path, "chain.json", chain)
+    tip = chain["manifests"][-1]
+    initial = publish_campaign_head(
+        tmp_path, source, queue,
+        successor_filename=tip["filename"],
+        successor_file_sha256=tip["file_sha256"],
+        adoption_chain_filename="chain.json",
+        adoption_chain_file_sha256=chain_sha,
+        expected_cases=1, expected_segments=2)
+    assert initial["transition_kind"] == "ADOPTED_ATTESTED_CHAIN"
+    assert initial["registered_case_count"] == 1
+    assert initial["reviewed_case_count"] == 1
+    assert initial["historical_writes_authorized"] == 0
+    before = (tmp_path / HEAD_NAME).read_bytes()
+    with pytest.raises(ValueError, match="CAMPAIGN_HEAD_STALE_OR_ALREADY_INITIALIZED"):
+        publish_campaign_head(
+            tmp_path, source, queue,
+            successor_filename=tip["filename"],
+            successor_file_sha256=tip["file_sha256"],
+            adoption_chain_filename="chain.json",
+            adoption_chain_file_sha256=chain_sha,
+            expected_cases=1, expected_segments=2)
+    assert (tmp_path / HEAD_NAME).read_bytes() == before
+
+
+def test_v47_adoption_refuses_skipped_history_and_wrong_tip(tmp_path):
+    tmp_path.chmod(0o700)
+    source, queue, objects, chain = _fixture()
+    for name, obj in objects.items():
+        _save(tmp_path, name, obj, trailing_newline=False)
+    chain["manifests"].pop(1)
+    broken_sha = _save(tmp_path, "broken-chain.json", chain)
+    final = chain["manifests"][-1]
+    with pytest.raises(ValueError, match="CAMPAIGN_CHAIN_BROKEN_LINK"):
+        publish_campaign_head(
+            tmp_path, source, queue,
+            successor_filename=final["filename"],
+            successor_file_sha256=final["file_sha256"],
+            adoption_chain_filename="broken-chain.json",
+            adoption_chain_file_sha256=broken_sha,
+            expected_cases=1, expected_segments=2)
+    assert not (tmp_path / HEAD_NAME).exists()
+    assert not (tmp_path / "campaign-current-head.json").exists()
+
+
+def test_v47_adoption_requires_explicit_attestation(tmp_path):
+    tmp_path.chmod(0o700)
+    source, queue, objects, chain = _fixture()
+    for name, obj in objects.items():
+        _save(tmp_path, name, obj, trailing_newline=False)
+    tip = chain["manifests"][-1]
+    with pytest.raises(ValueError, match="CAMPAIGN_HEAD_INITIAL_MUST_BE_EMPTY"):
+        publish_campaign_head(
+            tmp_path, source, queue,
+            successor_filename=tip["filename"],
+            successor_file_sha256=tip["file_sha256"],
+            expected_cases=1, expected_segments=2)
+    assert not (tmp_path / HEAD_NAME).exists()

@@ -1238,3 +1238,47 @@ the pointer, remote writers, failure of the underlying filesystem's
 locking semantics, or a crashed process with an uncommitted human
 review. Treat any unclaimed offline successor as a draft until its
 head publication succeeds. Do not use this tool for production data repair.
+
+
+### V46–V47 — provenance chain attestation before current-head adoption
+
+V46 `tools/verify_legacy_period_campaign_chain.py` independently
+validates an ordered, private SHA-pinned manifest chain, starting at
+the immutable empty genesis, without publishing a head or connecting to a
+database. It rejects skipped/rewritten predecessor links, cycles or
+duplicate manifests, and requires exactly one permitted V44 batch or
+register advance per hop. Private files must have owner-only permissions.
+Only aggregate counts and cryptographic digests are returned.
+
+V47 adds **explicit adoption** for campaigns already progressed before
+V45's serialized head publisher existed. The operator must supply the
+private chain filename and pinned file SHA, and choose the last manifest
+in that chain as successor. With no current pointer and no predecessor
+arguments, V45 verifies the *entire* V46 chain under its exclusive lock
+before publishing the pointer atomically. An unverified nonempty manifest
+remains forbidden as an initial head. A second adoption, altered
+source/evidence, stale pointer, or mismatched chain tip fails closed.
+Adoption does not increase the number of reviewed Cases, validate the
+truth of a human conclusion, or authorize restoration.
+
+Example command after separately attesting a real chain (never commit
+the chain or private JSON to the repository):
+
+```bash
+/opt/gxp/current-venv/bin/python -m tools.publish_legacy_period_campaign_head \
+  --private-dir "$PRIVATE_DIR" \
+  --source-report "$PRIVATE_DIR/source-report.json" \
+  --expected-report-sha256 "$SOURCE_REPORT_SHA256" \
+  --private-queue "$PRIVATE_DIR/queue.json" \
+  --expected-queue-sha256 "$QUEUE_SHA256" \
+  --successor-filename "$CURRENT_CAMPAIGN_FILENAME" \
+  --successor-file-sha256 "$CURRENT_CAMPAIGN_SHA256" \
+  --adoption-chain-filename "$ATTESTED_CHAIN_FILENAME" \
+  --adoption-chain-sha256 "$ATTESTED_CHAIN_SHA256"
+```
+
+**Do not run this command against the real VM campaign until a qualified
+full chain has been privately assembled, checked against the operator's
+latest campaign head, and separately approved for metadata adoption.**
+Such adoption is not a historical data migration. No historical writer
+is implemented and `historical_writes_authorized=0`.

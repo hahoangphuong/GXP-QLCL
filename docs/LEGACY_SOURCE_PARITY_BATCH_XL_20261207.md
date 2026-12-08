@@ -1282,3 +1282,58 @@ full chain has been privately assembled, checked against the operator's
 latest campaign head, and separately approved for metadata adoption.**
 Such adoption is not a historical data migration. No historical writer
 is implemented and `historical_writes_authorized=0`.
+
+
+### V48 — single-CAS bulk registration of the remaining 25 review windows
+
+`tools/register_legacy_period_bulk_campaign.py` reuses V39 batch creation,
+V41 empty registers, V43 immutable campaign steps, V46 full-chain
+verification and the V45 filesystem lock/current-head pointer. It never
+generates reviewer conclusions, writes to PostgreSQL, changes persisted visit
+segments or authorizes historical migration.
+
+Both modes require independently pinned source report, private review queue,
+V47 chain-file and current-head predecessor, plus an exact
+`--expected-new-windows 25`. The operator must use the V47-established
+head (one registered 12-Case window, zero human-reviewed Cases); stale
+predecessors or a changed plan fail closed. The tool verifies the existing
+attested chain, generates all remaining immutable 60-or-fewer-Case batch
+packets and empty review registers, validates each one-window transition,
+then verifies the **complete resulting chain** and checks that the total is
+26 registered windows, 1,424 registered Cases and the unchanged number of
+reviewed Cases.
+
+`--operation verify-only` validates all generated objects entirely in memory,
+does not create new batch, register or campaign files and does not publish a
+head. It does acquire the existing private lock. `--operation publish`
+holds the same lock continuously from CAS through validation, writes
+immutably named private files and fsyncs their directory, then atomically
+replaces the current-head pointer only once. If publication fails before
+that final step, generated files are unreferenced artifacts, not approved
+progress. A subsequent exact retry may reuse byte-identical files; altered
+filenames or contents are rejected. On successful publish, a new V46 chain
+file and a current-head pointer identify the entire 26-window sequence.
+
+Example **read-only preflight** (substitute independently checked private
+paths and pins; do not publish before its qualification):
+
+```bash
+python -m tools.register_legacy_period_bulk_campaign \
+  --operation verify-only \
+  --private-dir "$PRIVATE_DIR" \
+  --source-report "$PRIVATE_DIR/ledger-aYeKwtzw.json" \
+  --expected-report-sha256 fc14e2b11240d241b23fbd98fb0b28b3ff2e72601f92737c100b92346a2fb561 \
+  --private-queue "$PRIVATE_DIR/review-v38-9f2005f3d4bd-20261208T071040Z-1757372.json" \
+  --expected-queue-sha256 e6da871ca6b1869c26249ec079684d3023d80f60bf18c916563afe8353a6206c \
+  --expected-head-filename review-v43-attached-20261208T080547Z-1758120.json \
+  --expected-head-sha256 5e6d2f2b60f551783f6d7047e4d4b1bc9e2182cc7ca56f13b5d580e201aa2fe1 \
+  --existing-chain-filename review-v47-chain-0eba615a005d66af.json \
+  --existing-chain-sha256 2827875d6d53c932afef3d751df082e0a9dafc3df33b160e5b2d72dfc2340f70 \
+  --expected-new-windows 25
+```
+
+Only after the full preflight and independent VM regression gates PASS
+may the operator choose `--operation publish` instead; this creates
+private campaign metadata. Neither operation creates a human review
+decision or data-repair authorization. V48 readiness is separate from
+review of the 1,424 Case source evidence and any future migration.

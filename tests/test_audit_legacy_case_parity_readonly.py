@@ -861,3 +861,60 @@ def test_v13_persisted_segment_crosscheck_distinguishes_match_conflict_and_missi
     ]
     assert unknown["verification_mode"] == "SEGMENTS_NOT_QUERIED"
     assert unknown["counts"] == {"SEGMENTS_NOT_QUERIED": 4}
+
+
+def test_v14_inventory_detects_missing_source_visits_for_single_and_disconnected_cases():
+    from tools.audit_legacy_case_parity_readonly import compare_legacy_source_rows
+    src = [
+        {"ID": "1", "ID CƠ SỞ": "2", "Ngày K.tra": "15-17/10/2025"},
+        {"ID": "2", "ID CƠ SỞ": "2", "Ngày K.tra": "10/10/2025; 15/10/2025"},
+    ]
+    targets = [
+        {"legacy_inspection_id": 1, "legacy_site_id": 2,
+         "outcome_id": "outcome1"},
+        {"legacy_inspection_id": 2, "legacy_site_id": 2,
+         "outcome_id": "outcome2"},
+    ]
+    report = compare_legacy_source_rows(src, targets, segment_rows=[])
+    inventory = report["source_visit_sequence_inventory"]
+    assert inventory["status_counts"] == {
+        "1_VISITS:MISSING_ALL_SOURCE_VISITS": 1,
+        "2_VISITS:MISSING_ALL_SOURCE_VISITS": 1,
+    }
+    assert inventory["bounded_legacy_ids"]["2_VISITS:MISSING_ALL_SOURCE_VISITS"] == [2]
+    second, = [
+        item for item in inventory["bounded_source_witnesses"]
+        if item["legacy_inspection_id"] == 2
+    ]
+    assert len(second["expected_visits"]) == 2
+    assert second["persisted_visits"] == []
+    assert second["write_authorized"] is False
+    assert inventory["historical_writes_authorized"] == 0
+
+
+def test_v14_inventory_proves_exact_source_sequence_and_detects_extra_visit():
+    from tools.audit_legacy_case_parity_readonly import compare_legacy_source_rows
+    src = [
+        {"ID": "1", "ID CƠ SỞ": "2", "Ngày K.tra": "15-17/10/2025"},
+        {"ID": "2", "ID CƠ SỞ": "2", "Ngày K.tra": "10/10/2025; 15/10/2025"},
+    ]
+    targets = [
+        {"legacy_inspection_id": 1, "legacy_site_id": 2, "outcome_id": "o1"},
+        {"legacy_inspection_id": 2, "legacy_site_id": 2, "outcome_id": "o2"},
+    ]
+    segments = [
+        {"inspection_outcome_id": "o1", "ordinal": 1,
+         "started_on": "2025-10-15", "ended_on": "2025-10-17"},
+        {"inspection_outcome_id": "o2", "ordinal": 1,
+         "started_on": "2025-10-10", "ended_on": "2025-10-10"},
+        {"inspection_outcome_id": "o2", "ordinal": 2,
+         "started_on": "2025-10-15", "ended_on": "2025-10-15"},
+        {"inspection_outcome_id": "o2", "ordinal": 3,
+         "started_on": "2025-10-16", "ended_on": "2025-10-16"},
+    ]
+    report = compare_legacy_source_rows(src, targets, segment_rows=segments)
+    assert report["source_visit_sequence_inventory"]["status_counts"] == {
+        "1_VISITS:EXACT_SOURCE_VISIT_SEQUENCE": 1,
+        "2_VISITS:VISIT_SEQUENCE_CONFLICT": 1,
+    }
+    assert report["historical_corrections_authorized"] == 0

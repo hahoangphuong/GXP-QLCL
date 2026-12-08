@@ -378,3 +378,27 @@ CAS/row-lock migration tested on a disposable DB, and a durable
 before-image/rollback receipt. The 59 Cases without an
 `InspectionPlan` belong to a separately authorized create flow and
 must never be included in an UPDATE plan.
+
+## V12 final aggregate owner-gate qualification contract
+
+V12 retains V10's independent second database read and V11's
+cross-group same-owner bundle consistency gate. It adds a second
+**per-owner independent verification** verdict: every proposed field
+within a single CaseAssessment or InspectionOutcome must have passed
+the independent read in order to classify that owner as
+`OWNER_ALL_FIELDS_INDEPENDENTLY_CONSISTENT_NOT_AUTHORIZED`.
+If *any* field is stale, missing, duplicated, unverified, or missing a
+child-owner, the entire bundle is
+`OWNER_BLOCKED_OR_UNVERIFIED`. If no independent second read was
+supplied the bundle is `OWNER_SELF_CHECK_ONLY_NOT_AUTHORIZED`.
+These labels never confer permission to write.
+
+The owner-bundle count is intentionally smaller than the proposal
+count whenever e.g. the same InspectionOutcome needs both a result
+and a period correction. Do not add overlapping group counts to
+infer distinct Case counts. Any future migration must explicitly
+choose how to handle co-owned fields, resolve historical source
+authority, and verify complete owner state in an ACID transaction.
+The current implementation remains read-only, no rollback/apply
+engine is present, and 59 missing InspectionPlan child records
+must remain blocked.

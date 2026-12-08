@@ -1423,3 +1423,62 @@ def test_v22_all_unexplained_dates_alias_minutes_without_implying_write_authorit
     assert alias["same_day_does_not_prove_assignment"] is True
     assert alias["historical_writes_authorized"] == 0
     assert report["historical_corrections_authorized"] == 0
+
+
+def test_v23_minutes_date_negative_control_covers_all_single_visit_scalar_shapes():
+    from tools.audit_legacy_case_parity_readonly import compare_legacy_source_rows
+    source = [
+        {"ID": "1", "ID CƠ SỞ": "2", "Ngày K.tra": "15-17/10/2025"},
+        {"ID": "2", "ID CƠ SỞ": "2", "Ngày K.tra": "15-17/10/2025"},
+        {"ID": "3", "ID CƠ SỞ": "2", "Ngày K.tra": "15-17/10/2025"},
+        {"ID": "4", "ID CƠ SỞ": "2",
+         "Ngày K.tra": "10/10/2025; 15/10/2025"},
+    ]
+    target = [
+        {"legacy_inspection_id": 1, "legacy_site_id": 2,
+         "inspected_on": "2025-10-15", "inspected_to_on": "2025-10-17",
+         "outcome_minutes_recorded_on": "2025-10-19"},
+        {"legacy_inspection_id": 2, "legacy_site_id": 2,
+         "inspected_on": "2025-10-17", "inspected_to_on": None,
+         "outcome_minutes_recorded_on": "2025-10-17"},
+        {"legacy_inspection_id": 3, "legacy_site_id": 2,
+         "inspected_on": "2025-10-25", "inspected_to_on": None,
+         "outcome_minutes_recorded_on": "2025-10-25"},
+        {"legacy_inspection_id": 4, "legacy_site_id": 2,
+         "inspected_on": None, "inspected_to_on": None,
+         "outcome_minutes_recorded_on": "2025-10-25"},
+    ]
+    report = compare_legacy_source_rows(source, target)
+    controls = report["lifecycle_provenance_risk"][
+        "single_visit_scalar_subtypes"]["minutes_date_negative_control"]
+    by = controls["by_subtype"]
+    assert by == {
+        "SCALAR_PERIOD_EXACT_SEGMENT_MISSING:FULL_PERIOD_MATCH": {
+            "START_DIFFERS_FROM_MINUTES": 1,
+        },
+        "STATE_NULL_SCALAR_DIFF_SEGMENT_MISSING:END_ONLY_LEGACY_PROJECTION": {
+            "START_EQUALS_MINUTES": 1,
+        },
+        "STATE_NULL_SCALAR_DIFF_SEGMENT_MISSING:OTHER_PERIOD_MISMATCH_REQUIRES_SOURCE_REVIEW": {
+            "START_EQUALS_MINUTES": 1,
+        },
+    }
+    assert sum(sum(values.values()) for values in by.values()) == 3
+    assert controls["control_cohort_is_all_single_visit_cases"] is True
+    assert controls["historical_writes_authorized"] == 0
+    assert report["historical_corrections_authorized"] == 0
+
+
+def test_v23_missing_minutes_date_does_not_count_as_an_exact_alias():
+    from tools.audit_legacy_case_parity_readonly import compare_legacy_source_rows
+    result = compare_legacy_source_rows(
+        [{"ID": "1", "ID CƠ SỞ": "2", "Ngày K.tra": "15-17/10/2025"}],
+        [{"legacy_inspection_id": 1, "legacy_site_id": 2,
+          "inspected_on": "2025-10-15",
+          "inspected_to_on": "2025-10-17"}],
+    )
+    by = result["lifecycle_provenance_risk"]["single_visit_scalar_subtypes"][
+        "minutes_date_negative_control"]["by_subtype"]
+    assert by["SCALAR_PERIOD_EXACT_SEGMENT_MISSING:FULL_PERIOD_MATCH"] == {
+        "MINUTES_DATE_ABSENT": 1,
+    }

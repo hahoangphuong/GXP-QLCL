@@ -589,6 +589,10 @@ def compare_legacy_source_rows(
             segments_by_owner.setdefault(owner_id, []).append(segment)
     segment_state_counts: Counter[str] = Counter()
     segment_state_examples: dict[str, list[int]] = defaultdict(list)
+    # Exact source visit inventory, even for disconnected multi-visit rows.
+    segment_inventory_counts: Counter[str] = Counter()
+    segment_inventory_samples: dict[str, list[int]] = defaultdict(list)
+    segment_source_witnesses: list[dict[str, Any]] = []
     source_by_id: dict[int, dict[str, Any]] = {}
     blocked_source: list[dict[str, Any]] = []
     # This audit is executed from a pinned PR file against a deployed main
@@ -736,6 +740,42 @@ def compare_legacy_source_rows(
 
         source_period = parse_legacy_inspection_periods(source.get("inspected_at"))
         period_shape_counts[f"{source_period.state.value}:{len(source_period.segments)}_SEGMENTS"] += 1
+        if source_period.state == InspectionPeriodSourceState.KNOWN:
+            source_segments = source_period.segments
+            target_owner_id = actual.get("outcome_id")
+            persisted = segments_by_owner.get(str(target_owner_id), [])
+            expected_segments = [
+                (segment.ordinal, segment.started_on.isoformat(), segment.ended_on.isoformat())
+                for segment in source_segments
+            ]
+            observed_segments = [
+                (int(item["ordinal"]), str(item["started_on"])[:10], str(item["ended_on"])[:10])
+                for item in persisted
+            ]
+            if segment_rows is None:
+                source_status = "NOT_QUERIED"
+            elif not target_owner_id:
+                source_status = "OUTCOME_CHILD_MISSING"
+            elif not observed_segments:
+                source_status = "MISSING_ALL_SOURCE_VISITS"
+            elif observed_segments == expected_segments:
+                source_status = "EXACT_SOURCE_VISIT_SEQUENCE"
+            else:
+                source_status = "VISIT_SEQUENCE_CONFLICT"
+            label = f"{len(expected_segments)}_VISITS:{source_status}"
+            segment_inventory_counts[label] += 1
+            if len(segment_inventory_samples[label]) < 30:
+                segment_inventory_samples[label].append(identity)
+            if len(segment_source_witnesses) < 20:
+                segment_source_witnesses.append({
+                    "legacy_inspection_id": identity,
+                    "source_site_legacy_id": source_site_id,
+                    "outcome_id_present": bool(target_owner_id),
+                    "expected_visits": expected_segments,
+                    "persisted_visits": observed_segments,
+                    "status": source_status,
+                    "write_authorized": False,
+                })
         period_supported = source_period.state in {
             InspectionPeriodSourceState.KNOWN,
             InspectionPeriodSourceState.MISSING,
@@ -998,6 +1038,12 @@ def compare_legacy_source_rows(
         "source_field_presence": {
             key: dict(sorted(value.items())) for key, value in sorted(source_field_presence.items())
         },
+        "source_visit_sequence_inventory": {
+            "status_counts": dict(sorted(segment_inventory_counts.items())),
+            "bounded_legacy_ids": dict(sorted(segment_inventory_samples.items())),
+            "bounded_source_witnesses": segment_source_witnesses,
+            "historical_writes_authorized": 0,
+        },
         "persisted_period_segment_evidence": {
             "verification_mode": ("READ_ONLY_PERSISTED_SEGMENT_QUERY" if segment_rows is not None
                                   else "SEGMENTS_NOT_QUERIED"),
@@ -1115,6 +1161,10 @@ def inspect_cohort(*, runtime_env_path: str, source_path: str) -> dict[str, Any]
             """, {})
             if len(persisted_segments) >= 20001:
                 raise ValueError("BLOCKED=SEGMENT_QUERY_ROW_LIMIT")
+            AUDIT_STAGE = "GLOBAL_SEGMENT_COUNT"
+            global_segment_count = connection.exec_driver_sql(
+                "SELECT count(*) FROM inspection_period_segment"
+            ).scalar_one()
             AUDIT_STAGE = "COHORT_COMPARE"
             result = compare_legacy_source_rows(
                 snapshot["db.ktra"], rows, verification_rows=fresh_rows,
@@ -1126,13 +1176,15 @@ def inspect_cohort(*, runtime_env_path: str, source_path: str) -> dict[str, Any]
             ]
             connection.rollback()
             return {
-                "schema": "GXP_LEGACY_V1_COHORT_DB_ONLY_AUDIT_V13",
+                "schema": "GXP_LEGACY_V1_COHORT_DB_ONLY_AUDIT_V14",
                 "database": REHEARSAL_DB,
                 "revision": revision,
                 "source_sha256": sha256(data).hexdigest(),
                 "source_column_contract": "FROZEN_V1_EXACT_DB_KTRA_HEADERS",
                 "status": "READ_ONLY_V1_SNAPSHOT_NOT_CURRENT_WORKBOOK",
                 "comparison": result,
+                "global_persisted_period_segment_count": global_segment_count,
+                "legacy_case_segment_rows_read": len(persisted_segments),
                 "facility_wide_with_physical_line_candidates": {
                     "certificate_rows": len(facility_wide_candidates),
                     "distinct_site_count": len({row["legacy_site_id"] for row in facility_wide_candidates}),

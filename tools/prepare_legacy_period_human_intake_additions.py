@@ -19,7 +19,8 @@ from tools.manage_legacy_period_human_review_register import (
 )
 from tools.manage_legacy_period_review_campaign import _name, _sha
 from tools.prepare_legacy_period_evidence_intake import verify_intake
-from tools.prepare_legacy_period_pending_worklist import _load
+from tools.prepare_legacy_period_pending_worklist import _load, verify_pending_worklist
+from tools.legacy_period_qualification_scope import qualification_scope
 from tools.private_historical_review_files import _private_dir
 from tools.publish_legacy_period_campaign_head import _load_head
 from tools.qualify_legacy_period_review_ledger import _require
@@ -141,22 +142,26 @@ def main() -> int:
     p.add_argument("--operation", choices=("verify-only", "write"), required=True)
     p.add_argument("--private-dir", required=True, type=Path)
     p.add_argument("--expected-head-sha256", required=True)
-    for key in ("source-report", "private-queue", "batch", "register",
-                "worklist", "blank-intake", "completed-intake"):
+    for key in ("source-report", "private-queue", "chain", "handoff",
+                "batch", "register", "worklist", "blank-intake",
+                "completed-intake"):
         p.add_argument("--" + key + "-filename", required=True)
         p.add_argument("--" + key + "-file-sha256", required=True)
+    p.add_argument("--expected-worklist-canonical-sha256", required=True)
     p.add_argument("--output-filename")
     args = p.parse_args()
     try:
         root = args.private_dir
         _require(_sha(args.expected_head_sha256) and
+                 _sha(args.expected_worklist_canonical_sha256) and
                  ((args.operation == "verify-only" and
                    args.output_filename is None) or
                   (args.operation == "write" and _name(args.output_filename))),
                  "V53_ARGUMENTS_INVALID")
         refs = {}
-        for key in ("source_report", "private_queue", "batch", "register",
-                    "worklist", "blank_intake", "completed_intake"):
+        for key in ("source_report", "private_queue", "chain", "handoff",
+                    "batch", "register", "worklist", "blank_intake",
+                    "completed_intake"):
             name = getattr(args, key + "_filename")
             digest = getattr(args, key + "_file_sha256")
             _require(_name(name) and _sha(digest), "V53_FILE_REFERENCE")
@@ -171,6 +176,14 @@ def main() -> int:
             import os
             os.close(fd)
         worklist = refs["worklist"]
+        _require(sha256(canonical_bytes(worklist)).hexdigest() ==
+                 args.expected_worklist_canonical_sha256,
+                 "V53_WORKLIST_CANONICAL_PIN_DRIFT")
+        with qualification_scope(refs["source_report"], refs["private_queue"]):
+            verify_pending_worklist(
+                refs["source_report"], refs["private_queue"], refs["chain"],
+                head, refs["handoff"], worklist,
+                lambda name, digest: _load(root, name, digest))
         _require(worklist.get("current_head_file_sha256") ==
                  args.expected_head_sha256 and
                  worklist.get("batch_file_sha256") ==

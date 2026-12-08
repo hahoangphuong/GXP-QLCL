@@ -1482,3 +1482,9 @@ separate operator decision after documented source-review signoff.
 Human responsibility remains essential: these checks enforce format and
 attestation but cannot determine whether a cited document actually exists
 or supports the conclusion. No conclusions or evidence are invented.
+
+V53 additionally requires the pinned **full V48/V50 chain** and
+**V49 handoff**, and independently re-runs V51 worklist verification
+against the frozen source/queue and current-head. A byte-pinned but
+counterfeit or outdated worklist is not accepted. Operators must pin both
+the raw-file SHA and canonical worklist SHA.

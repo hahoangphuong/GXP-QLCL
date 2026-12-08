@@ -1139,3 +1139,15 @@ successor are separate from the V38 immutable queue and V39 batch.
 `SOURCE_VISITS_SUPPORTED` expresses only a human conclusion; it does NOT
 authorize historical corrections, imports, or any database writes.
 Data remain strictly private on VM and only aggregate receipts are printed.
+
+
+### V42 — immutable human-review successor integrity
+
+`tools/verify_legacy_period_human_review_successor.py` verifies the original
+V34 report, V38 queue, V39 batch, and both predecessor and successor
+registers with their independent file SHA-256 pins. Both registers must
+pass V41 schema and evidence validation. Every predecessor entry must
+remain byte-for-byte identical in the successor and at least one new
+review must be added; dropping or rewriting earlier conclusions fails closed.
+The operator's own evidence files must be reviewed separately; the tool
+cannot attest their physical validity. No DB writes or migration authority.

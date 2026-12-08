@@ -503,3 +503,35 @@ operator edits since import, attached evidence and the Case history
 must be reconciled before any transactionally guarded migration.
 This PR has **no segment INSERT, no scalar UPDATE, and no
 recovery/rollback executor**.
+
+## V15 VM receipt, V16 independent lifecycle context gate
+
+The operator V15 rehearsal read-only qualification PASS showed:
+`eligible_cases=1496`, `source_visit_cases=1424`,
+`source_visit_segments=1437`, `global_persisted_segments=0`,
+`legacy_persisted_segments=0`. Every source visit was classified
+`SOURCE_VISITS_STABLE_MISSING_NOT_AUTHORIZED` on two observations.
+The 3,040 scalar proposals retained the same SHA256
+`7b10ea88d16fe7ec6ccffabe52d7727e2f49e008fdc83d140513cb23f71b9299`.
+Owner bundles remain 2,114 technically consistent and not authorized;
+59 InspectionPlan bundles have no existing child. No writes occurred.
+
+V16 adds an intentionally conservative, read-only lifecycle-context
+risk inventory for the 1,424 source-known visit Cases. It counts
+non-initial Case states, case inspection events, existing
+inspection-decision records, site-level certificate presence, a
+recorded final evaluation and a recorded minutes date. These markers
+can indicate later activity or require an investigation before
+restoring stale source facts. A certificate found at the **same Site**
+does not by itself prove that it was issued through the candidate
+Case; that marker is explicitly labeled
+`SITE_CERTIFICATE_CONTEXT_NOT_CASE_LINK`.
+The negative category `NO_FLAGGED_SIGNALS_STILL_NOT_AUTHORIZED`
+must not be interpreted as evidence that a Case never changed:
+other audit, CAPA, operator annotations or evidence owners may exist.
+All categories remain unapproved until the frozen V1 data's authority
+and any post-import edits are established.
+
+The V16 qualifier does **not** implement or propose SQL updates,
+inserts, deletion, rollback or automatic correction, and never treats
+the absence of a lifecycle marker as permission to write.

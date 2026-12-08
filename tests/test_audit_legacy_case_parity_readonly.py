@@ -1567,3 +1567,65 @@ def test_v24_minutes_chronology_uses_last_visit_not_scalar_projection():
     assert chronology["minutes_and_inspection_are_independent"] is True
     assert chronology["earlier_minutes_is_review_not_auto_correction"] is True
     assert chronology["writes_authorized"] == 0
+
+
+def test_v25_minutes_before_final_visit_is_review_only_not_an_error():
+    from tools.audit_legacy_case_parity_readonly import classify_early_minutes_evidence
+    one = [(1, "2025-10-15", "2025-10-17")]
+    assert classify_early_minutes_evidence(one, "2025-10-14") == (
+        "MINUTES_BEFORE_ALL_VISITS_REVIEW"
+    )
+    assert classify_early_minutes_evidence(one, "2025-10-15") == (
+        "MINUTES_DURING_SOURCE_VISIT_BEFORE_FINAL_DAY_REVIEW"
+    )
+    assert classify_early_minutes_evidence(one, "2025-10-16") == (
+        "MINUTES_DURING_SOURCE_VISIT_BEFORE_FINAL_DAY_REVIEW"
+    )
+    assert classify_early_minutes_evidence(one, "2025-10-17") == (
+        "NOT_EARLIER_THAN_LAST_VISIT"
+    )
+    two = [(1, "2025-10-10", "2025-10-10"),
+           (2, "2025-10-15", "2025-10-17")]
+    assert classify_early_minutes_evidence(two, "2025-10-10") == (
+        "MINUTES_WITHIN_PRIOR_VISIT_REVIEW"
+    )
+    assert classify_early_minutes_evidence(two, "2025-10-12") == (
+        "MINUTES_BETWEEN_SOURCE_VISITS_REVIEW"
+    )
+    assert classify_early_minutes_evidence(two, "2025-10-15") == (
+        "MINUTES_DURING_SOURCE_VISIT_BEFORE_FINAL_DAY_REVIEW"
+    )
+
+
+def test_v25_earlier_minutes_cases_are_partitioned_without_writes():
+    from tools.audit_legacy_case_parity_readonly import compare_legacy_source_rows
+    src = [
+        {"ID": "1", "ID CƠ SỞ": "2", "Ngày K.tra": "15-17/10/2025"},
+        {"ID": "2", "ID CƠ SỞ": "2", "Ngày K.tra": "15-17/10/2025"},
+        {"ID": "3", "ID CƠ SỞ": "2", "Ngày K.tra": "10/10/2025; 15-17/10/2025"},
+    ]
+    target = [
+        {"legacy_inspection_id": 1, "legacy_site_id": 2,
+         "outcome_minutes_recorded_on": "2025-10-15"},
+        {"legacy_inspection_id": 2, "legacy_site_id": 2,
+         "outcome_minutes_recorded_on": "2025-10-11"},
+        {"legacy_inspection_id": 3, "legacy_site_id": 2,
+         "outcome_minutes_recorded_on": "2025-10-12"},
+    ]
+    report = compare_legacy_source_rows(src, target)
+    chronology = report["independent_minutes_chronology"]
+    assert chronology["status_counts"] == {
+        "MINUTES_BEFORE_LAST_SOURCE_VISIT_REVIEW": 3,
+    }
+    review = chronology["early_minutes_evidence_review"]
+    assert review["counts"] == {
+        "MINUTES_BEFORE_ALL_VISITS_REVIEW": 1,
+        "MINUTES_BETWEEN_SOURCE_VISITS_REVIEW": 1,
+        "MINUTES_DURING_SOURCE_VISIT_BEFORE_FINAL_DAY_REVIEW": 1,
+    }
+    assert review["by_visit_count"]["2"] == {
+        "MINUTES_BETWEEN_SOURCE_VISITS_REVIEW": 1,
+    }
+    assert review["earlier_is_review_not_invalid"] is True
+    assert review["historical_writes_authorized"] == 0
+    assert report["historical_corrections_authorized"] == 0

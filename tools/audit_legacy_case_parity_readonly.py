@@ -680,6 +680,31 @@ def classify_unexplained_date_lineage(
     }
 
 
+
+def classify_minutes_chronology(
+    expected_visit_segments: list[tuple[int, str, str]],
+    minutes_recorded_on: Any,
+) -> tuple[str, int | None]:
+    """Compare independent minutes date to final source visit, never derive one from the other."""
+    from datetime import date
+
+    if not expected_visit_segments:
+        return "SOURCE_VISITS_UNRESOLVED", None
+    if minutes_recorded_on is None or not str(minutes_recorded_on).strip():
+        return "MINUTES_DATE_NOT_RECORDED", None
+    final_visit_day = max(item[2] for item in expected_visit_segments)
+    try:
+        minutes_day = date.fromisoformat(str(minutes_recorded_on)[:10])
+        lag = (minutes_day - date.fromisoformat(final_visit_day)).days
+    except (TypeError, ValueError):
+        return "MINUTES_DATE_UNPARSEABLE_REVIEW", None
+    if lag < 0:
+        return "MINUTES_BEFORE_LAST_SOURCE_VISIT_REVIEW", lag
+    if lag == 0:
+        return "MINUTES_ON_LAST_SOURCE_VISIT", lag
+    return "MINUTES_AFTER_LAST_SOURCE_VISIT", lag
+
+
 def compare_legacy_source_rows(
     source_rows: list[dict[str, Any]], target_rows: list[dict[str, Any]],
     *, verification_rows: list[dict[str, Any]] | None = None,
@@ -747,6 +772,10 @@ def compare_legacy_source_rows(
     unexplained_lineage_sample_ids: dict[str, list[int]] = defaultdict(list)
     minute_alias_by_scalar_subtype: dict[str, Counter[str]] = defaultdict(Counter)
     minute_alias_subtype_examples: dict[str, list[int]] = defaultdict(list)
+    minutes_chronology_counts: Counter[str] = Counter()
+    minutes_chronology_ids: dict[str, list[int]] = defaultdict(list)
+    minutes_chronology_by_visit_count: dict[str, Counter[str]] = defaultdict(Counter)
+    minutes_chronology_lag_bands: Counter[str] = Counter()
     source_minutes_alias_counts: Counter[str] = Counter()
     minutes_alias_sample_ids: dict[str, list[int]] = defaultdict(list)
     minutes_alias_earlier_later: dict[str, Counter[str]] = defaultdict(Counter)
@@ -911,6 +940,24 @@ def compare_legacy_source_rows(
                 (int(item["ordinal"]), str(item["started_on"])[:10], str(item["ended_on"])[:10])
                 for item in persisted
             ]
+            minutes_status, minutes_lag = classify_minutes_chronology(
+                expected_segments, actual.get("outcome_minutes_recorded_on"),
+            )
+            minutes_chronology_counts[minutes_status] += 1
+            minutes_chronology_by_visit_count[str(len(expected_segments))][minutes_status] += 1
+            if len(minutes_chronology_ids[minutes_status]) < 50:
+                minutes_chronology_ids[minutes_status].append(identity)
+            if minutes_lag is not None:
+                lag_band = (
+                    "EARLIER_THAN_SOURCE_LAST_VISIT" if minutes_lag < 0
+                    else "SAME_DAY" if minutes_lag == 0
+                    else "1_7_DAYS_AFTER" if minutes_lag <= 7
+                    else "8_30_DAYS_AFTER" if minutes_lag <= 30
+                    else "31_90_DAYS_AFTER" if minutes_lag <= 90
+                    else "91_365_DAYS_AFTER" if minutes_lag <= 365
+                    else "OVER_365_DAYS_AFTER"
+                )
+                minutes_chronology_lag_bands[lag_band] += 1
             if segment_rows is None:
                 source_status = "NOT_QUERIED"
             elif not target_owner_id:
@@ -1406,6 +1453,19 @@ def compare_legacy_source_rows(
         "source_field_presence": {
             key: dict(sorted(value.items())) for key, value in sorted(source_field_presence.items())
         },
+        "independent_minutes_chronology": {
+            "status_counts": dict(sorted(minutes_chronology_counts.items())),
+            "by_source_visit_count": {
+                k: dict(sorted(v.items()))
+                for k, v in sorted(minutes_chronology_by_visit_count.items())
+            },
+            "lag_bands": dict(sorted(minutes_chronology_lag_bands.items())),
+            "sample_legacy_ids": dict(sorted(minutes_chronology_ids.items())),
+            "reference_date": "LAST_SOURCE_VISIT_END_NOT_SCALAR_INSPECTED_ON",
+            "minutes_and_inspection_are_independent": True,
+            "earlier_minutes_is_review_not_auto_correction": True,
+            "writes_authorized": 0,
+        },
         "lifecycle_provenance_risk": {
             "independent_context_freshness": {
                 "counts": dict(sorted(lifecycle_freshness_counts.items())),
@@ -1643,7 +1703,7 @@ def inspect_cohort(*, runtime_env_path: str, source_path: str) -> dict[str, Any]
             ]
             connection.rollback()
             return {
-                "schema": "GXP_LEGACY_V1_COHORT_DB_ONLY_AUDIT_V23",
+                "schema": "GXP_LEGACY_V1_COHORT_DB_ONLY_AUDIT_V24",
                 "database": REHEARSAL_DB,
                 "revision": revision,
                 "source_sha256": sha256(data).hexdigest(),

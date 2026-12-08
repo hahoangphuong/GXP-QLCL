@@ -147,5 +147,5 @@ def test_v36_private_writer_rejects_world_readable_directory(tmp_path):
     directory = tmp_path / "unsafe"
     directory.mkdir(mode=0o755)
     os.chmod(directory, 0o755)
-    with pytest.raises(ValueError, match="PRIVATE_OUTPUT_DIRECTORY_PERMISSIONS"):
+    with pytest.raises(ValueError, match="PRIVATE_DIRECTORY_PERMISSIONS"):
         write_private_exclusive(directory / "review.json", {"secret": "private"})

@@ -1057,3 +1057,78 @@ def test_v16_lifecycle_review_never_reclassifies_source_placeholder_into_visit()
     assert report["source_visit_restore_preview"]["status_counts"] == {}
     assert report["lifecycle_provenance_risk"]["signal_counts"] == {}
     assert report["historical_corrections_authorized"] == 0
+
+
+def test_v17_lifecycle_patterns_distinguish_identical_guard_with_different_signals():
+    from tools.audit_legacy_case_parity_readonly import compare_legacy_source_rows
+    src = [
+        {"ID": "1", "ID CƠ SỞ": "2", "Ngày K.tra": "15-17/10/2025"},
+        {"ID": "2", "ID CƠ SỞ": "2", "Ngày K.tra": "19/10/2025"},
+        {"ID": "3", "ID CƠ SỞ": "2", "Ngày K.tra": "20/10/2025"},
+    ]
+    first = {
+        "legacy_site_id": 2, "case_state": "APPLICATION_RECEIVED",
+        "inspection_event_count": 0, "inspection_decision_count": 0,
+        "site_certificate_context_count": 0,
+        "outcome_final_evaluation": None, "outcome_minutes_recorded_on": None,
+    }
+    target = [
+        {**first, "legacy_inspection_id": 1, "case_id": "case1",
+         "outcome_id": "o1", "outcome_updated_at": "v1",
+         "inspection_period_state": "KNOWN", "inspected_on": "2025-10-15",
+         "inspected_to_on": "2025-10-17"},
+        {**first, "legacy_inspection_id": 2, "case_id": "case2",
+         "outcome_id": "o2", "outcome_updated_at": "v1",
+         "inspection_event_count": 1, "inspection_period_state": None,
+         "inspected_on": "2025-10-19", "inspected_to_on": None},
+        {**first, "legacy_inspection_id": 3, "case_id": "case3",
+         "outcome_id": "o3", "outcome_updated_at": "v1",
+         "case_state": "CERTIFIED", "inspection_period_state": "UNRESOLVED",
+         "inspected_on": "2025-10-20", "inspected_to_on": "2025-10-20"},
+    ]
+    report = compare_legacy_source_rows(
+        src, target, verification_rows=target,
+        segment_rows=[], verification_segment_rows=[],
+    )
+    risk = report["lifecycle_provenance_risk"]
+    assert risk["signal_pattern_counts"] == {
+        "NO_CHECKED_LIFECYCLE_SIGNAL": 1,
+        "INSPECTION_EVENTS_PRESENT": 1,
+        "NONINITIAL_CASE_STATE": 1,
+    }
+    assert risk["visit_context_strata"] == {
+        "SCALAR_PERIOD_EXACT_SEGMENT_MISSING": 1,
+        "STATE_NULL_SCALAR_DIFF_SEGMENT_MISSING": 1,
+        "PERIOD_STATE_NOT_KNOWN_REQUIRES_REVIEW": 1,
+    }
+    assert risk["visit_context_segments"] == {
+        "SCALAR_PERIOD_EXACT_SEGMENT_MISSING": 1,
+        "STATE_NULL_SCALAR_DIFF_SEGMENT_MISSING": 1,
+        "PERIOD_STATE_NOT_KNOWN_REQUIRES_REVIEW": 1,
+    }
+    assert sum(risk["visit_context_strata"].values()) == 3
+    assert risk["strata_are_approval"] is False
+    assert risk["historical_writes_authorized"] == 0
+
+
+def test_v17_multivisit_context_remains_distinct_from_scalar_date_projections():
+    from tools.audit_legacy_case_parity_readonly import compare_legacy_source_rows
+    source = [{"ID": "2", "ID CƠ SỞ": "2",
+               "Ngày K.tra": "10/10/2025; 15/10/2025"}]
+    target = [{
+        "legacy_inspection_id": 2, "legacy_site_id": 2,
+        "case_id": "case2", "outcome_id": "outcome2",
+        "outcome_updated_at": "v1", "inspected_on": None,
+        "inspected_to_on": None, "inspection_period_state": "KNOWN",
+    }]
+    v = compare_legacy_source_rows(
+        source, target, verification_rows=target,
+        segment_rows=[], verification_segment_rows=[],
+    )["lifecycle_provenance_risk"]
+    assert v["visit_context_strata"] == {
+        "MULTIVISIT_REQUIRES_SEQUENCE_REVIEW": 1,
+    }
+    assert v["visit_context_segments"] == {
+        "MULTIVISIT_REQUIRES_SEQUENCE_REVIEW": 2,
+    }
+    assert v["strata_are_approval"] is False

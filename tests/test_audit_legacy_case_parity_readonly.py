@@ -1267,3 +1267,59 @@ def test_v19_disconnected_source_visits_remain_outside_scalar_review():
     review = report["lifecycle_provenance_risk"]["unexplained_scalar_period_review"]
     assert review["category_counts"] == {}
     assert report["historical_corrections_authorized"] == 0
+
+
+def test_v20_lifecycle_context_freshness_flags_changes_even_when_period_owner_is_stable():
+    from tools.audit_legacy_case_parity_readonly import compare_legacy_source_rows
+    source = [{"ID": "1", "ID CƠ SỞ": "2", "Ngày K.tra": "15-17/10/2025"}]
+    row = {
+        "legacy_inspection_id": 1, "legacy_site_id": 2,
+        "case_id": "case1", "case_updated_at": "v1",
+        "case_state": "APPLICATION_RECEIVED",
+        "outcome_id": "outcome1", "outcome_updated_at": "out-v1",
+        "inspection_event_count": 0,
+        "inspection_decision_count": 0,
+        "site_certificate_context_count": 0,
+        "outcome_final_evaluation": None,
+        "outcome_minutes_recorded_on": None,
+        "inspection_period_state": None,
+        "inspected_on": "2025-10-17", "inspected_to_on": None,
+    }
+    def freshness(new):
+        return compare_legacy_source_rows(
+            source, [row], verification_rows=[new],
+            segment_rows=[], verification_segment_rows=[],
+        )["lifecycle_provenance_risk"]["independent_context_freshness"]["counts"]
+    assert freshness(dict(row)) == {"LIFECYCLE_CONTEXT_STABLE_NOT_AUTHORIZED": 1}
+    assert freshness({**row, "case_state": "CERTIFIED"}) == {
+        "LIFECYCLE_CONTEXT_CHANGED_REQUIRES_NEW_AUDIT": 1,
+    }
+    assert freshness({**row, "case_updated_at": "v2"}) == {
+        "LIFECYCLE_CONTEXT_CHANGED_REQUIRES_NEW_AUDIT": 1,
+    }
+    assert freshness({**row, "inspection_event_count": 1}) == {
+        "LIFECYCLE_CONTEXT_CHANGED_REQUIRES_NEW_AUDIT": 1,
+    }
+    assert freshness({**row, "site_certificate_context_count": 1}) == {
+        "LIFECYCLE_CONTEXT_CHANGED_REQUIRES_NEW_AUDIT": 1,
+    }
+
+
+def test_v20_lifecycle_without_independent_observation_cannot_be_considered_fresh():
+    from tools.audit_legacy_case_parity_readonly import compare_legacy_source_rows
+    source = [{"ID": "1", "ID CƠ SỞ": "2", "Ngày K.tra": "15-17/10/2025"}]
+    row = {"legacy_inspection_id": 1, "legacy_site_id": 2,
+           "case_id": "case1", "outcome_id": "o1"}
+    without = compare_legacy_source_rows(
+        source, [row],
+    )["lifecycle_provenance_risk"]["independent_context_freshness"]
+    assert without["counts"] == {"LIFECYCLE_SECOND_READ_MISSING": 1}
+    assert without["writes_authorized"] == 0
+    missing = compare_legacy_source_rows(
+        source, [row], verification_rows=[],
+    )["lifecycle_provenance_risk"]["independent_context_freshness"]
+    assert missing["counts"] == {"LIFECYCLE_SECOND_READ_CASE_DISAPPEARED": 1}
+    duplicate = compare_legacy_source_rows(
+        source, [row], verification_rows=[row, row],
+    )["lifecycle_provenance_risk"]["independent_context_freshness"]
+    assert duplicate["counts"] == {"LIFECYCLE_SECOND_READ_AMBIGUOUS": 1}

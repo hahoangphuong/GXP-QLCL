@@ -1456,3 +1456,29 @@ templates: Case/Outcome identifiers are private. No reviewer decisions are
 inferred from legacy dates. A human must separately prepare fully supported
 V41 additions after checking the actual source documents, then run V50
 `verify-only` before any V50 metadata publication.
+
+
+### V53 — hand-authored reviewer intake -> V41 additions (manual gate)
+
+`tools/prepare_legacy_period_human_intake_additions.py` is an offline
+adapter that can accept a NEW private, manually completed copy of the
+**blank V52 template**, validate unchanged Case/Outcome owner references,
+and produce actual V41 additions only when the named human reviewer has
+entered their date, conclusion, rationale and primary document evidence.
+It requires explicit truthful attestations that the documents belong to
+the correct inspection/Case and that `Ngày K.tra` was checked separately
+from `B. bản`. If the reviewed row is incomplete, fails evidence rules,
+or changes a source pin, the entire file fails without publication.
+
+A partial review is permitted: leave unreviewed rows **identical to the
+original V52 blank template** and fill only reviewed Case rows. Other
+V52 header fields remain unchanged. The original blank file stays
+immutable; reviewer-completed copies are new owner-only private files.
+`verify-only` does not write anything; `write` exclusively creates a
+private V41 additions file, but NEVER publishes a register/current-head.
+The output can be submitted to V50 `verify-only`; V50 `publish` is a
+separate operator decision after documented source-review signoff.
+
+Human responsibility remains essential: these checks enforce format and
+attestation but cannot determine whether a cited document actually exists
+or supports the conclusion. No conclusions or evidence are invented.

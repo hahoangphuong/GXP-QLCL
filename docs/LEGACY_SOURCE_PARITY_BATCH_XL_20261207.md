@@ -1375,3 +1375,41 @@ in the V48 section, and the full-chain file
 The expected final manifest raw SHA is
 `4fd36724142c482ad889a4131fae97c7ab56b794cece2020cf63d3786220186f`.
 Always recheck the head rather than assuming these pins remain current.
+
+
+### V50 — first real human-review transition (no automatic adjudication)
+
+`tools/advance_legacy_period_review_case.py` accepts only an already
+human-authored **private, byte-SHA-pinned V41 additions file**. There is no
+command to fabricate reviewer conclusions, invent dates/evidence, or approve
+historical restoration. A reviewer must consult actual primary records and
+provide each V41 entry's owner pins, source-row SHA, reviewer reference,
+reviewed date, rationale, conclusion and evidence locations. Keep source
+`Ngày K.tra` distinct from `B. bản` and preserve disagreement as
+`CONTRADICTORY_EVIDENCE` or `INSUFFICIENT_EVIDENCE` where warranted.
+
+A V50 invocation must pin the current-head filename/byte hash, full
+V46/V48 chain-file name/hash, current V49 handoff name/hash, additions file
+name/hash, and the review group/offset for **one** registered window.
+It independently verifies the entire old chain and current handoff, applies
+V41 append-only validation, uses V42 to protect prior human conclusions,
+reconstructs exactly one V44 `REGISTER_ADVANCED` transition, and verifies
+the entire extended chain. All these proofs complete **before** private
+metadata is written.
+
+`--operation verify-only` performs validation and returns aggregate-only
+progress with no generated files and no current-head update.
+`--operation publish` creates only immutable register/manifest/chain
+evidence, fsyncs the private directory, checks the expected current head
+inside the existing V45 flock, then atomically commits one current-head
+pointer. A stale head or altered historical review fails closed.
+After a successful publication, the old V49 handoff is *stale*: generate
+and independently verify a new V49 handoff against the new full chain
+before another V50 transition. Never rerun `publish` against the old head.
+
+There is no database connection, no Case/date migration writer and no
+historical write authorization. Publishing a reviewer conclusion is
+**not** approval to repair an InspectionOutcome. On the current
+production-like rehearsal evidence, zero Cases are reviewed so far;
+do not construct example additions from the synthetic regression fixtures
+or use synthetic review conclusions as genuine evidence.

@@ -235,35 +235,47 @@ class BoundedProbe:
 
 
 def _runtime_storage_env(path: str) -> dict[str, str]:
-    """Allowlisted dotenv values; never execute runtime.env shell contents."""
+    """Parse with the shared dotenv contract; never invoke shell or expose values."""
+    from tools.env_utils import parse_env_file
+
     allowed = {"STORAGE_CLASS", "STORAGE_INSPECTION_ROOT", "SMB_USERNAME",
                "SMB_PASSWORD", "SMB_PORT", "SMB_ENCRYPT",
                "SMB_CONNECTION_TIMEOUT_SECONDS", "SMB_AUTH_PROTOCOL"}
-    config = {}
-    for raw in Path(path).read_text(encoding="utf-8").splitlines():
-        row = raw.strip()
-        if not row or row.startswith("#"):
-            continue
-        if row.startswith("export "):
-            row = row[7:].strip()
-        if "=" not in row:
-            continue
-        key, value = row.split("=", 1)
-        key = key.strip()
-        if key not in allowed:
-            continue
-        value = value.strip()
-        if value.startswith(("'", '"')):
-            require(len(value) >= 2 and value[-1] == value[0],
-                    "RUNTIME_ENV_QUOTING")
-            value = value[1:-1]
-        # UNC backslashes must NOT be passed through shlex; it strips them.
-        # No shell execution, no interpolation and no output of credentials.
-        require("\\x00" not in value and "\\n" not in value, "RUNTIME_ENV_SHAPE")
-        config[key] = value
+    try:
+        # Canonical parser uses ast.literal_eval for quoted values, not shlex
+        # and not the V102 ad-hoc opening/closing-quote removal.
+        source = parse_env_file(Path(path))
+    except FileNotFoundError:
+        require(False, "RUNTIME_ENV_MISSING")
+    except PermissionError:
+        require(False, "RUNTIME_ENV_PERMISSION")
+    except UnicodeError:
+        require(False, "RUNTIME_ENV_ENCODING")
+    except OSError:
+        require(False, "RUNTIME_ENV_UNAVAILABLE")
+    except ValueError:
+        # Canonical parser exception messages may contain credentials.
+        # Never interpolate an exception, line, key, or value into output.
+        require(False, "RUNTIME_ENV_QUOTING_OR_SHAPE")
+    config = {key: value for key, value in source.items() if key in allowed}
+    for value in config.values():
+        require(isinstance(value, str) and not any(c in value for c in ("\\x00", "\\n", "\\r")),
+                "RUNTIME_ENV_SHAPE")
     require(config.get("STORAGE_CLASS") == "synology_smb",
             "UNSUPPORTED_STORAGE_ADAPTER")
     require(bool(config.get("STORAGE_INSPECTION_ROOT")), "INSPECTION_ROOT_MISSING")
+    # A direct SMB probe needs a UNC path, not a local path or URL.
+    root = config["STORAGE_INSPECTION_ROOT"]
+    require(root.startswith("\\\\") and len(root.split("\\")) >= 4
+            and all(root.split("\\")[i] for i in (2, 3))
+            and "/" not in root, "INSPECTION_ROOT_NOT_UNC")
+    for key in ("SMB_PORT", "SMB_CONNECTION_TIMEOUT_SECONDS"):
+        if key in config:
+            value = config[key]
+            require(value.isascii() and value.isdecimal(), "SMB_NUMERIC_CONFIG")
+            number = int(value)
+            require((1 <= number <= 65535) if key == "SMB_PORT"
+                    else (1 <= number <= 15), "SMB_NUMERIC_CONFIG")
     return config
 
 

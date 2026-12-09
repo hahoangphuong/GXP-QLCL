@@ -156,11 +156,19 @@ def test_v112_postgres_constraints_triggers_concurrency_and_downgrade(pg):
         ("""INSERT INTO legacy_reconciliation_review_event
           (id,review_id,sequence_no,previous_event_id,event_type,actor_user_id,rationale)
           VALUES (:newid,:review2,2,:event,'REVIEW_NOTE',:user,'cross review')""",
-          "fk_legacy_review_event_same_review_previous"),
+          "LEGACY_RECONCILIATION_EVENT_CHAIN_GAP"),
         ("""INSERT INTO legacy_reconciliation_review_event
           (id,review_id,sequence_no,event_type,actor_user_id,rationale)
           VALUES (:newid,:review,1,'REVIEW_NOTE',:user,'duplicate')""",
           "uq_legacy_review_event_sequence"),
+        ("""INSERT INTO legacy_reconciliation_review_event
+          (id,review_id,sequence_no,previous_event_id,event_type,actor_user_id,rationale)
+          VALUES (:newid,:review,9,:event,'REVIEW_NOTE',:user,'gap')""",
+          "LEGACY_RECONCILIATION_EVENT_CHAIN_GAP"),
+        ("""INSERT INTO legacy_reconciliation_review_event
+          (id,review_id,sequence_no,event_type,actor_user_id,rationale)
+          VALUES (:newid,:review,1,'REVIEW_NOTE',:user,'wrong first kind')""",
+          "legacy_review_event_first_kind"),
         ("""INSERT INTO legacy_reconciliation_review_event
           (id,review_id,sequence_no,event_type,actor_user_id,rationale)
           VALUES (:newid,:review,2,'APPROVED',:user,'fake approval')""",

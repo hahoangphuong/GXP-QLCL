@@ -169,8 +169,8 @@ jobs:
           import os,re
           from pathlib import Path
           raw=(Path(os.environ["RUNNER_TEMP"])/"v122-disposable-grant-lock.log").read_text()
-          assert re.search(r"(?m)^9 passed in [0-9.]+s\s*$",raw),(
-              "V125 requires 9 real PostgreSQL role/grant/phantom scenarios with no skip"
+          assert re.search(r"(?m)^11 passed in [0-9.]+s\s*$",raw),(
+              "V126 requires 11 real PostgreSQL RBAC and CI isolation scenarios with no skip"
           )
           assert not re.search(r"(?mi)^\d+ (skipped|failed|deselected|error)s?\b",raw)
           print("V122_DISPOSABLE_GRANT_LOCK=PASS")

@@ -145,7 +145,7 @@ def test_v65_missing_canonical_period_state_does_not_mask_child_integrity():
         "VISIT_CANONICAL_STATE_MISSING_SEGMENTS_EXACT"
     )
     assert classify_visits(source_row()["inspected_at"], owner, []) == (
-        "VISIT_SEGMENT_COUNT_DIFFERENT"
+        "VISIT_LEGACY_SCALAR_ONLY_REVIEW"
     )
     owner.update(inspected_on=None, inspected_to_on=None)
     assert classify_visits(source_row()["inspected_at"], owner, []) == (
@@ -223,6 +223,7 @@ def test_v66_missing_visit_is_unmaterialized_review_not_accepted():
     }
     assert report["visit_materialization_class_counts"] == {
         "source_known_target_unmaterialized_review": 1,
+        "source_known_legacy_scalar_only_review": 0,
         "source_known_segments_different_review": 0,
     }
     assert report["historical_writes_authorized"] == 0
@@ -240,6 +241,7 @@ def test_v66_partial_or_conflicting_segments_stay_different_not_unmaterialized()
     }
     assert report["visit_materialization_class_counts"] == {
         "source_known_target_unmaterialized_review": 0,
+        "source_known_legacy_scalar_only_review": 0,
         "source_known_segments_different_review": 1,
     }
 
@@ -275,3 +277,50 @@ def test_v66_dossier_reference_duplicate_is_not_independent_decision_evidence():
     assert report["field_classes"]["decision_reference"] == {"SOURCE_PRESENT_TARGET_EMPTY": 1}
     assert report["source_equals_alternate_canonical_owner"]["decision_reference"] == {}
     assert report["historical_writes_authorized"] == 0
+
+
+@pytest.mark.parametrize("start,end,expected_storage", [
+    (date(2025, 10, 15), date(2025, 10, 17), "NO_SEGMENTS_BOTH_SCALARS"),
+    (date(2025, 10, 15), None, "NO_SEGMENTS_PARTIAL_SCALAR"),
+    (None, None, "NO_SEGMENTS_NO_SCALARS"),
+])
+def test_v67_no_segments_with_legacy_scalar_shapes(start, end, expected_storage):
+    owner = canonical_row()
+    owner.update(inspection_period_state=None, inspected_on=start, inspected_to_on=end)
+    report = audit_fields({1: source_row()}, [owner], [])
+    expected = ("VISIT_CANONICAL_UNMATERIALIZED_REVIEW" if start is None
+                else "VISIT_LEGACY_SCALAR_ONLY_REVIEW")
+    assert report["field_classes"]["inspection_visits"] == {expected: 1}
+    assert report["visit_storage_shape_counts"] == {expected_storage: 1}
+    assert report["database_writes"] == 0
+
+
+def test_v67_scalar_only_is_not_accepted_even_when_scalar_dates_match():
+    owner = canonical_row()
+    owner.update(inspection_period_state=None)
+    assert classify_visits(source_row()["inspected_at"], owner, []) == (
+        "VISIT_LEGACY_SCALAR_ONLY_REVIEW"
+    )
+
+
+def test_v67_known_state_still_does_not_equate_scalar_to_child_segment():
+    owner = canonical_row()
+    assert classify_visits(source_row()["inspected_at"], owner, []) == (
+        "VISIT_SEGMENTS_MISSING_WITH_SCALAR_REVIEW"
+    )
+    owner.update(inspected_on=None, inspected_to_on=None)
+    assert classify_visits(source_row()["inspected_at"], owner, []) == (
+        "VISIT_SEGMENTS_MISSING_REVIEW"
+    )
+
+
+def test_v67_partial_child_materialization_keeps_real_count_mismatch():
+    owner = canonical_row()
+    owner.update(inspection_period_state=None, inspected_on=None, inspected_to_on=None)
+    source = source_row()
+    source["inspected_at"] = "15-17/10/2025; 21/11/2025"
+    report = audit_fields({1: source}, [owner], segments_single())
+    assert report["visit_storage_shape_counts"] == {"SEGMENTS_PRESENT": 1}
+    assert report["field_classes"]["inspection_visits"] == {
+        "VISIT_SEGMENT_COUNT_DIFFERENT": 1
+    }

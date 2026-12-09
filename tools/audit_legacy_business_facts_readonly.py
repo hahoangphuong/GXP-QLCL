@@ -171,6 +171,65 @@ def classify_legacy_scalar_evidence(source: str | None, owner: dict, segments: l
             else "SINGLE_END_ONLY_DIFFERENT_REVIEW")
 
 
+def classify_scalar_start_discrepancy(source: str | None, owner: dict, segments: list[dict]) -> str | None:
+    """Coarse, privacy-preserving causes for source-vs-scalar start differences.
+
+    Only source-known singleton with start-only target is in scope. No Case IDs,
+    actual dates, individual deltas, or potentially identifiable values escape.
+    """
+    if classify_legacy_scalar_evidence(source, owner, segments) != "SINGLE_START_ONLY_DIFFERENT_REVIEW":
+        return None
+    parsed = parse_legacy_inspection_periods(source)
+    expected = parsed.segments[0]
+    actual_stamp = _date_stamp(owner.get("inspected_on"))
+    if actual_stamp is None:
+        return "INVALID_TARGET_DATE"
+    actual = date.fromisoformat(actual_stamp)
+    start = expected.started_on
+    end = expected.ended_on
+    if actual == end:
+        return "EQUALS_SOURCE_END"
+    if actual.month == start.day and actual.day == start.month and actual.year == start.year:
+        return "DAY_MONTH_SWAPPED"
+    delta = (actual - start).days
+    if delta > 0:
+        direction = "AFTER"
+    else:
+        direction = "BEFORE"
+    distance = abs(delta)
+    if distance <= 7:
+        band = "1_TO_7_DAYS"
+    elif distance <= 31:
+        band = "8_TO_31_DAYS"
+    elif distance <= 366:
+        band = "32_TO_366_DAYS"
+    else:
+        band = "OVER_366_DAYS"
+    return direction + "_" + band
+
+
+def classify_legacy_source_granularity(source: str | None) -> str | None:
+    """Separate source one-day from range cases without disclosing the cell."""
+    parsed = parse_legacy_inspection_periods(source)
+    if parsed.state != InspectionPeriodSourceState.KNOWN:
+        return None
+    if len(parsed.segments) != 1:
+        return "MULTI_PERIOD"
+    segment = parsed.segments[0]
+    return "SINGLE_DAY" if segment.started_on == segment.ended_on else "SINGLE_RANGE"
+
+
+def _classify_discrepancy_shape(source: str | None, owner: dict, segments: list[dict]) -> str | None:
+    """Cross-tab mismatch against source date granularity; totals are bounded."""
+    cause = classify_scalar_start_discrepancy(source, owner, segments)
+    if cause is None:
+        return None
+    kind = classify_legacy_source_granularity(source)
+    if kind not in {"SINGLE_DAY", "SINGLE_RANGE"}:
+        raise ValueError("BLOCKED=V69_SOURCE_GRANULARITY")
+    return kind + "_" + cause
+
+
 def source_cases(snapshot: dict) -> dict[int, dict]:
     """Reuse V63 FK proof to scope the 1,496 Case cohort."""
     sheets = snapshot.get("sheets", snapshot)
@@ -213,6 +272,7 @@ def audit_fields(source: dict[int, dict], rows: list[dict], segments: list[dict]
     visit_state_canonical = Counter()
     visit_storage_shapes = Counter()
     visit_scalar_evidence = Counter()
+    visit_start_discrepancy = Counter()
     text_source_kind_by_field = {name: Counter() for name in
         ("assessment_result", "decision_reference", "outcome_result")}
     alternate_owner_matches = {name: Counter() for name in text_source_kind_by_field}
@@ -249,6 +309,9 @@ def audit_fields(source: dict[int, dict], rows: list[dict], segments: list[dict]
             if scalar_kind is None:
                 raise ValueError("BLOCKED=V68_SCALAR_CLASSIFICATION_MISSING")
             visit_scalar_evidence[scalar_kind] += 1
+            discrepancy = _classify_discrepancy_shape(row.get("inspected_at"), canonical, child_segments)
+            if discrepancy is not None:
+                visit_start_discrepancy[discrepancy] += 1
             has_start = _present(canonical.get("inspected_on"))
             has_end = _present(canonical.get("inspected_to_on"))
             if child_segments:
@@ -294,6 +357,10 @@ def audit_fields(source: dict[int, dict], rows: list[dict], segments: list[dict]
         raise ValueError("BLOCKED=V67_VISIT_STORAGE_SCOPE")
     if sum(visit_scalar_evidence.values()) != sum(visit_storage_shapes.values()):
         raise ValueError("BLOCKED=V68_SCALAR_EVIDENCE_SCOPE")
+    if sum(visit_start_discrepancy.values()) != visit_scalar_evidence.get(
+        "SINGLE_START_ONLY_DIFFERENT_REVIEW", 0
+    ):
+        raise ValueError("BLOCKED=V69_START_DIFFERENCE_SCOPE")
     return {
         "status": "V64_BUSINESS_FACT_PARITY_READ_ONLY",
         "snapshot_case_scope": len(source),
@@ -304,6 +371,7 @@ def audit_fields(source: dict[int, dict], rows: list[dict], segments: list[dict]
         "visit_canonical_state_counts": dict(sorted(visit_state_canonical.items())),
         "visit_storage_shape_counts": dict(sorted(visit_storage_shapes.items())),
         "visit_scalar_source_comparison_counts": dict(sorted(visit_scalar_evidence.items())),
+        "visit_start_discrepancy_bands": dict(sorted(visit_start_discrepancy.items())),
         "visit_materialization_class_counts": {
             "source_known_target_unmaterialized_review": counts["inspection_visits"].get(
                 "VISIT_CANONICAL_UNMATERIALIZED_REVIEW", 0),

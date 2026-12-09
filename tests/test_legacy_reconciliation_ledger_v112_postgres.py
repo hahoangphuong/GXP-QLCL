@@ -180,8 +180,8 @@ def test_v112_postgres_constraints_triggers_concurrency_and_downgrade(pg):
           VALUES (:newid,:review,1,'REVIEW_NOTE',:user,'wrong first kind')""",
           "legacy_review_event_first_kind"),
         ("""INSERT INTO legacy_reconciliation_review_event
-          (id,review_id,sequence_no,event_type,actor_user_id,rationale)
-          VALUES (:newid,:review,2,'APPROVED',:user,'fake approval')""",
+          (id,review_id,sequence_no,previous_event_id,event_type,actor_user_id,rationale)
+          VALUES (:newid,:review,2,:event,'APPROVED',:user,'fake approval')""",
           "legacy_review_event_type_known"),
         ("""INSERT INTO legacy_reconciliation_evidence
           (id,review_id,evidence_kind,claimed_content_sha256,source_system,

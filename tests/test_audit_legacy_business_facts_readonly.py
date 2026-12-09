@@ -147,6 +147,10 @@ def test_v65_missing_canonical_period_state_does_not_mask_child_integrity():
     assert classify_visits(source_row()["inspected_at"], owner, []) == (
         "VISIT_SEGMENT_COUNT_DIFFERENT"
     )
+    owner.update(inspected_on=None, inspected_to_on=None)
+    assert classify_visits(source_row()["inspected_at"], owner, []) == (
+        "VISIT_CANONICAL_UNMATERIALIZED_REVIEW"
+    )
     owner["inspected_to_on"] = date(2025, 10, 18)
     assert classify_visits(source_row()["inspected_at"], owner, segments_single()) == (
         "VISIT_SINGLETON_SCALAR_DIFFERENT"
@@ -180,7 +184,7 @@ def test_v65_cross_owner_occurrence_is_only_diagnostic_not_mapping():
         outcome_result="Đạt",
         decision_reference=None,
         application_dossier_reference="QĐ-001",
-        plan_decision_reference="QĐ-001",
+        plan_decision_references=["QĐ-OTHER", "QĐ-001"],
         final_evaluation="A",
     )
     report = audit_fields({1: source}, [row], segments_single())
@@ -197,7 +201,7 @@ def test_v65_cross_owner_occurrence_is_only_diagnostic_not_mapping():
         "assessment_result": {"outcome_result": 1},
         "decision_reference": {
             "application_dossier_reference": 1,
-            "plan_decision_reference": 1,
+            "plan_decision_references": 1,
         },
         "outcome_result": {"final_evaluation": 1},
     }
@@ -211,3 +215,57 @@ def test_v65_identical_primary_owner_is_not_counted_as_alternate_evidence():
         "decision_reference": {},
         "outcome_result": {},
     }
+
+
+def test_v66_missing_visit_is_unmaterialized_review_not_accepted():
+    owner = canonical_row()
+    owner.update(inspection_period_state=None, inspected_on=None, inspected_to_on=None)
+    report = audit_fields({1: source_row()}, [owner], [])
+    assert report["field_classes"]["inspection_visits"] == {
+        "VISIT_CANONICAL_UNMATERIALIZED_REVIEW": 1
+    }
+    assert report["visit_materialization_class_counts"] == {
+        "source_known_target_unmaterialized_review": 1,
+        "source_known_segments_different_review": 0,
+    }
+    assert report["historical_writes_authorized"] == 0
+    assert report["database_writes"] == 0
+
+
+def test_v66_partial_or_conflicting_segments_stay_different_not_unmaterialized():
+    owner = canonical_row()
+    owner.update(inspection_period_state=None, inspected_on=None, inspected_to_on=None)
+    source = source_row()
+    source["inspected_at"] = "15-17/10/2025; 21/11/2025"
+    report = audit_fields({1: source}, [owner], segments_single())
+    assert report["field_classes"]["inspection_visits"] == {
+        "VISIT_SEGMENT_COUNT_DIFFERENT": 1
+    }
+    assert report["visit_materialization_class_counts"] == {
+        "source_known_target_unmaterialized_review": 0,
+        "source_known_segments_different_review": 1,
+    }
+
+
+def test_v66_multiple_plan_decisions_do_not_create_owner_duplicate_or_auto_match():
+    source = source_row()
+    owner = canonical_row()
+    owner.update(decision_reference=None, plan_decision_references=["QĐ-OTHER", "QĐ-001"])
+    result = audit_fields({1: source}, [owner], segments_single())
+    assert result["source_owner_cardinality"] == {}
+    assert result["field_classes"]["decision_reference"] == {
+        "SOURCE_PRESENT_TARGET_EMPTY": 1
+    }
+    assert result["source_equals_alternate_canonical_owner"]["decision_reference"] == {
+        "plan_decision_references": 1
+    }
+    owner["plan_decision_references"] = ["QĐ-OTHER", "QĐ-ANOTHER"]
+    negative = audit_fields({1: source}, [owner], segments_single())
+    assert negative["source_equals_alternate_canonical_owner"]["decision_reference"] == {}
+
+
+def test_v66_plan_decision_reference_string_does_not_fake_membership():
+    owner = canonical_row()
+    owner.update(decision_reference=None, plan_decision_references="QĐ-001")
+    report = audit_fields({1: source_row()}, [owner], segments_single())
+    assert report["source_equals_alternate_canonical_owner"]["decision_reference"] == {}

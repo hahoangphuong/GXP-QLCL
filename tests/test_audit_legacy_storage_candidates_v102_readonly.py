@@ -199,16 +199,101 @@ def test_v102_source_canonical_144_eligible_and_748_protected():
 
 def test_v102_unc_preserved_without_shell_evaluation(tmp_path):
     path = tmp_path / "runtime.env"
+    unc = "\\\\nas\\share\\inspection"
+    password = "a b='\"\\literal;$() \`uname\`"
+    # Match the repository's canonical Python-literal dotenv quoting contract.
     path.write_text(
-        'STORAGE_CLASS=synology_smb\n'
-        'STORAGE_INSPECTION_ROOT="\\\\nas\\share\\inspection"\n'
-        "SMB_USERNAME='viewer'\n"
-        "SMB_PASSWORD='not-used-in-test'\n",
+        "STORAGE_CLASS=synology_smb\n"
+        + f"STORAGE_INSPECTION_ROOT={unc!r}\n"
+        + "SMB_USERNAME='viewer'\n"
+        + f"SMB_PASSWORD={password!r}\n"
+        + "SMB_CONNECTION_TIMEOUT_SECONDS=8\n",
         encoding="utf-8",
     )
     env = _runtime_storage_env(str(path))
-    assert env["STORAGE_INSPECTION_ROOT"].startswith("\\\\nas")
+    assert env["STORAGE_INSPECTION_ROOT"] == unc
+    assert env["SMB_PASSWORD"] == password
     assert env["STORAGE_CLASS"] == "synology_smb"
     path.write_text("STORAGE_CLASS=local_filesystem_fake\n")
     with pytest.raises(ValueError, match="BLOCKED=V102_UNSUPPORTED_STORAGE_ADAPTER"):
         _runtime_storage_env(str(path))
+
+
+@pytest.mark.parametrize("bad", [
+    "SMB_PASSWORD='unterminated",
+    'SMB_PASSWORD="broken"trailing',
+    "SMB_PASSWORD='not a \\\\valid escape'",
+])
+def test_v102_malformed_quote_is_redacted(tmp_path, capsys, bad):
+    path = tmp_path / "runtime.env"
+    path.write_text(
+        "STORAGE_CLASS=synology_smb\n"
+        + "STORAGE_INSPECTION_ROOT='\\\\\\\\nas\\\\share\\\\inspections'\n"
+        + bad + "\n", encoding="utf-8")
+    with pytest.raises(ValueError) as caught:
+        _runtime_storage_env(str(path))
+    assert str(caught.value) == "BLOCKED=V102_RUNTIME_ENV_QUOTING_OR_SHAPE"
+    assert "SMB_PASSWORD" not in str(caught.value)
+    assert not capsys.readouterr().out
+
+
+@pytest.mark.parametrize("value,expected", [
+    ("local_filesystem_fake", "UNSUPPORTED_STORAGE_ADAPTER"),
+    ("", "UNSUPPORTED_STORAGE_ADAPTER"),
+])
+def test_v102_adapter_rejects_unapproved(tmp_path, value, expected):
+    p = tmp_path / "runtime.env"
+    p.write_text(f"STORAGE_CLASS={value}\n", encoding="utf-8")
+    with pytest.raises(ValueError, match=f"BLOCKED=V102_{expected}"):
+        _runtime_storage_env(str(p))
+
+
+def test_v102_missing_and_unreadable_env(tmp_path, monkeypatch):
+    import pathlib
+    p = tmp_path / "missing.env"
+    with pytest.raises(ValueError, match="BLOCKED=V102_RUNTIME_ENV_MISSING"):
+        _runtime_storage_env(str(p))
+    def denied(self, *args, **kwargs):
+        raise PermissionError("private credential not for logs")
+    monkeypatch.setattr(pathlib.Path, "read_text", denied)
+    with pytest.raises(ValueError) as exc:
+        _runtime_storage_env(str(p))
+    assert str(exc.value) == "BLOCKED=V102_RUNTIME_ENV_PERMISSION"
+
+
+def test_v102_injection_is_data_and_bad_root_fails_closed(tmp_path):
+    p = tmp_path / "runtime.env"
+    marker = tmp_path / "must-not-exist"
+    payload = f"$(touch {marker})"
+    unc = "\\\\server\\share\\inspection"
+    p.write_text(
+        "STORAGE_CLASS=synology_smb\n"
+        + f"STORAGE_INSPECTION_ROOT={unc!r}\n"
+        + f"SMB_PASSWORD={payload!r}\n", encoding="utf-8")
+    assert _runtime_storage_env(str(p))["SMB_PASSWORD"] == payload
+    assert not marker.exists()
+    p.write_text("STORAGE_CLASS=synology_smb\nSTORAGE_INSPECTION_ROOT=/tmp\n",
+                 encoding="utf-8")
+    with pytest.raises(ValueError, match="BLOCKED=V102_INSPECTION_ROOT_NOT_UNC"):
+        _runtime_storage_env(str(p))
+
+
+@pytest.mark.parametrize("timeout", ["0", "16", "-1", "word", "9999999999999999999999"])
+def test_v102_smb_timeout_cap(tmp_path, timeout):
+    p = tmp_path / "runtime.env"
+    p.write_text(
+        "STORAGE_CLASS=synology_smb\n"
+        "STORAGE_INSPECTION_ROOT='\\\\\\\\nas\\\\share\\\\inspections'\n"
+        f"SMB_CONNECTION_TIMEOUT_SECONDS={timeout}\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="BLOCKED=V102_SMB_NUMERIC_CONFIG"):
+        _runtime_storage_env(str(p))
+
+
+def test_v102_list_timeout_classified_unknown():
+    result = BoundedProbe(
+        lambda _: (_ for _ in ()).throw(TimeoutError("private host")),
+        direct_children,
+    ).probe(selected_cases())
+    assert result["status_disjoint"] == {
+        "YEAR_ROOT_UNAVAILABLE_OR_INCOMPLETE": 144,
+    }

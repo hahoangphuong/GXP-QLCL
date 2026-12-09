@@ -283,6 +283,7 @@ def audit_fields(source: dict[int, dict], rows: list[dict], segments: list[dict]
     decision_reference_plan_scope = Counter()
     decision_plan_reference_profile = Counter()
     decision_recorded_source_profile = Counter()
+    decision_document_provenance_matrix = Counter()
     # Do not treat case_application.dossier_reference as independent evidence:
     # the prospective importer populates it from the same db.ktra Q. định cell.
     alternative_columns = {
@@ -428,6 +429,30 @@ def audit_fields(source: dict[int, dict], rows: list[dict], segments: list[dict]
             else:
                 record_cmp = "NO_RECORDED_DECISION_SOURCE"
             decision_recorded_source_profile[record_band + "__" + record_cmp] += 1
+            # Layered evidence: plan projection, recorded source-ordered
+            # decision, and exact PDF-version binding are distinct.
+            # Even binding metadata cannot certify a signature or issuance.
+            binding_count = canonical.get("recorded_decision_document_binding_count")
+            if type(binding_count) is not int or binding_count < 0:
+                raise ValueError("BLOCKED=V74_DOCUMENT_BINDING_COUNT")
+            if binding_count > recorded_count:
+                raise ValueError("BLOCKED=V74_DOCUMENT_BINDING_CARDINALITY")
+            projection_match = (
+                "PLAN_MATCHES_RECORDED_STRING"
+                if recorded_count and any(value in recorded for value in refs)
+                else "PLAN_DIFFERS_FROM_RECORDED_STRING"
+                if recorded_count and refs
+                else "NO_PLAN_REFERENCE" if not refs
+                else "NO_RECORDED_DECISION"
+            )
+            document_kind = (
+                "NO_PDF_BINDING" if binding_count == 0 else
+                "ALL_DECISIONS_PDF_BOUND_METADATA_ONLY"
+                if binding_count == recorded_count else "SOME_DECISIONS_PDF_BOUND_METADATA_ONLY"
+            )
+            decision_document_provenance_matrix[
+                record_band + "__" + projection_match + "__" + document_kind
+            ] += 1
         for field, counter in counts.items():
             owner_key = ROW_OWNER[field]
             if canonical.get(owner_key) is None:
@@ -499,6 +524,10 @@ def audit_fields(source: dict[int, dict], rows: list[dict], segments: list[dict]
         decision_reference_plan_scope.values()
     ):
         raise ValueError("BLOCKED=V73_RECORDED_DECISION_PROFILE_SCOPE")
+    if sum(decision_document_provenance_matrix.values()) != sum(
+        decision_recorded_source_profile.values()
+    ):
+        raise ValueError("BLOCKED=V74_DOCUMENT_PROVENANCE_SCOPE")
     if sum(v for k, v in decision_plan_reference_profile.items()
            if k.endswith("__EXACT_STRING_ONLY")) != decision_reference_plan_scope.get(
                "REFERENCE_MATCH_ONLY", 0
@@ -537,6 +566,7 @@ def audit_fields(source: dict[int, dict], rows: list[dict], segments: list[dict]
         "decision_reference_plan_scope": dict(sorted(decision_reference_plan_scope.items())),
         "decision_plan_reference_profile": dict(sorted(decision_plan_reference_profile.items())),
         "decision_recorded_source_profile": dict(sorted(decision_recorded_source_profile.items())),
+        "decision_document_provenance_matrix": dict(sorted(decision_document_provenance_matrix.items())),
         "legacy_case_ids_exported": 0,
         "source_values_exported": False,
         "historical_edits_reviewed": False,
@@ -587,7 +617,8 @@ def main() -> int:
                        o.final_evaluation AS final_evaluation,
                        ip.decision_references AS plan_decision_references,
                        ids.decision_count AS recorded_decision_count,
-                       ids.decision_references AS recorded_decision_references
+                       ids.decision_references AS recorded_decision_references,
+                       bd.document_binding_count AS recorded_decision_document_binding_count
                 FROM "case" c
                 LEFT JOIN case_application a ON a.case_id=c.id
                 LEFT JOIN case_assessment aa ON aa.case_id=c.id
@@ -605,6 +636,14 @@ def main() -> int:
                     JOIN inspection_decision d ON d.inspection_plan_id=p2.id
                     WHERE p2.case_id=c.id
                 ) ids ON TRUE
+                LEFT JOIN LATERAL (
+                    SELECT count(b.id)::integer AS document_binding_count
+                    FROM inspection_plan p3
+                    JOIN inspection_decision d3 ON d3.inspection_plan_id=p3.id
+                    JOIN qdkt_issued_document_binding b
+                      ON b.inspection_decision_id=d3.id
+                    WHERE p3.case_id=c.id
+                ) bd ON TRUE
                 WHERE c.legacy_inspection_id IS NOT NULL
                 ORDER BY c.legacy_inspection_id, c.id
                 LIMIT 20001

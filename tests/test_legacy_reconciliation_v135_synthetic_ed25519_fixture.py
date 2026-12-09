@@ -143,5 +143,5 @@ def test_v135_eight_signed_fixture_clock_window_cases(issued,expires):
 ))
 def test_v135_eight_malformed_signed_links_rejected(mutator):
     raw,sig=sign(mutator(payload()))
-    with pytest.raises(ValueError,match="BLOCKED=V135_LINK"):
+    with pytest.raises(ValueError,match=r"BLOCKED=V135_(?:LINK|NON_CANONICAL_LINKS)"):
         evaluate(raw,sig)

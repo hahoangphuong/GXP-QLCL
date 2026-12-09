@@ -433,6 +433,57 @@ def classify_v95_end_coincidence_write_footprint(
     return version_band + "__" + time_band
 
 
+def classify_v96_timestamp_window(owner: dict) -> tuple[str, str, str, str]:
+    """Canonical UTC hour/day keys used ONLY for aggregate concentration proof.
+
+    Callers must never expose keys, timestamps or case-level membership.
+    """
+    from datetime import timezone
+    created = owner.get("outcome_created_at")
+    updated = owner.get("outcome_updated_at")
+    if not isinstance(created, datetime) or not isinstance(updated, datetime):
+        raise ValueError("BLOCKED=V96_TIMESTAMP_MISSING")
+    if created.tzinfo is None or created.utcoffset() is None:
+        raise ValueError("BLOCKED=V96_CREATED_TIMEZONE")
+    if updated.tzinfo is None or updated.utcoffset() is None:
+        raise ValueError("BLOCKED=V96_UPDATED_TIMEZONE")
+    created = created.astimezone(timezone.utc)
+    updated = updated.astimezone(timezone.utc)
+    return (
+        created.strftime("%Y-%m-%d-%H"),
+        created.strftime("%Y-%m-%d"),
+        updated.strftime("%Y-%m-%d-%H"),
+        updated.strftime("%Y-%m-%d"),
+    )
+
+
+def summarize_v96_timestamp_windows(windows: list[tuple[str, str, str, str]]) -> dict:
+    """No date label is emitted; report support and maximum occupancy only."""
+    if not windows:
+        return {"cases": 0, "created_days": 0, "updated_days": 0,
+                "created_hours": 0, "updated_hours": 0,
+                "max_created_same_day": 0, "max_updated_same_day": 0,
+                "max_created_same_hour": 0, "max_updated_same_hour": 0,
+                "max_same_created_updated_day_pairs": 0,
+                "max_same_created_updated_hour_pairs": 0}
+    counters = [Counter(values) for values in zip(*windows)]
+    day_pairs = Counter((x[1], x[3]) for x in windows)
+    hour_pairs = Counter((x[0], x[2]) for x in windows)
+    return {
+        "cases": len(windows),
+        "created_hours": len(counters[0]),
+        "created_days": len(counters[1]),
+        "updated_hours": len(counters[2]),
+        "updated_days": len(counters[3]),
+        "max_created_same_hour": max(counters[0].values()),
+        "max_created_same_day": max(counters[1].values()),
+        "max_updated_same_hour": max(counters[2].values()),
+        "max_updated_same_day": max(counters[3].values()),
+        "max_same_created_updated_day_pairs": max(day_pairs.values()),
+        "max_same_created_updated_hour_pairs": max(hour_pairs.values()),
+    }
+
+
 def source_cases(snapshot: dict) -> dict[int, dict]:
     """Reuse V63 FK proof to scope the 1,496 Case cohort."""
     sheets = snapshot.get("sheets", snapshot)
@@ -523,6 +574,8 @@ def audit_fields(source: dict[int, dict], rows: list[dict], segments: list[dict]
     v93_mismatch_owner_cross = Counter()  # relate V93 causes to text owner gates
     v94_end_coincidence = Counter()  # only V93 source-end matches, not proof
     v95_write_footprint = Counter()  # structural timestamps/row versions, NOT edits
+    v96_coincidence_windows: list[tuple[str, str, str, str]] = []
+    v96_offset_control_windows: list[tuple[str, str, str, str]] = []
     decision_reference_plan_scope = Counter()
     decision_plan_reference_profile = Counter()
     decision_recorded_source_profile = Counter()
@@ -957,8 +1010,11 @@ def audit_fields(source: dict[int, dict], rows: list[dict], segments: list[dict]
             if write_footprint is None:
                 raise ValueError("BLOCKED=V95_FOOTPRINT_MISSING")
             v95_write_footprint[write_footprint] += 1
+            v96_coincidence_windows.append(classify_v96_timestamp_window(canonical))
         elif end_coincidence is not None:
             raise ValueError("BLOCKED=V94_OUT_OF_SCOPE")
+        if mismatch is not None and mismatch.startswith("START_ONLY_OFFSET_"):
+            v96_offset_control_windows.append(classify_v96_timestamp_window(canonical))
         # No claim of issued status from the presence of a plan reference.
         if (canonical.get("outcome_id") is not None
                 and _present(row.get("decision_reference"))
@@ -1187,6 +1243,13 @@ def audit_fields(source: dict[int, dict], rows: list[dict], segments: list[dict]
         raise ValueError("BLOCKED=V94_END_COINCIDENCE_SCOPE")
     if sum(v95_write_footprint.values()) != sum(v94_end_coincidence.values()):
         raise ValueError("BLOCKED=V95_FOOTPRINT_SCOPE")
+    if len(v96_coincidence_windows) != sum(v94_end_coincidence.values()):
+        raise ValueError("BLOCKED=V96_COINCIDENCE_SCOPE")
+    if len(v96_offset_control_windows) != sum(
+        count for key, count in v93_scalar_mismatch.items()
+        if key.startswith("START_ONLY_OFFSET_")
+    ):
+        raise ValueError("BLOCKED=V96_CONTROL_SCOPE")
     for cause, count in v93_scalar_mismatch.items():
         if sum(value for key, value in v93_mismatch_owner_cross.items()
                if key.endswith("__" + cause)) != count:
@@ -1389,6 +1452,10 @@ def audit_fields(source: dict[int, dict], rows: list[dict], segments: list[dict]
         "v93_mismatch_owner_cross_disjoint": dict(sorted(v93_mismatch_owner_cross.items())),
         "v94_source_end_coincidence_disjoint": dict(sorted(v94_end_coincidence.items())),
         "v95_write_footprint_disjoint": dict(sorted(v95_write_footprint.items())),
+        "v96_coincidence_window_concentration": summarize_v96_timestamp_windows(v96_coincidence_windows),
+        "v96_offset_control_window_concentration": summarize_v96_timestamp_windows(v96_offset_control_windows),
+        "v96_concentrated_windows_prove_common_writer": False,
+        "v96_historical_write_operation_proven": False,
         "v95_timestamps_prove_field_edit": False,
         "v95_qualified_importer_build_proven": False,
         "v94_end_coincidence_proves_importer_cause": False,

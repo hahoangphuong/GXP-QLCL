@@ -79,7 +79,8 @@ with engine.begin() as conn:
     assert all(t in sa.inspect(conn).get_table_names() for t in m.TABLES)
     assert len(conn.execute(sa.text(
         "SELECT name FROM sqlite_master WHERE type='trigger' AND "
-        "name LIKE 'trg_legacy_reconciliation_%'"
+        "(name LIKE 'trg_legacy_reconciliation_%' "
+        "OR name = 'trg_legacy_review_event_insert_chain')"
     )).all())==7
     conn.execute(sa.text("""
       INSERT INTO legacy_reconciliation_review

@@ -1876,3 +1876,17 @@ V79 VM read-only audit pinned at `b671c96bed477ee0cfcd9367b31cc0759c00a0be` pass
 V80 adds source `db.ktra.B. bản` versus canonical compatibility `inspection_outcome.bbkt_reference` string classification, strictly for the same two no-recorded-QĐKT cohorts. `decision_no_record_minutes_evidence` cross-tabs each of `EXACT_TEXT__NONE` (95) and `EMPTY_BOTH__NONE` (181) against unchanged text-comparison categories (empty both; exact; source-only; target-only; different). It independently checks each cohort marginal against the V77 entire-Case classifier. The source/target minutes references are never exported. A matching BBKT reference is **not** documentary evidence that a QĐKT was signed or issued, nor may it be used to synthesize a missing `inspection_decision` record.
 
 V80 includes positive and negative synthetic tests for source-vs-canonical minutes reference, non-QĐKT cohorts and duplicate owners, without any database mutation, migration or changes to the previously proven 1,220 recorded decisions. An exact-candidate GitHub CI PASS and pinned read-only VM replay are necessary for qualification. PR #755 remains Draft: no merge or deploy without operator authorization.
+
+
+## V81 — V80 VM PASS: 82 missing canonical minutes-reference scalars
+
+The V80 source-pinned read-only VM qualification at `fe553991b827234f1921091301d9896368806934` passed all 1,496 Case with zero PostgreSQL writes and unchanged release. For the 276 cases with no persisted `inspection_decision`, comparing original `db.ktra.B. bản` to compatibility `inspection_outcome.bbkt_reference` yields:
+- `EXACT_TEXT__EXACT_TEXT=23`, `EXACT_TEXT__SOURCE_PRESENT_TARGET_EMPTY=72` (95 source-`Q. định` exact / no decision cases);
+- `EMPTY_BOTH__EXACT_TEXT=129`, `EMPTY_BOTH__SOURCE_PRESENT_TARGET_EMPTY=10`, `EMPTY_BOTH__EMPTY_BOTH=42` (181 `Q. định` empty / no decision cases).
+Consequently **82** of the no-decision cases have a source `B. bản` text but no compatibility minutes reference. This is evidence of a field gap, not evidence that a signed minutes document exists.
+
+V81 isolates those 82 cases through `decision_no_record_missing_minutes_source`. It checks exact source minutes text against the independent `inspection_outcome.minutes_legacy_raw` value and counts actual source-ordered `inspection_minutes_record` children as zero, one, or multiple. Every cohort marginal must match the V80 `SOURCE_PRESENT_TARGET_EMPTY` count independently (72 and 10). All counts come from the already authorized repeatable-read, read-only transaction, in a lateral aggregate bounded by the same Case owner; no Case identifiers, source strings, dates, persons or document bytes leave the audit.
+
+A source-to-raw exact coincidence is only evidence of retained historical text. A source-ordered minutes child proves a persisted record, not that a BBKT was signed, legally valid or associated with an issued QĐKT. Raw/child evidence must never be used to fill a missing `bbkt_reference` or synthesize missing `inspection_decision` without independent historical review. Positive/negative regression tests cover raw exact/different/absent, 0/1/multi children, invalid child cardinality and cross-cohort isolation.
+
+The V80 CI workflow was still running at V81 authoring time; do not call V80 CI PASS without its completed exact-HEAD receipt. V81 must pass its own CI and one source-pinned VM qualification. PR #755 remains Draft; no database mutation, migration, merge or deployment is authorized.

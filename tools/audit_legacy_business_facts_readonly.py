@@ -286,6 +286,8 @@ def audit_fields(source: dict[int, dict], rows: list[dict], segments: list[dict]
     decision_document_provenance_matrix = Counter()
     decision_raw_source_profile = Counter()
     decision_projection_integrity = Counter()
+    decision_projection_difference_dimensions = Counter()
+    decision_raw_source_projection_cross = Counter()
     # Do not treat case_application.dossier_reference as independent evidence:
     # the prospective importer populates it from the same db.ktra Q. định cell.
     alternative_columns = {
@@ -487,6 +489,27 @@ def audit_fields(source: dict[int, dict], rows: list[dict], segments: list[dict]
                     "FULL_REFERENCE_DATE_RAW_MATCH" if projection_ok
                     else "INCOMPLETE_OR_DIFFERENT_PROJECTION_REVIEW"
                 ] += 1
+                # V76: narrow exception to independent projection dimensions,
+                # without Case identifiers, date values or decision strings.
+                reference_equal = (
+                    source_reference is not None and len(refs) == 1
+                    and refs[0] == source_reference
+                )
+                raw_equal = (_present(recorded_raw) and plan_raw == recorded_raw)
+                date_equal = (_date_stamp(recorded_date) is not None
+                              and _date_stamp(plan_date) == _date_stamp(recorded_date))
+                if not projection_ok:
+                    dimension = (
+                        ("REFERENCE_OK" if reference_equal else "REFERENCE_DIFFERENT")
+                        + "__" + ("RAW_OK" if raw_equal else "RAW_DIFFERENT")
+                        + "__" + ("DATE_OK" if date_equal else "DATE_DIFFERENT")
+                    )
+                    decision_projection_difference_dimensions[dimension] += 1
+                decision_raw_source_projection_cross[
+                    raw_cohort + "__" + (
+                        "FULL_PROJECTION" if projection_ok else "PROJECTION_REVIEW"
+                    )
+                ] += 1
             else:
                 decision_raw_source_profile["NON_SINGLE_DECISION_NOT_COMPARED"] += 1
                 decision_projection_integrity["NON_SINGLE_DECISION_NOT_COMPARED"] += 1
@@ -569,6 +592,21 @@ def audit_fields(source: dict[int, dict], rows: list[dict], segments: list[dict]
         raise ValueError("BLOCKED=V75_RAW_SOURCE_SCOPE")
     if sum(decision_projection_integrity.values()) != sum(decision_recorded_source_profile.values()):
         raise ValueError("BLOCKED=V75_PROJECTION_SCOPE")
+    if sum(decision_projection_difference_dimensions.values()) != decision_projection_integrity.get(
+        "INCOMPLETE_OR_DIFFERENT_PROJECTION_REVIEW", 0
+    ):
+        raise ValueError("BLOCKED=V76_PROJECTION_DIFFERENCE_SCOPE")
+    if sum(decision_raw_source_projection_cross.values()) != sum(
+        v for k, v in decision_projection_integrity.items()
+        if k != "NON_SINGLE_DECISION_NOT_COMPARED"
+    ):
+        raise ValueError("BLOCKED=V76_SOURCE_PROJECTION_CROSS_SCOPE")
+    for raw_cohort, total in decision_raw_source_profile.items():
+        if raw_cohort != "NON_SINGLE_DECISION_NOT_COMPARED" and sum(
+            n for k, n in decision_raw_source_projection_cross.items()
+            if k.startswith(raw_cohort + "__")
+        ) != total:
+            raise ValueError("BLOCKED=V76_RAW_CROSS_MARGINAL")
     if sum(v for k, v in decision_plan_reference_profile.items()
            if k.endswith("__EXACT_STRING_ONLY")) != decision_reference_plan_scope.get(
                "REFERENCE_MATCH_ONLY", 0
@@ -610,6 +648,12 @@ def audit_fields(source: dict[int, dict], rows: list[dict], segments: list[dict]
         "decision_document_provenance_matrix": dict(sorted(decision_document_provenance_matrix.items())),
         "decision_raw_source_profile": dict(sorted(decision_raw_source_profile.items())),
         "decision_projection_integrity": dict(sorted(decision_projection_integrity.items())),
+        "decision_projection_difference_dimensions": dict(
+            sorted(decision_projection_difference_dimensions.items())
+        ),
+        "decision_raw_source_projection_cross": dict(
+            sorted(decision_raw_source_projection_cross.items())
+        ),
         "legacy_case_ids_exported": 0,
         "source_values_exported": False,
         "historical_edits_reviewed": False,

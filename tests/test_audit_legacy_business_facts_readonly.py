@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 
 from tools.audit_legacy_business_facts_readonly import (
-    classify_date, classify_text, classify_visits, audit_fields,
+    classify_date, classify_text, classify_visits, classify_legacy_scalar_evidence, audit_fields,
     source_cases, FACT_OWNERS,
 )
 
@@ -324,3 +324,48 @@ def test_v67_partial_child_materialization_keeps_real_count_mismatch():
     assert report["field_classes"]["inspection_visits"] == {
         "VISIT_SEGMENT_COUNT_DIFFERENT": 1
     }
+
+
+@pytest.mark.parametrize("source,start,end,expected", [
+    ("15-17/10/2025", date(2025,10,15), date(2025,10,17), "SINGLE_BOTH_EXACT"),
+    ("15-17/10/2025", date(2025,10,15), None, "SINGLE_START_ONLY_EXACT"),
+    ("15-17/10/2025", None, date(2025,10,17), "SINGLE_END_ONLY_EXACT"),
+    ("15-17/10/2025", date(2025,10,16), None, "SINGLE_START_ONLY_DIFFERENT_REVIEW"),
+    ("15-17/10/2025", None, date(2025,10,16), "SINGLE_END_ONLY_DIFFERENT_REVIEW"),
+    ("15-17/10/2025", date(2025,10,15), date(2025,10,18), "SINGLE_BOTH_DIFFERENT_REVIEW"),
+    ("15-17/10/2025", None, None, "NO_SCALARS"),
+    ("15-17/10/2025; 21/11/2025", date(2025,10,15), None, "MULTI_SOURCE_SCALAR_AMBIGUOUS_REVIEW"),
+    ("15-17/10/2025; 21/11/2025", date(2025,10,15), date(2025,10,17), "MULTI_SOURCE_SCALAR_AMBIGUOUS_REVIEW"),
+    ("15-17/10/2025", "not-a-date", None, "SCALAR_DATE_INVALID_REVIEW"),
+])
+def test_v68_scalar_source_comparison_positive_negative(source, start, end, expected):
+    owner = canonical_row()
+    owner.update(inspection_period_state=None, inspected_on=start, inspected_to_on=end)
+    assert classify_legacy_scalar_evidence(source, owner, []) == expected
+
+
+def test_v68_no_scalar_source_comparison_for_nonknown_source():
+    assert classify_legacy_scalar_evidence("", canonical_row(), []) is None
+
+
+def test_v68_child_segments_are_not_inferred_from_matching_scalar_dates():
+    owner = canonical_row()
+    assert classify_legacy_scalar_evidence(source_row()["inspected_at"], owner, segments_single()) == "CHILD_SEGMENTS_PRESENT"
+    result = audit_fields({1: source_row()}, [owner], [])
+    assert result["field_classes"]["inspection_visits"] == {
+        "VISIT_SEGMENTS_MISSING_WITH_SCALAR_REVIEW": 1
+    }
+    assert result["visit_scalar_source_comparison_counts"] == {"SINGLE_BOTH_EXACT": 1}
+    assert result["database_writes"] == 0
+
+
+def test_v68_multivisit_cohort_still_requires_human_validation():
+    source = source_row()
+    source["inspected_at"] = "15-17/10/2025; 21/11/2025"
+    owner = canonical_row()
+    owner.update(inspection_period_state=None, inspected_on=date(2025,10,15), inspected_to_on=None)
+    report = audit_fields({1: source}, [owner], [])
+    assert report["visit_scalar_source_comparison_counts"] == {
+        "MULTI_SOURCE_SCALAR_AMBIGUOUS_REVIEW": 1
+    }
+    assert report["field_classes"]["inspection_visits"] == {"VISIT_LEGACY_SCALAR_ONLY_REVIEW": 1}

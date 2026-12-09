@@ -1447,3 +1447,39 @@ def test_v85_sentinel_with_canonical_minutes_date_is_review_not_exact():
         "EXACT_TEXT__SOURCE_UNPARSED_TARGET_DATE_REVIEW": 1
     }
     assert result["decision_sentinel_minutes_integrity"] == {}
+
+
+@pytest.mark.parametrize("assessment_alt,grade_alt,expected", [
+    (False, False, "ASSESSMENT_NOT_IN_OUTCOME__GRADE_NOT_IN_FINAL"),
+    (True, False, "ASSESSMENT_IN_OUTCOME__GRADE_NOT_IN_FINAL"),
+    (False, True, "ASSESSMENT_NOT_IN_OUTCOME__GRADE_IN_FINAL"),
+    (True, True, "ASSESSMENT_IN_OUTCOME__GRADE_IN_FINAL"),
+])
+def test_v86_cross_owner_overlap_disjoint_and_independent(assessment_alt, grade_alt, expected):
+    source = source_row()
+    owner = canonical_row()
+    if assessment_alt:
+        # Rehearsal imported Kết quả into the wrong owner; no implicit repair.
+        owner["assessment_result"] = None
+        owner["outcome_result"] = source["assessment_result"]
+    else:
+        owner["assessment_result"] = source["assessment_result"]
+        owner["outcome_result"] = None
+    owner["final_evaluation"] = source["outcome_result"] if grade_alt else None
+    result = audit_fields({1: source}, [owner], segments_single())
+    assert result["cross_owner_joint_evidence_disjoint"] == {expected: 1}
+    assert sum(result["cross_owner_joint_evidence_disjoint"].values()) == 1
+    assert sum(result["assessment_misplacement_outcome_overlap"].values()) == int(assessment_alt)
+    assert sum(result["final_evaluation_alternate_owner_classes"].values()) == int(grade_alt)
+    assert result["database_writes"] == 0
+
+
+def test_v86_missing_or_duplicated_case_does_not_invent_joint_evidence():
+    source = {1: source_row()}
+    missing = audit_fields(source, [], [])
+    duplicate = audit_fields(source, [canonical_row(), deepcopy(canonical_row())], [])
+    for result in (missing, duplicate):
+        assert result["cross_owner_joint_evidence_disjoint"] == {"CASE_OWNER_NOT_UNIQUE": 1}
+        assert result["assessment_misplacement_outcome_overlap"] == {}
+        assert result["final_evaluation_alternate_owner_classes"] == {}
+        assert result["database_writes"] == 0

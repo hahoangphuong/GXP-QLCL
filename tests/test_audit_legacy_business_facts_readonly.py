@@ -1532,3 +1532,41 @@ def test_v87_unresolved_case_does_not_appear_as_review_ready():
     result = audit_fields({1: source_row()}, [], [])
     assert result["owner_target_provenance_disjoint"] == {"CASE_OWNER_NOT_UNIQUE": 1}
     assert result["owner_evidence_by_visit_storage_disjoint"] == {"CASE_OWNER_NOT_UNIQUE": 1}
+
+
+@pytest.mark.parametrize("assessment_events,outcome_events", [
+    (0, 0), (1, 0), (0, 2), (3, 4),
+])
+def test_v88_owner_audit_footprints_are_evidence_only(assessment_events, outcome_events):
+    source = source_row()
+    owner = canonical_row()
+    owner["assessment_result"] = None
+    owner["outcome_result"] = source["assessment_result"]
+    counts = {"aa1": assessment_events, "o1": outcome_events}
+    result = audit_fields({1: source}, [owner], segments_single(), audit_footprints=counts)
+    key = next(iter(result["owner_audit_footprint_disjoint"]))
+    assert key.startswith("ASSESSMENT_IN_OUTCOME__GRADE_NOT_IN_FINAL__")
+    assert ("ASSESSMENT_EVENT_PRESENT" if assessment_events else "ASSESSMENT_NO_EVENT_OBSERVED") in key
+    assert ("OUTCOME_EVENT_PRESENT" if outcome_events else "OUTCOME_NO_EVENT_OBSERVED") in key
+    assert sum(result["owner_audit_footprint_disjoint"].values()) == 1
+    assert result["database_writes"] == 0
+    assert result["historical_writes_authorized"] == 0
+
+
+def test_v88_no_audit_event_is_not_equivalent_to_proof_of_no_edit():
+    out = audit_fields({1: source_row()}, [canonical_row()], segments_single(), audit_footprints={})
+    assert any("NO_EVENT_OBSERVED" in k for k in out["owner_audit_footprint_disjoint"])
+    assert out["historical_edits_reviewed"] is False
+    assert out["historical_writes_authorized"] == 0
+
+
+def test_v88_missing_case_does_not_expose_owner_footprint():
+    result = audit_fields({1: source_row()}, [], [], audit_footprints={"aa1": 2, "o1": 1})
+    assert result["owner_audit_footprint_disjoint"] == {"CASE_OWNER_NOT_UNIQUE": 1}
+
+
+@pytest.mark.parametrize("bad", [-1, None, "1", True])
+def test_v88_invalid_audit_footprint_count_fails_closed(bad):
+    with pytest.raises(ValueError, match="BLOCKED=V88_FOOTPRINT_SHAPE"):
+        audit_fields({1: source_row()}, [canonical_row()], segments_single(),
+                     audit_footprints={"aa1": bad})

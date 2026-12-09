@@ -258,6 +258,30 @@ def _classify_discrepancy_shape(source: str | None, owner: dict, segments: list[
     return kind + "_" + cause
 
 
+def classify_v92_visit_recovery_barrier(source: str | None, owner: dict, segments: list[dict]) -> str:
+    """Read-only triage; never a migration instruction or an inferred date envelope."""
+    parsed = parse_legacy_inspection_periods(source)
+    if parsed.state != InspectionPeriodSourceState.KNOWN:
+        return "SOURCE_NOT_KNOWN"
+    if owner.get("outcome_id") is None:
+        return "OWNER_MISSING_PROTECT"
+    if segments:
+        return "SEGMENTS_ALREADY_PRESENT_PROTECT"
+    if not parsed.segments:
+        raise ValueError("BLOCKED=V92_KNOWN_WITHOUT_SEGMENTS")
+    if len(parsed.segments) > 1:
+        # No scalar may replace an ordered multi-visit source sequence.
+        return "MULTI_VISIT_REVIEW_NO_ENVELOPE"
+    scalar = classify_legacy_scalar_evidence(source, owner, segments)
+    if scalar == "SINGLE_BOTH_EXACT":
+        return "SINGLE_BOTH_SCALARS_EXACT_REVIEW_PROVENANCE"
+    if scalar in {"SINGLE_START_ONLY_EXACT", "SINGLE_END_ONLY_EXACT"}:
+        return "SINGLE_PARTIAL_SCALAR_EXACT_REVIEW_PROVENANCE"
+    if scalar == "NO_SCALARS":
+        return "SINGLE_NO_SCALARS_REVIEW_PROVENANCE"
+    return "SINGLE_SCALAR_DIFFERENT_PROTECT"
+
+
 def source_cases(snapshot: dict) -> dict[int, dict]:
     """Reuse V63 FK proof to scope the 1,496 Case cohort."""
     sheets = snapshot.get("sheets", snapshot)
@@ -342,6 +366,8 @@ def audit_fields(source: dict[int, dict], rows: list[dict], segments: list[dict]
     inspection_event_matrix = Counter()  # business event, not write-audit proof
     case_event_metadata_counts = Counter()  # event counts across unique Case owners
     recovery_barrier_matrix = Counter()  # disjoint human-review queue, NEVER write eligibility
+    v92_visit_barriers = Counter()  # disjoint visit restoration review gates
+    v92_text_visit_joint = Counter()  # cross with V89 owner recovery queue
     decision_reference_plan_scope = Counter()
     decision_plan_reference_profile = Counter()
     decision_recorded_source_profile = Counter()
@@ -390,6 +416,8 @@ def audit_fields(source: dict[int, dict], rows: list[dict], segments: list[dict]
             case_event_metadata_matrix["CASE_OWNER_NOT_UNIQUE"] += 1
             inspection_event_matrix["CASE_OWNER_NOT_UNIQUE"] += 1
             recovery_barrier_matrix["BLOCKED_CASE_OWNER_NOT_UNIQUE"] += 1
+            v92_visit_barriers["CASE_OWNER_NOT_UNIQUE"] += 1
+            v92_text_visit_joint["BLOCKED_CASE_OWNER_NOT_UNIQUE__CASE_OWNER_NOT_UNIQUE"] += 1
             decision_all_case_source_record_profile["CASE_OWNER_NOT_UNIQUE"] += 1
             for field in counts:
                 counts[field]["CASE_OWNER_NOT_UNIQUE"] += 1
@@ -742,6 +770,12 @@ def audit_fields(source: dict[int, dict], rows: list[dict], segments: list[dict]
         else:
             grade_gate = "NO_GRADE_ALTERNATE_SIGNAL"
         recovery_barrier_matrix[assessment_gate + "__" + grade_gate] += 1
+        visit_review = classify_v92_visit_recovery_barrier(
+            row.get("inspected_at"), canonical,
+            child_map[canonical["outcome_id"]] if canonical.get("outcome_id") is not None else [],
+        )
+        v92_visit_barriers[visit_review] += 1
+        v92_text_visit_joint[assessment_gate + "__" + grade_gate + "__" + visit_review] += 1
         # No claim of issued status from the presence of a plan reference.
         if (canonical.get("outcome_id") is not None
                 and _present(row.get("decision_reference"))
@@ -954,6 +988,23 @@ def audit_fields(source: dict[int, dict], rows: list[dict], segments: list[dict]
         raise ValueError("BLOCKED=V91_INSPECTION_EVENT_SCOPE")
     if sum(recovery_barrier_matrix.values()) != len(source):
         raise ValueError("BLOCKED=V89_REVIEW_QUEUE_SCOPE")
+    if sum(v92_visit_barriers.values()) != len(source):
+        raise ValueError("BLOCKED=V92_VISIT_QUEUE_SCOPE")
+    if sum(v92_text_visit_joint.values()) != len(source):
+        raise ValueError("BLOCKED=V92_CROSS_QUEUE_SCOPE")
+    for review_cohort, total in recovery_barrier_matrix.items():
+        if sum(n for k, n in v92_text_visit_joint.items()
+               if k.startswith(review_cohort + "__")) != total:
+            raise ValueError("BLOCKED=V92_TEXT_MARGINAL")
+    for visit_cohort, total in v92_visit_barriers.items():
+        if sum(n for k, n in v92_text_visit_joint.items()
+               if k.endswith("__" + visit_cohort)) != total:
+            raise ValueError("BLOCKED=V92_VISIT_MARGINAL")
+    if sum(n for k, n in v92_visit_barriers.items()
+           if k not in {"CASE_OWNER_NOT_UNIQUE", "SOURCE_NOT_KNOWN"}) != visit_state_source.get(
+               InspectionPeriodSourceState.KNOWN.value, 0
+           ):
+        raise ValueError("BLOCKED=V92_KNOWN_SOURCE_MARGINAL")
     for cohort, total in cross_owner_joint_evidence.items():
         if sum(n for name, n in owner_target_provenance.items()
                if name == cohort or name.startswith(cohort + "__")) != total:
@@ -1126,6 +1177,10 @@ def audit_fields(source: dict[int, dict], rows: list[dict], segments: list[dict]
         "workbook_import_marker_events": workbook_marker_count,
         "workbook_marker_proves_field_level_provenance": False,
         "historical_recovery_review_barriers_disjoint": dict(sorted(recovery_barrier_matrix.items())),
+        "v92_visit_recovery_barriers_disjoint": dict(sorted(v92_visit_barriers.items())),
+        "v92_text_visit_review_cross_disjoint": dict(sorted(v92_text_visit_joint.items())),
+        "v92_source_version_equivalence_proven": False,
+        "v92_review_queue_is_write_authorization": False,
         "historical_auto_recovery_eligible": 0,
         "historical_recovery_gate": "CLOSED_FIELD_LEVEL_PROVENANCE_AND_SOURCE_VERSION_UNPROVEN",
         "decision_reference_plan_scope": dict(sorted(decision_reference_plan_scope.items())),

@@ -12,6 +12,7 @@ from collections import Counter, defaultdict
 from datetime import date, datetime
 import hashlib
 import json
+import re
 from pathlib import Path
 from typing import Any
 
@@ -66,6 +67,22 @@ def _date_stamp(v: Any) -> str | None:
         except ValueError:
             return None
     return None
+
+
+def classify_unparsed_minutes_shape(raw: Any) -> str:
+    """Syntax-only triage, never interpret a historical B. bản as a date."""
+    if type(raw) is not str or not raw.strip():
+        raise ValueError("BLOCKED=V84_UNPARSED_SOURCE_SHAPE")
+    token = raw.strip()
+    if token in {"-", "???", "\\"}:
+        return "SENTINEL"
+    if re.search(r"\\d{1,4}[/.-]\\d{1,2}[/.-]\\d{1,4}", token):
+        return "DATE_LIKE_SYNTAX_UNRESOLVED"
+    if any(char.isdigit() for char in token):
+        return "OTHER_DIGIT_BEARING_TEXT"
+    if any(char.isalpha() for char in token):
+        return "ALPHABETIC_TEXT"
+    return "OTHER_SYMBOLIC_TEXT"
 
 
 def classify_date(source: str | None, canonical: Any) -> str:
@@ -295,6 +312,7 @@ def audit_fields(source: dict[int, dict], rows: list[dict], segments: list[dict]
     decision_no_record_missing_minutes_source = Counter()
     decision_missing_minutes_child_integrity = Counter()
     decision_no_record_full_minutes_integrity = Counter()
+    decision_unparsed_minutes_source_shapes = Counter()
     minute_child_map: dict[Any, list[dict]] = defaultdict(list)
     if minutes_children is not None:
         for minute_child in minutes_children:
@@ -458,6 +476,11 @@ def audit_fields(source: dict[int, dict], rows: list[dict], segments: list[dict]
                 decision_no_record_full_minutes_integrity[
                     owner_ref + "__" + minute_status
                 ] += 1
+                if minute_status == "SOURCE_UNPARSED_RAW_PRESERVED":
+                    shape = classify_unparsed_minutes_shape(row.get("bbkt_reference"))
+                    decision_unparsed_minutes_source_shapes[
+                        owner_ref + "__" + shape
+                    ] += 1
             decision_no_record_visit_assessment_matrix[
                 owner_ref + "__" + visit_cohort + "__"
                 + ("ASSESSMENT_ALTERNATE_OWNER" if assessment_candidate
@@ -741,6 +764,13 @@ def audit_fields(source: dict[int, dict], rows: list[dict], segments: list[dict]
             if key.startswith(cohort + "__")
         ) != decision_all_case_source_record_profile.get(cohort + "__NONE", 0):
             raise ValueError("BLOCKED=V83_FULL_MINUTES_COHORT")
+        if minutes_children is not None and sum(
+            value for key, value in decision_unparsed_minutes_source_shapes.items()
+            if key.startswith(cohort + "__")
+        ) != decision_no_record_full_minutes_integrity.get(
+            cohort + "__SOURCE_UNPARSED_RAW_PRESERVED", 0
+        ):
+            raise ValueError("BLOCKED=V84_UNPARSED_MINUTES_SCOPE")
         expected_missing_minutes = decision_no_record_minutes_evidence.get(
             cohort + "__SOURCE_PRESENT_TARGET_EMPTY", 0
         )
@@ -844,6 +874,9 @@ def audit_fields(source: dict[int, dict], rows: list[dict], segments: list[dict]
         ),
         "decision_no_record_full_minutes_integrity": dict(
             sorted(decision_no_record_full_minutes_integrity.items())
+        ),
+        "decision_unparsed_minutes_source_shapes": dict(
+            sorted(decision_unparsed_minutes_source_shapes.items())
         ),
         "legacy_case_ids_exported": 0,
         "source_values_exported": False,

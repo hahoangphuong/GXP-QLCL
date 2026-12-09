@@ -81,6 +81,23 @@ jobs:
           print("V118_DRAFT_DENY_ALL_CONTRACT=PASS")
           PY
 
+      - name: Validate V130 complete four-role alias matrix (286 no-skip cases)
+        run: |
+          set -euo pipefail
+          python -m pytest -q -p no:cacheprovider \
+            tests/test_legacy_reconciliation_v130_complete_role_collision_matrix.py \
+            | tee "${RUNNER_TEMP}/v130-four-role-alias-matrix.log"
+          python - <<'PY'
+          from pathlib import Path
+          import os,re
+          raw=(Path(os.environ["RUNNER_TEMP"])/"v130-four-role-alias-matrix.log").read_text()
+          assert re.search(r"(?m)^286 passed in [0-9.]+s\s*$",raw),(
+              "V130 requires all 286 complete four-role alias checks, no skips"
+          )
+          assert not re.search(r"(?mi)^\d+ (skipped|failed|deselected|error)s?\b",raw)
+          print("V130_COMPLETE_FOUR_ROLE_ALIAS_MATRIX=PASS")
+          PY
+
       - name: Validate V129 four-role untrusted separation boundary (86 no-skip cases)
         run: |
           set -euo pipefail

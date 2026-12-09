@@ -7,7 +7,9 @@ No API endpoint invokes this function and no role/permission is provisioned.
 """
 from __future__ import annotations
 
-from sqlalchemy import select
+import os
+
+from sqlalchemy import select, text
 from sqlalchemy.orm import Session
 
 from backend.app.auth import AuthenticatedUser
@@ -52,10 +54,24 @@ def inspect_locked_review_candidate(
         raise PermissionError("BLOCKED=V122_UNVERIFIED_CONTEXT")
     if session.get_bind().dialect.name != "postgresql":
         raise ValueError("BLOCKED=V122_POSTGRES_REQUIRED")
+    # This is a draft test-only locking probe. Do NOT run SELECT FOR UPDATE
+    # against a rehearsal or live database, even if a caller imports this
+    # module and supplies a syntactically plausible AuthenticatedUser.
+    # Exact CI opt-in plus checked PostgreSQL database identity are mandatory.
+    if (
+        os.environ.get("GITHUB_ACTIONS") != "true"
+        or os.environ.get("GXP_V122_DISPOSABLE_POSTGRES") != "1"
+    ):
+        raise PermissionError("BLOCKED=V126_DISPOSABLE_CI_ONLY")
     # Require a real externally owned transaction, rather than silently
     # auto-starting one that callers might close before using the assessment.
     if not session.in_transaction():
         raise ValueError("BLOCKED=V122_CALLER_TRANSACTION_REQUIRED")
+
+    # current_database() is evaluated inside the already-owned transaction;
+    # assert against the actual server, not a supplied SQLAlchemy URL string.
+    if session.execute(text("SELECT current_database()")).scalar_one() != "gxp_qlcl_test":
+        raise PermissionError("BLOCKED=V126_NOT_DISPOSABLE_DATABASE")
 
     subject = candidate.subject.strip()
     email = candidate.email.strip().lower()

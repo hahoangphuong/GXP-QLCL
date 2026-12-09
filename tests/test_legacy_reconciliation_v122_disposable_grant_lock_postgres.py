@@ -1,0 +1,205 @@
+"""V122 isolated PostgreSQL lock/DB grant assessment (CI-service-only).
+
+All writes are synthetic setup/revocation in an isolated random schema of the
+disposable Actions service DB. The assessment service itself executes SELECT
+only. No real ledger / StorageBinding tables, OIDC or VM database.
+"""
+from __future__ import annotations
+
+import os
+from uuid import uuid4
+
+import pytest
+import sqlalchemy as sa
+from sqlalchemy.engine import make_url
+from sqlalchemy.orm import Session
+
+from backend.app.auth import AuthenticatedUser
+from backend.app.db.base import Base
+from backend.app.db.models.phase1 import (
+    AppUser, AppUserRole, RbacPermission, RbacRole, RbacRolePermission,
+)
+from backend.app.services.legacy_reconciliation_review_lock_v122_offline import (
+    SCHEMA, REVIEW_PERMISSION, SUPERVISOR_PERMISSION,
+    inspect_locked_review_candidate,
+)
+from tools.legacy_reconciliation_intake_v118_offline import (
+    DraftIntakeCommand, SNAPSHOT_SHA, REVIEW_ROUTE_CODES,
+)
+
+DB_NAME="gxp_qlcl_test"
+SUBJECT="google-verified-claim-synthetic-v122"
+EMAIL="readonly-actor@example.invalid"
+
+
+def _url():
+    if os.environ.get("GXP_V122_DISPOSABLE_POSTGRES") != "1":
+        pytest.skip("V122 requires exact disposable GitHub Actions PostgreSQL")
+    assert os.environ.get("GITHUB_ACTIONS") == "true"
+    url=make_url(os.environ["DATABASE_URL"])
+    assert url.get_backend_name() == "postgresql"
+    assert (url.host,url.port,url.database,url.username,url.password)==(
+        "127.0.0.1",5432,DB_NAME,"postgres","postgres")
+    return url
+
+
+def _command():
+    return DraftIntakeCommand(
+        case_id="11111111-1111-4111-8111-111111111111",
+        site_id="22222222-2222-4222-8222-222222222222",
+        source_snapshot_sha256=SNAPSHOT_SHA,
+        evidence_route=REVIEW_ROUTE_CODES[0],
+        actor_claim="33333333-3333-4333-8333-333333333333",
+        idempotency_key="v122-synthetic-intake",
+    )
+
+
+def _identity(*, mode="google_oidc",subject=SUBJECT,email=EMAIL):
+    return AuthenticatedUser(
+        username="caller-claim-not-verification",
+        auth_mode=mode,subject=subject,email=email,
+        role_codes=("admin",),permissions=frozenset((
+            REVIEW_PERMISSION,SUPERVISOR_PERMISSION)),
+    )
+
+
+@pytest.fixture(scope="module")
+def pg():
+    url=_url()
+    schema="v122_"+uuid4().hex[:16]
+    admin=sa.create_engine(url,isolation_level="AUTOCOMMIT",future=True)
+    scoped=None
+    created=False
+    ids={name:str(uuid4()) for name in (
+        "user","role","grant","permission","other_permission"
+    )}
+    try:
+        with admin.connect() as conn:
+            assert conn.scalar(sa.text("SELECT current_database()"))==DB_NAME
+            conn.exec_driver_sql('CREATE SCHEMA "'+schema+'"')
+            created=True
+        scoped=sa.create_engine(url,future=True,connect_args={
+            "options":"-csearch_path="+schema},pool_size=3,max_overflow=1)
+        tables=[
+            AppUser.__table__,RbacRole.__table__,AppUserRole.__table__,
+            RbacPermission.__table__,RbacRolePermission.__table__,
+        ]
+        with scoped.begin() as conn:
+            assert conn.scalar(sa.text("SELECT current_schema()"))==schema
+            Base.metadata.create_all(bind=conn,tables=tables)
+            conn.execute(sa.text("""
+                INSERT INTO app_user (id,username,external_subject,external_email,is_active)
+                VALUES (:id,'v122-demo-user',:subject,:email,true)
+            """),{"id":ids["user"],"subject":SUBJECT,"email":EMAIL})
+            conn.execute(sa.text(
+                "INSERT INTO rbac_role (id,role_code) VALUES (:id,'v122-demo-role')"
+            ),{"id":ids["role"]})
+            conn.execute(sa.text("""
+                INSERT INTO app_user_role (id,app_user_id,rbac_role_id)
+                VALUES (:id,:user,:role)
+            """),{"id":str(uuid4()),"user":ids["user"],"role":ids["role"]})
+            for key,name in (("permission",REVIEW_PERMISSION),
+                             ("other_permission","v122.unrelated")):
+                conn.execute(sa.text("""
+                    INSERT INTO rbac_permission (id,permission_code)
+                    VALUES (:id,:name)
+                """),{"id":ids[key],"name":name})
+            conn.execute(sa.text("""
+                INSERT INTO rbac_role_permission (id,rbac_role_id,rbac_permission_id)
+                VALUES (:id,:role,:permission)
+            """),{"id":ids["grant"],"role":ids["role"],
+                   "permission":ids["permission"]})
+        yield scoped,ids,schema
+    finally:
+        if scoped is not None:
+            scoped.dispose()
+        if created:
+            with admin.connect() as conn:
+                conn.exec_driver_sql('DROP SCHEMA "'+schema+'" CASCADE')
+        admin.dispose()
+
+
+def test_v122_pg_grant_lock_blocks_concurrent_revocation_and_refreshes(pg):
+    engine,ids,schema=pg
+    # Keep the assessment's caller-owned transaction open: a concurrent
+    # role-permission update must not cross it.
+    with Session(engine) as inspector:
+        with inspector.begin():
+            output=inspect_locked_review_candidate(
+                inspector,candidate=_identity(),command=_command()
+            )
+            assert output["schema"]==SCHEMA
+            assert output["explicit_review_grant_observed"] is True
+            assert output["explicit_supervisor_grant_observed"] is False
+            assert output["allow_write"] is False
+            assert output["trusted_request_dependency_verified"] is False
+            assert output["authorized_ledger_writes"]==0
+            assert output["authorized_storage_binding_writes"]==0
+            assert SUBJECT not in str(output) and EMAIL not in str(output)
+            with engine.connect() as competitor:
+                tx=competitor.begin()
+                try:
+                    competitor.exec_driver_sql("SET LOCAL lock_timeout = '200ms'")
+                    with pytest.raises(sa.exc.DBAPIError) as exc:
+                        competitor.execute(sa.text("""
+                            UPDATE rbac_role_permission SET rbac_permission_id=:other
+                            WHERE id=:grant
+                        """),{"other":ids["other_permission"],"grant":ids["grant"]})
+                    assert getattr(exc.value.orig,"sqlstate",None)=="55P03"
+                finally:
+                    tx.rollback()
+            assert inspector.execute(sa.text(
+                "SELECT count(*) FROM rbac_role_permission WHERE id=:id"
+            ),{"id":ids["grant"]}).scalar_one()==1
+    # After first transaction closes, revocation succeeds, and new assessment
+    # must observe the freshly committed denial rather than cached authority.
+    with engine.begin() as conn:
+        result=conn.execute(sa.text("""
+            UPDATE rbac_role_permission SET rbac_permission_id=:other
+            WHERE id=:grant
+        """),{"other":ids["other_permission"],"grant":ids["grant"]})
+        assert result.rowcount==1
+    with Session(engine) as reader:
+        with reader.begin():
+            again=inspect_locked_review_candidate(
+                reader,candidate=_identity(),command=_command()
+            )
+            assert again["explicit_review_grant_observed"] is False
+            assert again["allow_write"] is False
+
+
+def test_v122_pg_stale_or_spoofed_identity_cannot_produce_write(pg):
+    engine,ids,_schema=pg
+    for actor in (
+        _identity(mode="header_stub"),
+        _identity(mode="google_iap_jwt"),
+        _identity(subject="attacker-subject"),
+        _identity(email="mismatched@example.invalid"),
+    ):
+        with Session(engine) as session:
+            with session.begin():
+                with pytest.raises(PermissionError,match="BLOCKED=V122_"):
+                    inspect_locked_review_candidate(
+                        session,candidate=actor,command=_command()
+                    )
+
+
+def test_v122_pg_requires_existing_clean_caller_transaction(pg):
+    engine,ids,_schema=pg
+    with Session(engine) as session:
+        with pytest.raises(ValueError,match="BLOCKED=V122_CALLER_TRANSACTION_REQUIRED"):
+            inspect_locked_review_candidate(
+                session,candidate=_identity(),command=_command()
+            )
+    with Session(engine) as session:
+        with session.begin():
+            session.add(AppUser(
+                username="pending-no-flush",external_subject="pending",
+                external_email="pending@example.invalid",is_active=True,
+            ))
+            with pytest.raises(ValueError,match="BLOCKED=V122_SESSION_HAS_PENDING_MUTATIONS"):
+                inspect_locked_review_candidate(
+                    session,candidate=_identity(),command=_command()
+                )
+            assert session.new
+            session.rollback()

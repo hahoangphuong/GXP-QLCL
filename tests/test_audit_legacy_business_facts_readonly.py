@@ -583,10 +583,24 @@ def test_v72_canonical_decision_exact_does_not_enter_missing_owner_profile():
     assert report["decision_reference_plan_scope"] == {}
 
 
-def test_v72_non_string_plan_ref_cannot_be_trimmed_into_a_match():
+def test_v72_non_string_plan_reference_fails_closed():
     row = canonical_row()
     row.update(decision_reference=None, plan_decision_references=[123])
+    with pytest.raises(ValueError, match="BLOCKED=V72_PLAN_REFERENCE_TYPE"):
+        audit_fields({1: source_row()}, [row], segments_single())
+
+
+@pytest.mark.parametrize("refs", [
+    [""], ["  "], ["", "  "],
+])
+def test_v72_blank_plan_reference_does_not_count_as_issued_or_nonempty(refs):
+    row = canonical_row()
+    row.update(decision_reference=None, plan_decision_references=refs)
     report = audit_fields({1: source_row()}, [row], segments_single())
-    assert report["decision_plan_reference_profile"] == {
-        "ONE__NO_REFERENCE_MATCH_REVIEW": 1
+    assert report["decision_reference_plan_scope"] == {
+        "NO_NONEMPTY_PLAN_REFERENCE": 1
     }
+    assert report["decision_plan_reference_profile"] == {
+        "ZERO__NO_REFERENCE_MATCH_REVIEW": 1
+    }
+    assert report["historical_writes_authorized"] == 0

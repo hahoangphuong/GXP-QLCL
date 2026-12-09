@@ -160,3 +160,33 @@ def test_full_multivisit_case_with_ordered_children():
     assert summary["classifications"]["inspection_period:MULTIVISIT_SCALARS_EMPTY"]==1
     assert summary["classifications"]["inspection_children:ORDERED_CHILDREN_EXACT"]==1
     assert detail[1454]["visit_parity_confirmed"] is True
+
+@pytest.mark.parametrize("raw,wanted",[
+    ("2025-09-03",("2025-09-03",False)),
+    (None,(None,False)),
+    ("-",(None,False)),
+    ("12-01-2018\\n22-01-2018",(None,True)),
+    ("13/01/216",(None,True)),
+    (45903,(None,True)),
+])
+def test_v145_strict_source_date(raw,wanted):
+    from tools.audit_db_ktra_source_owner_v143 import source_calendar_date
+    assert source_calendar_date(raw)==wanted
+
+@pytest.mark.parametrize("raw,actual,expected",[
+    ("2025-09-03",date(2025,9,3),"EXACT"),
+    ("12-01-2018\\n22-01-2018",None,"SOURCE_DATE_UNRESOLVED_REVIEW"),
+    ("13/01/216",None,"SOURCE_DATE_UNRESOLVED_REVIEW"),
+    ("-",date(2025,9,3),"SOURCE_EMPTY_CANONICAL_PRESENT_REVIEW"),
+])
+def test_v145_date_comparison_does_not_guess(raw,actual,expected):
+    from tools.audit_db_ktra_source_owner_v143 import calendar_date_category
+    assert calendar_date_category(raw,actual)==expected
+
+def test_v145_ambiguous_date_in_source_owner_remains_review():
+    source=_source()
+    source[1454]["submitted_on"]="12-01-2018\\n22-01-2018"
+    summary,details=compare_source_owner(source,[_owner()])
+    assert summary["classifications"]["submitted_on:SOURCE_DATE_UNRESOLVED_REVIEW"]==1
+    assert summary["source_date_unresolved"]=={"submitted_on":1}
+    assert details[1454]["comparisons"]["submitted_on"]=="SOURCE_DATE_UNRESOLVED_REVIEW"

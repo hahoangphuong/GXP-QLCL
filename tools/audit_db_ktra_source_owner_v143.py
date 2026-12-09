@@ -46,6 +46,38 @@ def stamp(value):
     text_value = str(value).strip()
     return None if text_value in ("", "-", "???", "\\") else text_value
 
+def source_calendar_date(value):
+    """Only unambiguous, explicit dates are comparable to canonical DATE.
+
+    A repeated VBA date in one cell, unresolved abbreviation or Excel serial
+    in a textual column is not permission to choose one date.
+    """
+    if value is None:
+        return None, False
+    if not isinstance(value,str):
+        return None, True
+    candidate=value.strip()
+    if candidate in ("","-","???","\\"):
+        return None, False
+    try:
+        parsed=date.fromisoformat(candidate)
+    except ValueError:
+        return None, True
+    return parsed.isoformat(), False
+
+
+def calendar_date_category(source_value, actual_value):
+    expected, unresolved=source_calendar_date(source_value)
+    if unresolved:
+        return "SOURCE_DATE_UNRESOLVED_REVIEW"
+    observed=stamp(actual_value)
+    if expected is None:
+        return "EMPTY_BOTH" if observed is None else "SOURCE_EMPTY_CANONICAL_PRESENT_REVIEW"
+    if observed is None:
+        return "SOURCE_PRESENT_CANONICAL_MISSING"
+    return "EXACT" if expected==observed else "DIFFERENT_REVIEW"
+
+
 def category(source_value, actual_value):
     expected, observed = stamp(source_value), stamp(actual_value)
     if expected is None:
@@ -130,6 +162,12 @@ def compare_source_owner(source_records, db_rows, *, segment_rows=None):
                     and len(ordinals)==len(set(ordinals)),
                     "CHILD_ORDER_INVALID")
     counts=Counter()
+    source_date_quality=Counter()
+    for record in source_records:
+        for field in ("submitted_on","assessed_on"):
+            _,unresolved=source_calendar_date(record.get(field))
+            if unresolved:
+                source_date_quality[field]+=1
     details=[]
     for ident, expected in sorted(source.items()):
         observed=canonical.get(ident)
@@ -157,7 +195,9 @@ def compare_source_owner(source_records, db_rows, *, segment_rows=None):
             if observed.get(owner+"_id") is None:
                 classification="OWNER_MISSING"
             else:
-                classification=category(expected.get(field),observed.get(field))
+                classification=(calendar_date_category(expected.get(field),observed.get(field))
+                                if field in {"submitted_on","assessed_on"}
+                                else category(expected.get(field),observed.get(field)))
             counts[field+":"+classification]+=1
             row_detail["comparisons"][field]=classification
         if observed.get("inspection_outcome_id") is None:
@@ -188,6 +228,7 @@ def compare_source_owner(source_records, db_rows, *, segment_rows=None):
              "canonical_cases":len(canonical),
              "persisted_segments_read":None if segment_rows is None else len(segment_rows),
              "classifications":dict(sorted(counts.items())),
+             "source_date_unresolved":dict(sorted(source_date_quality.items())),
              "historical_writes_authorized":0,
              "database_mutated":False,
              "source_at_original_import_proven":False,

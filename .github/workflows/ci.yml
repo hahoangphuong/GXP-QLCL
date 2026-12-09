@@ -86,7 +86,7 @@ jobs:
           set -euo pipefail
           python -m pytest -q -p no:cacheprovider tests/test_export_legacy_snapshot.py
 
-      - name: Validate V144 source-owner and ordered visits (30 no-skip cases)
+      - name: Validate V145 source-owner date and ordered visits (41 no-skip cases)
         run: |
           set -euo pipefail
           python -m pytest -q -p no:cacheprovider tests/test_audit_db_ktra_source_owner_v143.py

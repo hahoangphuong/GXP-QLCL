@@ -88,7 +88,7 @@ def inspect_locked_review_candidate(
             ).with_for_update(of=AppUserRole)
         ).all()
         if not memberships:
-            return _result(parsed["command_kind"], False, False, False)
+            return _result(parsed["command_kind"], False, False, False, 0)
 
         # Exact explicit grant tuples only; no request-side role/permission
         # strings, hardcoded admin defaults, or inherited role aliases.
@@ -123,10 +123,11 @@ def inspect_locked_review_candidate(
         bool(memberships),
         REVIEW_PERMISSION in grant_names,
         SUPERVISOR_PERMISSION in grant_names,
+        len(grant_rows),
     )
 
 
-def _result(kind: str, assigned_role: bool, review: bool, supervisor: bool) -> dict:
+def _result(kind: str, assigned_role: bool, review: bool, supervisor: bool, locked_grants: int) -> dict:
     return {
         "schema": SCHEMA,
         "command_kind": kind,
@@ -135,7 +136,9 @@ def _result(kind: str, assigned_role: bool, review: bool, supervisor: bool) -> d
         "explicit_review_grant_observed": review,
         "explicit_supervisor_grant_observed": supervisor,
         "actor_row_locked_in_caller_transaction": True,
-        "permission_rows_locked_in_caller_transaction": True,
+        "role_membership_rows_locked_in_caller_transaction": assigned_role,
+        "permission_rows_locked_in_caller_transaction": locked_grants > 0,
+        "explicit_grant_rows_observed": locked_grants,
         "jwt_signature_verified_by_this_service": False,
         "trusted_request_dependency_verified": False,
         "independent_approval_verified": False,

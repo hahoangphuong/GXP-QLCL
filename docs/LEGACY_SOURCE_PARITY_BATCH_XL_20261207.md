@@ -1601,3 +1601,45 @@ parity regression checks every reported parsed date. Newline-separated
 multiple dates remain unresolved under the current owner grammar; this
 change deliberately does not broaden production imports under cover of
 an audit-only source investigation.
+
+
+## V61–V63 — Provenance of source minutes and missing canonical Cases (read-only)
+
+Operator V61B qualification on `gxp-web-prod` verified the frozen snapshot SHA
+`b3bde05963e4e4d14d5b244e7c62b0f810f1cbbe206750574def6a366bdf7296`
+and rehearsal database/revision fences. Of 1,543 `db.ktra` rows,
+1,533 had a source ID; 1,496 of those had canonical Case/Outcome data:
+1,156 parsed-source cases with preserved child sequences, 105 with
+source/canonical minutes empty, and 235 with unparsed raw strings preserved.
+1,162 child minutes records were compared. There were 37 source IDs without
+a canonical Case. Database writes: 0; historical writes authorized: 0.
+This does **not** authenticate signed inspection minutes or finalize human review.
+
+V62 now distinguishes missing sentinels from genuinely unparsed text. Frozen
+source counts by ID-bearing record: 1,150 single-date, 6 multi-date, 142 empty,
+232 missing sentinels (`-`), 3 unresolved text cells. Those 235 former
+`UNPARSED` entries must not be advertised as 235 broken date parsers.
+
+V63 independently compares `db.ktra.ID CƠ SỞ` to `db.cso.ID` in the
+frozen snapshot. Exactly 1,496 ID-bearing inspection rows have a site FK
+present in the V1 site table; all remaining 37 have a **blank** source site FK.
+No source ID-bearing row has a nonempty FK absent from V1 `db.cso`.
+The additional `ID CƠ SỞ 2`, dossier code, inspection type, visit date and
+minutes fields are also blank in all 37. Twenty-seven have no other
+non-metadata, non-ID populated fields; ten retain limited legacy tracking
+fields (`Idx CC`, `Idx CC cũ`, `Hạn CC cũ` or `Kiểm tra chậm`).
+No site linkage can be manufactured from that evidence.
+
+This is consistent with the importer owner
+`backend/app/domain/phase2_import.py`: an unresolved `site_id` is recorded
+as `missing_site_fk` and the `db.ktra` row is skipped. The V63 cohort report
+adds `source_site_fk_classes` and
+`canonical_missing_by_source_site_fk`, but does not rewrite immutable
+V34–V58 receipts. The equivalence of these sets is a source/target
+comparison, **not** an assertion about which historical importer executable
+created the current database. Unmapped source stubs are not permission to
+create Cases, backfill site IDs or apply the frozen snapshot.
+
+Release invariants remain: no database writes, no historical repairs,
+no migration authority, no auto-generated human reviews, and no merger
+or deployment of Draft PR #755.

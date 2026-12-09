@@ -281,6 +281,7 @@ def audit_fields(source: dict[int, dict], rows: list[dict], segments: list[dict]
     visit_assessment_provenance = Counter()
     final_evaluation_overlap = Counter()
     decision_reference_plan_scope = Counter()
+    decision_plan_reference_profile = Counter()
     # Do not treat case_application.dossier_reference as independent evidence:
     # the prospective importer populates it from the same db.ktra Q. định cell.
     alternative_columns = {
@@ -375,12 +376,28 @@ def audit_fields(source: dict[int, dict], rows: list[dict], segments: list[dict]
                 refs = []
             if not isinstance(refs, (list, tuple)):
                 raise ValueError("BLOCKED=V71_PLAN_REFERENCE_SHAPE")
-            if row.get("decision_reference") in refs:
+            reference = row.get("decision_reference")
+            exact = reference in refs
+            if exact:
                 decision_reference_plan_scope["REFERENCE_MATCH_ONLY"] += 1
             elif refs:
                 decision_reference_plan_scope["OTHER_PLAN_REFERENCES_ONLY"] += 1
             else:
                 decision_reference_plan_scope["NO_NONEMPTY_PLAN_REFERENCE"] += 1
+            # The raw legal references remain undisclosed and unmodified.
+            # Trimmed-string coincidence is merely a review signal, not an
+            # acceptance rule or proof that the plans were issued.
+            if exact:
+                comparison = "EXACT_STRING_ONLY"
+            elif any(isinstance(item, str) and item.strip() == str(reference).strip()
+                     for item in refs):
+                comparison = "TRIM_ONLY_REVIEW"
+            else:
+                comparison = "NO_REFERENCE_MATCH_REVIEW"
+            number = len(refs)
+            band = ("ZERO" if number == 0 else "ONE" if number == 1
+                    else "TWO" if number == 2 else "THREE_OR_MORE")
+            decision_plan_reference_profile[band + "__" + comparison] += 1
         for field, counter in counts.items():
             owner_key = ROW_OWNER[field]
             if canonical.get(owner_key) is None:
@@ -444,6 +461,15 @@ def audit_fields(source: dict[int, dict], rows: list[dict], segments: list[dict]
         "decision_reference"
     ].get("SOURCE_PRESENT_TARGET_EMPTY", 0):
         raise ValueError("BLOCKED=V71_PLAN_REFERENCE_SCOPE")
+    if sum(decision_plan_reference_profile.values()) != sum(
+        decision_reference_plan_scope.values()
+    ):
+        raise ValueError("BLOCKED=V72_PLAN_REFERENCE_PROFILE_SCOPE")
+    if sum(v for k, v in decision_plan_reference_profile.items()
+           if k.endswith("__EXACT_STRING_ONLY")) != decision_reference_plan_scope.get(
+               "REFERENCE_MATCH_ONLY", 0
+           ):
+        raise ValueError("BLOCKED=V72_PLAN_REFERENCE_EXACT_SCOPE")
     return {
         "status": "V64_BUSINESS_FACT_PARITY_READ_ONLY",
         "snapshot_case_scope": len(source),
@@ -475,6 +501,7 @@ def audit_fields(source: dict[int, dict], rows: list[dict], segments: list[dict]
         "visit_assessment_provenance_matrix": dict(sorted(visit_assessment_provenance.items())),
         "final_evaluation_alternate_owner_classes": dict(sorted(final_evaluation_overlap.items())),
         "decision_reference_plan_scope": dict(sorted(decision_reference_plan_scope.items())),
+        "decision_plan_reference_profile": dict(sorted(decision_plan_reference_profile.items())),
         "legacy_case_ids_exported": 0,
         "source_values_exported": False,
         "historical_edits_reviewed": False,

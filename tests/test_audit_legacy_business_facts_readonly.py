@@ -413,3 +413,32 @@ def test_v69_mismatch_bands_sum_matches_different_only():
     owner["inspected_on"] = date(2025,10,15)
     matching = audit_fields({1: source}, [owner], [])
     assert matching["visit_start_discrepancy_bands"] == {}
+
+
+@pytest.mark.parametrize("source_outcome,expected_class", [
+    ("A", "TEXT_DIFFERENT_REVIEW"),
+    ("Đạt", "EXACT_TEXT"),
+    ("", "SOURCE_EMPTY_TARGET_PRESENT_REVIEW"),
+])
+def test_v70_assessment_wrong_owner_cohort_cross_tab_without_auto_accept(
+    source_outcome, expected_class
+):
+    source = source_row()
+    source["outcome_result"] = source_outcome
+    canonical = canonical_row()
+    canonical.update(assessment_result=None, outcome_result="Đạt")
+    result = audit_fields({1: source}, [canonical], segments_single())
+    assert result["assessment_misplacement_outcome_overlap"] == {expected_class: 1}
+    assert result["field_classes"]["assessment_result"] == {
+        "SOURCE_PRESENT_TARGET_EMPTY": 1
+    }
+    assert result["source_equals_alternate_canonical_owner"]["assessment_result"] == {
+        "outcome_result": 1
+    }
+    assert result["database_writes"] == 0
+    assert result["historical_writes_authorized"] == 0
+
+
+def test_v70_no_misplacement_overlap_when_correct_owner_populated():
+    result = audit_fields({1: source_row()}, [canonical_row()], segments_single())
+    assert result["assessment_misplacement_outcome_overlap"] == {}

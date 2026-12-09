@@ -136,6 +136,7 @@ def test_v64_owner_cardinality_and_orphan_segment_fences():
     rows = [canonical_row(), deepcopy(canonical_row())]
     result = audit_fields(src, rows, [])
     assert result["source_owner_cardinality"] == {"CANONICAL_CASE_DUPLICATE": 1}
+    assert result["visit_assessment_provenance_matrix"] == {"CASE_OWNER_NOT_UNIQUE": 1}
     for count in result["field_classes"].values():
         assert count == {"CASE_OWNER_NOT_UNIQUE": 1}
     with pytest.raises(ValueError, match="V64_ORPHAN_SEGMENT"):
@@ -267,11 +268,11 @@ def test_v66_multiple_plan_decisions_do_not_create_owner_duplicate_or_auto_match
     assert negative["source_equals_alternate_canonical_owner"]["decision_reference"] == {}
 
 
-def test_v66_plan_decision_reference_string_does_not_fake_membership():
+def test_v66_plan_decision_reference_string_fails_closed_not_fake_membership():
     owner = canonical_row()
     owner.update(decision_reference=None, plan_decision_references="QĐ-001")
-    report = audit_fields({1: source_row()}, [owner], segments_single())
-    assert report["source_equals_alternate_canonical_owner"]["decision_reference"] == {}
+    with pytest.raises(ValueError, match="BLOCKED=V71_PLAN_REFERENCE_SHAPE"):
+        audit_fields({1: source_row()}, [owner], segments_single())
 
 
 def test_v66_dossier_reference_duplicate_is_not_independent_decision_evidence():

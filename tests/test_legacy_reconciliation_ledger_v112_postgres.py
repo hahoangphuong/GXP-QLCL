@@ -553,3 +553,40 @@ def test_v117_separate_no_login_owner_reader_writer_and_migrator(pg):
             for role in reversed(created):
                 conn.exec_driver_sql('DROP ROLE "' + role + '"')
         admin.dispose()
+
+
+def test_v117_migration_rejects_runtime_application_actor(pg):
+    """Reject gxp_app before any DDL, independently of app table grants."""
+    engine, schema, _ids = pg
+    url = _guard()
+    admin = sa.create_engine(url, isolation_level="AUTOCOMMIT", future=True)
+    role_created = False
+    try:
+        with admin.connect() as conn:
+            exists = conn.scalar(sa.text(
+                "SELECT 1 FROM pg_roles WHERE rolname='gxp_app'"
+            ))
+            if not exists:
+                conn.exec_driver_sql(
+                    'CREATE ROLE "gxp_app" NOLOGIN NOSUPERUSER '
+                    'NOCREATEDB NOCREATEROLE NOINHERIT NOREPLICATION'
+                )
+                role_created = True
+        with engine.connect() as conn:
+            tx = conn.begin()
+            try:
+                conn.exec_driver_sql('SET LOCAL ROLE "gxp_app"')
+                assert conn.scalar(sa.text("SELECT current_user")) == "gxp_app"
+                with pytest.raises(
+                    RuntimeError, match="V117_RUNTIME_ROLE_CANNOT_OWN_LEDGER"
+                ):
+                    _revision().require_separate_migration_actor(conn)
+            finally:
+                tx.rollback()
+        with engine.connect() as conn:
+            assert set(_revision().TABLES).issubset(sa.inspect(conn).get_table_names())
+    finally:
+        if role_created:
+            with admin.connect() as conn:
+                conn.exec_driver_sql('DROP ROLE "gxp_app"')
+        admin.dispose()

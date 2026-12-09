@@ -550,3 +550,43 @@ def test_v71_final_evaluation_coincidence_requires_distinct_owner():
     result = audit_fields({1: source}, [canonical], segments_single())
     assert result["final_evaluation_alternate_owner_classes"] == {}
     assert result["field_classes"]["outcome_result"] == {"EXACT_TEXT": 1}
+
+
+@pytest.mark.parametrize("refs,expected_profile,expected_scope", [
+    ([], "ZERO__NO_REFERENCE_MATCH_REVIEW", "NO_NONEMPTY_PLAN_REFERENCE"),
+    (["OTHER"], "ONE__NO_REFERENCE_MATCH_REVIEW", "OTHER_PLAN_REFERENCES_ONLY"),
+    (["QĐ-001"], "ONE__EXACT_STRING_ONLY", "REFERENCE_MATCH_ONLY"),
+    ([" QĐ-001 "], "ONE__TRIM_ONLY_REVIEW", "OTHER_PLAN_REFERENCES_ONLY"),
+    (["OTHER", "QĐ-001"], "TWO__EXACT_STRING_ONLY", "REFERENCE_MATCH_ONLY"),
+    (["OTHER", " QĐ-001 "], "TWO__TRIM_ONLY_REVIEW", "OTHER_PLAN_REFERENCES_ONLY"),
+    (["A", "B", "C"], "THREE_OR_MORE__NO_REFERENCE_MATCH_REVIEW",
+     "OTHER_PLAN_REFERENCES_ONLY"),
+])
+def test_v72_plan_reference_profile_does_not_auto_equate_formatted_text(
+    refs, expected_profile, expected_scope
+):
+    canonical = canonical_row()
+    canonical.update(decision_reference=None, plan_decision_references=refs)
+    result = audit_fields({1: source_row()}, [canonical], segments_single())
+    assert result["decision_plan_reference_profile"] == {expected_profile: 1}
+    assert result["decision_reference_plan_scope"] == {expected_scope: 1}
+    assert result["field_classes"]["decision_reference"] == {
+        "SOURCE_PRESENT_TARGET_EMPTY": 1
+    }
+    assert result["historical_writes_authorized"] == 0
+    assert result["database_writes"] == 0
+
+
+def test_v72_canonical_decision_exact_does_not_enter_missing_owner_profile():
+    report = audit_fields({1: source_row()}, [canonical_row()], segments_single())
+    assert report["decision_plan_reference_profile"] == {}
+    assert report["decision_reference_plan_scope"] == {}
+
+
+def test_v72_non_string_plan_ref_cannot_be_trimmed_into_a_match():
+    row = canonical_row()
+    row.update(decision_reference=None, plan_decision_references=[123])
+    report = audit_fields({1: source_row()}, [row], segments_single())
+    assert report["decision_plan_reference_profile"] == {
+        "ONE__NO_REFERENCE_MATCH_REVIEW": 1
+    }

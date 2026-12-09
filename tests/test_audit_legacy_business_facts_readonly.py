@@ -924,7 +924,7 @@ def test_v77_unknown_record_cardinality_fails_closed_even_without_source_decisio
     source["decision_reference"] = ""
     canonical = canonical_row()
     canonical["recorded_decision_count"] = None
-    with pytest.raises(ValueError, match="BLOCKED=V77_RECORDED_DECISION_COUNT"):
+    with pytest.raises(ValueError, match="BLOCKED=V73_RECORDED_DECISION_COUNT"):
         audit_fields({1: source}, [canonical], segments_single())
 
 

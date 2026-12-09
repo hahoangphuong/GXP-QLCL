@@ -38,7 +38,7 @@ def test_v111_model_metadata_exactly_matches_revision_and_no_writable_state():
     assert "APPROVED" not in EVENT_TYPES
     assert "MIGRATED" not in EVENT_TYPES
     assert "APPROVED_FOR_STORAGE_WRITE" not in EVENT_TYPES
-    assert "VERIFIED" not in str(LegacyReconciliationEvidence.__table__.c.verification_status.server_default.arg)
+    assert str(LegacyReconciliationEvidence.__table__.c.verification_status.server_default.arg) == "UNVERIFIED"
     assert len(_revision().TABLES) == 3
     for table in _revision().TABLES:
         assert table in tables

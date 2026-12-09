@@ -320,7 +320,7 @@ def audit_fields(source: dict[int, dict], rows: list[dict], segments: list[dict]
             raise ValueError("BLOCKED=V77_SOURCE_OWNER_CLASS")
         record_count = canonical.get("recorded_decision_count")
         if type(record_count) is not int or record_count < 0:
-            raise ValueError("BLOCKED=V77_RECORDED_DECISION_COUNT")
+            raise ValueError("BLOCKED=V73_RECORDED_DECISION_COUNT")
         record_band = "NONE" if record_count == 0 else "ONE" if record_count == 1 else "MULTIPLE"
         decision_all_case_source_record_profile[owner_ref + "__" + record_band] += 1
         source_visit_state = parse_legacy_inspection_periods(row.get("inspected_at")).state.value
@@ -619,7 +619,8 @@ def audit_fields(source: dict[int, dict], rows: list[dict], segments: list[dict]
             continue
         for category, expected_count in counts_per_class.items():
             if sum(v for k, v in decision_all_case_source_record_profile.items()
-                   if k.startswith(category + "__")) != expected_count:
+                   if k == "CASE_OWNER_NOT_UNIQUE" and category == "CASE_OWNER_NOT_UNIQUE"
+                   or k.startswith(category + "__")) != expected_count:
                 raise ValueError("BLOCKED=V77_DECISION_OWNER_MARGINAL")
     if sum(decision_raw_source_projection_cross.values()) != sum(
         v for k, v in decision_projection_integrity.items()

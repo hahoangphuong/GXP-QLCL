@@ -385,7 +385,15 @@ def main(*, probe_cls=BoundedProbe) -> int:
         for entry in smbclient.scandir(target):
             yield entry.name, bool(entry.is_dir())
 
-    report = probe_cls(list_year, list_children).probe(selected)
+    probe = probe_cls(list_year, list_children)
+    # V105 can compare folder-name code tokens with the already selected
+    # read-only 1,496-row Case owner projection, without a second SQL query.
+    # V102/V103/V104 probes are unchanged.
+    owner_hook = getattr(probe, "set_readonly_owners", None)
+    if owner_hook is not None:
+        require(callable(owner_hook), "OWNER_HOOK_SHAPE")
+        owner_hook(owners)
+    report = probe.probe(selected)
     print(json.dumps(report, sort_keys=True))
     return 0
 

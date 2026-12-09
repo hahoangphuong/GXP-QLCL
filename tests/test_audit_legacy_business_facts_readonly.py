@@ -1682,3 +1682,67 @@ def test_v90_case_owner_missing_fail_closed_not_misclassified():
                        case_audit_footprints={}, workbook_marker_count=1)
     assert out["audit_scope_reconciliation_disjoint"] == {"CASE_OWNER_NOT_UNIQUE": 1}
     assert out["historical_auto_recovery_eligible"] == 0
+
+
+@pytest.mark.parametrize("info,expected", [
+    ({"events": 0, "case_typed": 0, "change_fields": 0, "old_new_both": 0},
+     "NO_CASE_EVENT_OBSERVED"),
+    ({"events": 1, "case_typed": 0, "change_fields": 0, "old_new_both": 0},
+     "NON_CASE_ENTITY_TYPE_REVIEW"),
+    ({"events": 2, "case_typed": 2, "change_fields": 0, "old_new_both": 0},
+     "CASE_TYPED_NO_FIELD_METADATA"),
+    ({"events": 1, "case_typed": 1, "change_fields": 1, "old_new_both": 0},
+     "CASE_TYPED_METADATA_PRESENT_REVIEW"),
+    ({"events": 1, "case_typed": 1, "change_fields": 0, "old_new_both": 1},
+     "CASE_TYPED_METADATA_PRESENT_REVIEW"),
+])
+def test_v91_case_event_structure_is_not_field_provenance(info, expected):
+    owner = canonical_row()
+    owner["case_id"] = "case-001"
+    out = audit_fields(
+        {1: source_row()}, [owner], segments_single(),
+        audit_footprints={}, case_audit_footprints={"case-001": info["events"]},
+        workbook_marker_count=1, case_event_metadata={"case-001": info},
+    )
+    cohort = "ASSESSMENT_NOT_IN_OUTCOME__GRADE_NOT_IN_FINAL"
+    assert out["case_event_metadata_disjoint"] == {cohort + "__" + expected: 1}
+    assert out["case_event_metadata_proves_field_history"] is False
+    assert out["historical_auto_recovery_eligible"] == 0
+    assert out["database_writes"] == 0
+
+
+@pytest.mark.parametrize("invalid", [
+    {"events": -1, "case_typed": 0, "change_fields": 0, "old_new_both": 0},
+    {"events": 1, "case_typed": 2, "change_fields": 0, "old_new_both": 0},
+    {"events": 1, "case_typed": True, "change_fields": 0, "old_new_both": 0},
+    {"events": 1, "case_typed": 1, "change_fields": 0},
+    {"events": "1", "case_typed": 1, "change_fields": 0, "old_new_both": 0},
+])
+def test_v91_invalid_metadata_input_blocks(invalid):
+    with pytest.raises(ValueError, match="BLOCKED=V91_CASE_EVENT_METADATA_SHAPE"):
+        audit_fields(
+            {1: source_row()}, [canonical_row()], segments_single(),
+            case_event_metadata={"case-001": invalid},
+        )
+
+
+def test_v91_metadata_cardinality_conflict_blocks():
+    owner = canonical_row()
+    owner["case_id"] = "case-001"
+    with pytest.raises(ValueError, match="BLOCKED=V91_CASE_EVENT_CARDINALITY"):
+        audit_fields(
+            {1: source_row()}, [owner], segments_single(),
+            case_audit_footprints={"case-001": 2},
+            case_event_metadata={"case-001": {
+                "events": 1, "case_typed": 1, "change_fields": 0, "old_new_both": 0,
+            }},
+        )
+
+
+def test_v91_missing_case_owner_cannot_be_evidence():
+    out = audit_fields(
+        {1: source_row()}, [], [], audit_footprints={},
+        case_audit_footprints={}, workbook_marker_count=1, case_event_metadata={},
+    )
+    assert out["case_event_metadata_disjoint"] == {"CASE_OWNER_NOT_UNIQUE": 1}
+    assert out["case_event_metadata_proves_field_history"] is False

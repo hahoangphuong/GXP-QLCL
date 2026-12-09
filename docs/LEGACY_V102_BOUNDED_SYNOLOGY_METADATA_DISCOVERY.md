@@ -1,0 +1,38 @@
+# V102 — source-pinned bounded Synology metadata probe for 144 urgent legacy Cases
+
+## Earlier qualified evidence
+
+V101 VM PASS for source snapshot SHA256 `b3bde05963e4e4d14d5b244e7c62b0f810f1cbbe206750574def6a366bdf7296`: among 892 conflicting inspection dates, **0** have directly linked `storage_binding`, `document` or `storage_resolution_log` metadata on the Case. This does **not** prove the source documents missing from Synology. V99 priorities are P1=38 (no recorded inspection decision), P2=106 (other scalar mismatch with decision) and P3=748 (end-as-start with decision).
+
+## Critical safety distinction
+
+**Never invoke `StorageBindingLookupService.get_inspection_folder` or `StorageBindingService.resolve_inspection_folder` in this read-only campaign.** Those production paths can persist `storage_binding` and `storage_resolution_log` and are not suitable for the no-write audit requirement.
+
+The exact identity predicate from `backend/app/storage/types.py:matches_inspection_identity` (both literal `(ID-site)` and `(inspection_code)` tokens) is reused, but directory enumeration is performed separately through bounded, read-only SMB `scandir`, with **no SQL or NAS mutation**. The adapter must be `synology_smb` and runtime environment must supply an inspection UNC root; otherwise the tool FAILS CLOSED without silently switching to another storage backend.
+
+## Source/owner qualification
+
+`tools/audit_legacy_storage_candidates_v102_readonly.py` requires the exact V101 frozen 1,496 Case source. In a repeatable-read PostgreSQL **READ ONLY** transaction on exactly `gxp_legacy_rehearsal` and the known Alembic revision, it selects all 1,496 Cases, verifies unique legacy ID, preserved 0 period segments, reclassifies V93 discrepancies and V99 review priority, and requires exact partition **772+120 mismatches, 38 P1, 106 P2, 748 P3**. It exports none of the Case IDs, physical Site IDs or source values.
+
+Exactly the **144 P1/P2** Cases are eligible. Never probe the other 748 P3. Physical identity is taken from `case.site_id -> site.legacy_site_id`, not inferred from a similarly named other company Site. Inspection folder code comes from `case.legacy_inspection_code`. Folder years come only from the frozen source `inspected_at` visit start/end and `submitted_at` registration date. If exact site/code/year evidence is incomplete, classify the Case as `INSUFFICIENT_SOURCE_IDENTITY`, do not guess or probe another Site. Never use date derived from BBKT as a storage-search year.
+
+## Bounded SMB metadata inventory
+
+The tool caches a single nonrecursive listing of each distinct, source-selected year; **maximum 40 year roots**, **maximum 3,000 direct entries per year**. Each uniquely matched directory gets at most **120 immediate-child entries**, never descending into nested folders. Any exceeded budget FAILS CLOSED rather than truncating an apparently complete result. At most 144 Case identities are inspected.
+
+The output includes only grouped status counts and aggregate direct-child file kinds (PDF, WORD, SHEET, IMAGE, OTHER_FILE, subdirectories), plus enumeration counts. No path, filename, case/source ID, UNC root, SMB server, credential, audit payload, source date or document content is printed. No `read_stream`, `checksum`, write call or database persistence.
+
+Status meanings:
+- `ONE_FOLDER_DIRECT_METADATA_OBSERVED` — exactly one directory with both approved tokens was listed; immediate children counted (not verified as genuine documents).
+- `ONE_FOLDER_ALREADY_INSPECTED_SAME_IDENTITY` — more than one Case had same exact folder identity, but enumeration was deduplicated.
+- `MULTIPLE_EXACT_IDENTITY_FOLDERS_REVIEW` — ambiguous candidates; no individual folder selected.
+- `NOT_FOUND_IN_CHECKED_YEARS_NOT_ABSENCE_PROOF` — negative only within the scanned source-year roots; cannot prove the file absent elsewhere.
+- `YEAR_ROOT_UNAVAILABLE_OR_INCOMPLETE`, `FOLDER_CHILD_METADATA_UNAVAILABLE`, `INSUFFICIENT_SOURCE_IDENTITY` — unknown/inaccessible; cannot be treated as missing documents.
+
+A runtime failure, or unsupported storage adapter, is a **BLOCKED qualification**, not 0 matching folders. No auto retry with unbounded filesystem scan.
+
+## Verification and ownership
+
+CI tests use a completely fake SMB listing and synthetic 1,496-row cohort, including negative controls for count drift, duplicate directory identities, year/child listing budgets, inaccessible roots, no source identity, and no-write output. Runtime qualification must run at an exact candidate SHA and frozen snapshot hash; report only aggregated JSON. If the VM does not have an approved and reachable direct SMB adapter, report that capability gap instead of mounting storage, changing VM configuration or deploying. No historical data corrections, no `storage_binding` writes, no file copying, no merge and no production deploy.
+
+The result can help prioritize manually authenticated PDF / signed-minute evidence, but cannot authorize migration. PR #755 remains Draft.

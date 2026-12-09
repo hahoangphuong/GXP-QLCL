@@ -222,7 +222,7 @@ def test_v102_unc_preserved_without_shell_evaluation(tmp_path):
 @pytest.mark.parametrize("bad", [
     "SMB_PASSWORD='unterminated",
     'SMB_PASSWORD="broken"trailing',
-    "SMB_PASSWORD='not a \\\\valid escape'",
+    'SMB_PASSWORD="unterminated',
 ])
 def test_v102_malformed_quote_is_redacted(tmp_path, capsys, bad):
     path = tmp_path / "runtime.env"

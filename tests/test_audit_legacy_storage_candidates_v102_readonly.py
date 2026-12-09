@@ -177,6 +177,7 @@ def test_v102_source_canonical_144_eligible_and_748_protected():
             start, end, decisions = date(2025, 10, 15), date(2025, 10, 17), 1
         owners.append({
             "legacy_id": ident,
+            "outcome_id": ident,
             "site_legacy_id": ident,
             "legacy_inspection_code": f"KT-{ident}",
             "inspected_on": start,
@@ -192,6 +193,12 @@ def test_v102_source_canonical_144_eligible_and_748_protected():
                for x in selection) == 106
     assert all(x["years"] == (2025,) for x in selection)
     assert all(x["site"] is not None for x in selection)
+    # A SQL projection without outcome_id must fail with its own reason
+    # rather than silently making V92 treat all rows as missing owners.
+    missing_projection = [dict(row) for row in owners]
+    del missing_projection[0]["outcome_id"]
+    with pytest.raises(ValueError, match="BLOCKED=V102_OUTCOME_PROJECTION"):
+        select_probe_cohort(source, missing_projection)
     owners[0]["segment_count"] = 1
     with pytest.raises(ValueError, match="BLOCKED=V102_SEGMENT_BASELINE"):
         select_probe_cohort(source, owners)

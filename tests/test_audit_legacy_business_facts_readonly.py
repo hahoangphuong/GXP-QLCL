@@ -506,3 +506,47 @@ def test_v71_nonknown_source_stays_outside_known_visit_cohort():
         "SOURCE_VISIT_NOT_KNOWN__NO_ASSESSMENT_ALTERNATE_OWNER": 1
     }
     assert report["visit_start_discrepancy_bands"] == {}
+
+
+@pytest.mark.parametrize("refs,expected", [
+    ([], "NO_NONEMPTY_PLAN_REFERENCE"),
+    (["QĐ-OTHER"], "OTHER_PLAN_REFERENCES_ONLY"),
+    (["QĐ-001", "QĐ-OTHER"], "REFERENCE_MATCH_ONLY"),
+])
+def test_v71_decision_plan_reference_shape_is_evidence_only(refs, expected):
+    canonical = canonical_row()
+    canonical.update(decision_reference=None, plan_decision_references=refs)
+    result = audit_fields({1: source_row()}, [canonical], segments_single())
+    assert result["decision_reference_plan_scope"] == {expected: 1}
+    assert result["field_classes"]["decision_reference"] == {
+        "SOURCE_PRESENT_TARGET_EMPTY": 1
+    }
+    assert result["historical_writes_authorized"] == 0
+
+
+def test_v71_decision_plan_scope_does_not_count_normal_reference():
+    result = audit_fields({1: source_row()}, [canonical_row()], segments_single())
+    assert result["decision_reference_plan_scope"] == {}
+
+
+def test_v71_final_evaluation_cross_tab_is_not_auto_canonical_match():
+    source = source_row()
+    canonical = canonical_row()
+    canonical.update(outcome_result="Đạt", final_evaluation="A")
+    result = audit_fields({1: source}, [canonical], segments_single())
+    assert result["final_evaluation_alternate_owner_classes"] == {
+        "TEXT_DIFFERENT_REVIEW": 1
+    }
+    assert result["field_classes"]["outcome_result"] == {
+        "TEXT_DIFFERENT_REVIEW": 1
+    }
+    assert result["database_writes"] == 0
+
+
+def test_v71_final_evaluation_coincidence_requires_distinct_owner():
+    source = source_row()
+    canonical = canonical_row()
+    canonical.update(outcome_result="A", final_evaluation="A")
+    result = audit_fields({1: source}, [canonical], segments_single())
+    assert result["final_evaluation_alternate_owner_classes"] == {}
+    assert result["field_classes"]["outcome_result"] == {"EXACT_TEXT": 1}

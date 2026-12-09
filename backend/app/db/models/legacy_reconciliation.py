@@ -156,6 +156,11 @@ class LegacyReconciliationReviewEvent(UUIDPrimaryKeyMixin, Base):
             "event_type IN (" + ", ".join(repr(x) for x in EVENT_TYPES) + ")",
             name="legacy_review_event_type_known",
         ),
+        CheckConstraint(
+            "(sequence_no = 1 AND event_type = 'INTAKE_RECORDED') OR "
+            "(sequence_no > 1 AND event_type <> 'INTAKE_RECORDED')",
+            name="legacy_review_event_first_kind",
+        ),
         CheckConstraint("length(trim(rationale)) > 0",
                         name="legacy_review_event_rationale_nonblank"),
     )

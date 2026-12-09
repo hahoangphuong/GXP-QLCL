@@ -81,6 +81,23 @@ jobs:
           print("V118_DRAFT_DENY_ALL_CONTRACT=PASS")
           PY
 
+      - name: Validate V137 trust-boundary quarantine (96 no-skip cases)
+        run: |
+          set -euo pipefail
+          python -m pytest -q -p no:cacheprovider \
+            tests/test_legacy_reconciliation_v137_trust_boundary.py \
+            | tee "${RUNNER_TEMP}/v137-trust-boundary.log"
+          python - <<'PY'
+          import os,re
+          from pathlib import Path
+          raw=(Path(os.environ["RUNNER_TEMP"])/"v137-trust-boundary.log").read_text()
+          assert re.search(r"(?m)^96 passed in [0-9.]+s\s*$",raw),(
+              "V137 requires exactly 96 deny-only tests with no skips"
+          )
+          assert not re.search(r"(?mi)^\d+ (skipped|failed|deselected|error)s?\b",raw)
+          print("V137_TRUST_BOUNDARY_DENY_ONLY=PASS")
+          PY
+
       - name: Validate V136 synthetic Ed25519 rotation and revocation (104 no-skip cases)
         run: |
           set -euo pipefail

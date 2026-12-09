@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import json
 import sys
+
+import pytest
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -156,3 +158,76 @@ def test_repeated_source_header_with_blank_cells_does_not_drop_other_values():
     )
     assert value["ID CC [excel_column=3]"] == "202"
     assert len([key for key in value if key.startswith("ID CC [excel_column=")]) == 4
+
+
+def test_db_ktra_registration_submission_uses_physical_column_h_not_capa():
+    headers = [""] * 22
+    headers[0] = "ID"
+    for col in (8, 19, 22):
+        headers[col - 1] = "Ngày nộp"
+    plan = legacy_snapshot._core_header_plan(headers, sheet_name="db.ktra")
+    source = [""] * 22
+    source[0], source[7], source[18], source[21] = "1455", "2025-09-03", "", ""
+    result = legacy_snapshot._core_source_row(headers, source, 1461, plan=plan)
+    assert result["Ngày nộp"] == "2025-09-03"
+    assert result["Ngày nộp [excel_column=19]"] == ""
+    assert result["Ngày nộp [excel_column=22]"] == ""
+    assert result["__excel_row_number"] == "1461"
+    assert "Ngày nộp" in result
+    assert len([key for key in result if key.startswith("Ngày nộp")]) == 3
+    assert len(plan[1]) == 1
+    assert plan[1][0] == {"header": "Ngày nộp", "column_ordinals": [8, 19, 22]}
+
+
+def test_db_ktra_capa_columns_cannot_overwrite_registration():
+    headers = [""] * 22
+    headers[0] = "ID"
+    for col in (8, 19, 22):
+        headers[col - 1] = "Ngày nộp"
+    plan = legacy_snapshot._core_header_plan(headers, sheet_name="db.ktra")
+    rows = [
+        ("2025-09-03", "2025-10-01", "2025-11-01"),
+        ("2025-09-03", "-", "-"),
+        ("", "2025-10-01", ""),
+        ("", "", "2025-11-01"),
+    ]
+    for a, b, c in rows:
+        values = [""] * 22
+        values[0], values[7], values[18], values[21] = "1", a, b, c
+        result = legacy_snapshot._core_source_row(headers, values, 5, plan=plan)
+        assert (result["Ngày nộp"], result["Ngày nộp [excel_column=19]"],
+                result["Ngày nộp [excel_column=22]"]) == (a, b, c)
+
+
+def test_db_ktra_header_drift_blocks_export_instead_of_guessing_owner():
+    headers = [""] * 22
+    headers[0] = "ID"
+    for col in (8, 19, 21):
+        headers[col - 1] = "Ngày nộp"
+    with pytest.raises(ValueError, match="KTRA_SUBMISSION_HEADER_POSITION_DRIFT"):
+        legacy_snapshot._core_header_plan(headers, sheet_name="db.ktra")
+
+
+def test_unqualified_duplicate_headers_still_keep_physical_column_names():
+    headers = ["ID", "Ngày nộp", "Ngày nộp"]
+    plan = legacy_snapshot._core_header_plan(headers)
+    result = legacy_snapshot._core_source_row(headers, ["1", "a", "b"], 5, plan=plan)
+    assert "Ngày nộp" not in result
+    assert result["Ngày nộp [excel_column=2]"] == "a"
+    assert result["Ngày nộp [excel_column=3]"] == "b"
+
+
+def test_db_ktra_registration_column_flows_to_importer_without_capa_override():
+    from backend.app.domain.phase2_import import normalize_row
+    headers = [""] * 22
+    headers[0] = "ID"
+    for col in (8, 19, 22):
+        headers[col - 1] = "Ngày nộp"
+    plan = legacy_snapshot._core_header_plan(headers, sheet_name="db.ktra")
+    row = [""] * 22
+    row[0], row[7], row[18], row[21] = "1455", "03-09-2025", "23-10-2025", ""
+    extracted = legacy_snapshot._core_source_row(headers, row, 1461, plan=plan)
+    imported = normalize_row(extracted)
+    assert imported["submitted_at"] == "03-09-2025"
+    assert imported["Ngày nộp [excel_column=19]"] == "23-10-2025"
+    assert imported["Ngày nộp [excel_column=22]"] == ""

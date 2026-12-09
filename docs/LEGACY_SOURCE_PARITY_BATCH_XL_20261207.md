@@ -1668,3 +1668,15 @@ post-import edit history has been independently adjudicated. The diagnostic
 uses an exact rehearsal URL/user, Alembic revision, read-only repeatable-read
 transaction, bounded scans and aggregate output only. No historical data
 writes or merges/deploys are authorized.
+
+
+## V66 — Auditor provenance safeguards (2026-12-09)
+
+- V65 pinned baseline: 1,496 canonical Case, 764 `assessment_result` source values equal an **alternate** `outcome_result` while the target assessment owner is empty; this is a historical wrong-owner **candidate**, not permission to write or a conclusion about subsequent valid edits.
+- The 1,424 source-known visits with null canonical `inspection_period_state` require separate **unmaterialized review** classification when canonical scalar dates **and** child segments are absent. A parsed source is not a validated human review; partial/mismatching children remain distinct mismatch classifications.
+- One Case may own multiple inspection decisions. A direct `inspection_plan` JOIN previously risked multiplying rows and causing an artificial `CANONICAL_CASE_DUPLICATE`. V66 aggregates distinct plan references within a lateral subquery, compares membership for provenance only, and does **not** infer issued status, choose a latest decision, or change `inspection_outcome.decision_reference`.
+- V65 also found 1,220 source-present/target-empty decision references; the source reference is not automatically an issued inspection-plan decision. The 370 `outcome_result`/alternate `final_evaluation` coincidences likewise cannot be added to mismatch counts or treated as owner equivalence.
+- V66 is an **auditor-only** correction; it neither remaps historical PostgreSQL rows nor materializes visit segments. Any data-fix proposal requires independent source-version, edit-provenance and signed-document evidence.
+- This cohort remains sensitive: no case IDs, source strings or private review evidence are exported to CI. No database writes, historical writes, release changes, merge or deploy authorized.
+
+**Verification needed:** run candidate-scoped regression, independently verify the current PostgreSQL schema and query plan on an isolated read-only connection, then replay V66 once against the pinned V1 snapshot. Do not claim changed aggregate counts before that replay.

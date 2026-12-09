@@ -98,6 +98,23 @@ jobs:
           print("V120_OIDC_CLAIM_DENIAL=PASS")
           PY
 
+      - name: Validate V121 read-only OIDC to canonical DB RBAC mapping (no skips)
+        run: |
+          set -euo pipefail
+          python -m pytest -q -p no:cacheprovider \
+            tests/test_legacy_reconciliation_review_auth_v121_readonly.py \
+            | tee "${RUNNER_TEMP}/v121-subject-rbac.log"
+          python - <<'PY'
+          import os,re
+          from pathlib import Path
+          raw=(Path(os.environ["RUNNER_TEMP"])/"v121-subject-rbac.log").read_text()
+          assert re.search(r"(?m)^21 passed in [0-9.]+s\s*$",raw), (
+              "V121 requires all 21 read-only identity/RBAC scenarios without skips"
+          )
+          assert not re.search(r"(?mi)^\d+ (skipped|failed|deselected|error)s?\b",raw)
+          print("V121_READONLY_SUBJECT_RBAC=PASS")
+          PY
+
       - name: Validate V111 ledger integrity on disposable PostgreSQL only
         env:
           GXP_V112_DISPOSABLE_POSTGRES: "1"

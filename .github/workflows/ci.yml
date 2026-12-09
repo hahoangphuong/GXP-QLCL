@@ -81,6 +81,11 @@ jobs:
           print("V118_DRAFT_DENY_ALL_CONTRACT=PASS")
           PY
 
+      - name: Validate V142 safe source export (6 additional regression cases)
+        run: |
+          set -euo pipefail
+          python -m pytest -q -p no:cacheprovider tests/test_export_legacy_snapshot.py
+
       - name: Validate V141 source coordinate parity (11 no-skip cases)
         run: |
           set -euo pipefail

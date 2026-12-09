@@ -15,6 +15,13 @@ CORE_SHEETS = ["db.cty", "db.cso", "db.ktra", "db.cc", "db.dkkd", "db.Tdoi", "db
 # Both CAPA submissions have the same heading as registration submission.
 # Preserve their tagged columns; only column H has dossier submission semantics.
 KTRA_REGISTRATION_SUBMISSION_COLUMN = 8
+# The other duplicate names are different business facts (time versus status).
+KTRA_OTHER_DUPLICATE_HEADERS = {
+    "Ngày T. định": (20, 23),
+    "Thẩm định HSĐK": (38, 46),
+    "Cấp CC": (44, 53),
+    "Cấp ĐĐK": (45, 54),
+}
 
 
 def safe_text(value: Any) -> str:
@@ -68,6 +75,9 @@ def _core_header_plan(
     if sheet_name == "db.ktra":
         if occurrences.get("Ngày nộp") != [8, 19, 22]:
             raise ValueError("BLOCKED=KTRA_SUBMISSION_HEADER_POSITION_DRIFT")
+        for name, expected_columns in KTRA_OTHER_DUPLICATE_HEADERS.items():
+            if name in occurrences and tuple(occurrences[name]) != expected_columns:
+                raise ValueError("BLOCKED=KTRA_BUSINESS_HEADER_POSITION_DRIFT")
     output_keys = [
         ("Ngày nộp" if sheet_name == "db.ktra"
          and header == "Ngày nộp"

@@ -1378,3 +1378,72 @@ def test_v84_exact_dates_never_classed_as_unparsed():
         "EXACT_TEXT__EXACT_SOURCE_PRESERVED": 1
     }
     assert report["decision_unparsed_minutes_source_shapes"] == {}
+
+
+@pytest.mark.parametrize("token,kind", [
+    ("-", "DASH"), ("???", "QUESTION_MARKS"), ("\\", "BACKSLASH"),
+    ("  -  ", "DASH"),
+])
+def test_v85_sentinel_closed_vocabulary(token, kind):
+    from tools.audit_legacy_business_facts_readonly import classify_minutes_sentinel
+    assert classify_minutes_sentinel(token) == kind
+
+
+@pytest.mark.parametrize("invalid", ["", "BBKT-123", "15/10/2025", "."])
+def test_v85_does_not_infer_sentinel_from_arbitrary_text(invalid):
+    from tools.audit_legacy_business_facts_readonly import classify_minutes_sentinel
+    with pytest.raises(ValueError, match="BLOCKED=V85_NOT_SENTINEL"):
+        classify_minutes_sentinel(invalid)
+
+
+def test_v85_nonstring_sentinel_fails_closed():
+    from tools.audit_legacy_business_facts_readonly import classify_minutes_sentinel
+    with pytest.raises(ValueError, match="BLOCKED=V85_SENTINEL_TYPE"):
+        classify_minutes_sentinel(None)
+
+
+@pytest.mark.parametrize("decision_ref,token,category", [
+    ("QĐ-001", "-", "EXACT_TEXT__DASH__NO_MINUTES_DATE_OR_CHILD"),
+    ("", "???", "EMPTY_BOTH__QUESTION_MARKS__NO_MINUTES_DATE_OR_CHILD"),
+    ("", "\\", "EMPTY_BOTH__BACKSLASH__NO_MINUTES_DATE_OR_CHILD"),
+])
+def test_v85_sentinel_source_preserved_without_created_minutes(
+    decision_ref, token, category
+):
+    src = source_row()
+    src.update(decision_reference=decision_ref, bbkt_reference=token)
+    owner = canonical_row()
+    owner.update(
+        decision_reference=decision_ref or None,
+        bbkt_reference=token,
+        minutes_legacy_raw=None,
+        minutes_recorded_on=None,
+        minutes_child_count=0,
+        recorded_decision_count=0,
+    )
+    report = audit_fields({1: src}, [owner], segments_single(), [])
+    assert report["decision_sentinel_minutes_integrity"] == {category: 1}
+    assert report["decision_no_record_full_minutes_integrity"] == {
+        ("EXACT_TEXT" if decision_ref else "EMPTY_BOTH") +
+        "__SOURCE_UNPARSED_RAW_PRESERVED": 1
+    }
+    assert report["database_writes"] == 0
+    assert report["historical_writes_authorized"] == 0
+
+
+def test_v85_sentinel_with_canonical_minutes_date_is_review_not_exact():
+    src = source_row()
+    src["bbkt_reference"] = "-"
+    owner = canonical_row()
+    owner.update(
+        bbkt_reference="-",
+        minutes_legacy_raw="-",
+        minutes_recorded_on=date(2025, 10, 15),
+        minutes_child_count=0,
+        recorded_decision_count=0,
+    )
+    result = audit_fields({1: src}, [owner], segments_single(), [])
+    assert result["decision_no_record_full_minutes_integrity"] == {
+        "EXACT_TEXT__SOURCE_UNPARSED_TARGET_DATE_REVIEW": 1
+    }
+    assert result["decision_sentinel_minutes_integrity"] == {}

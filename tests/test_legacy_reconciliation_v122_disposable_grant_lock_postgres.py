@@ -441,3 +441,105 @@ def test_v124_new_grant_insert_waits_for_locked_permission_catalog(pg):
                 UPDATE rbac_role_permission SET rbac_permission_id=:original
                 WHERE id=:id
             """), {"original": original_permission, "id": ids["grant"]})
+
+
+
+def test_v125_role_membership_insert_blocked_by_actor_fk_lock(pg):
+    """Existing subject FOR UPDATE protects FK reference for a new role link."""
+    engine, ids, _schema = pg
+    new_membership = str(uuid4())
+    with engine.begin() as conn:
+        conn.execute(sa.text(
+            "DELETE FROM app_user_role WHERE app_user_id=:user"
+        ), {"user": ids["user"]})
+    try:
+        with Session(engine) as assessing:
+            with assessing.begin():
+                report = inspect_locked_review_candidate(
+                    assessing, candidate=_identity(), command=_command()
+                )
+                assert report["current_rbac_membership_present"] is False
+                assert report["permission_rows_locked_in_caller_transaction"] is False
+                assert report["allow_write"] is False
+                with engine.connect() as competitor:
+                    tx = competitor.begin()
+                    try:
+                        competitor.exec_driver_sql("SET LOCAL lock_timeout='250ms'")
+                        with pytest.raises(sa.exc.DBAPIError) as exc:
+                            competitor.execute(sa.text("""
+                                INSERT INTO app_user_role
+                                    (id,app_user_id,rbac_role_id)
+                                VALUES (:id,:user,:role)
+                            """), {
+                                "id": new_membership, "user": ids["user"],
+                                "role": ids["role"],
+                            })
+                        assert getattr(exc.value.orig,"sqlstate",None) == "55P03"
+                    finally:
+                        tx.rollback()
+        with engine.begin() as conn:
+            conn.execute(sa.text("""
+                INSERT INTO app_user_role (id,app_user_id,rbac_role_id)
+                VALUES (:id,:user,:role)
+            """), {
+                "id": new_membership, "user": ids["user"],
+                "role": ids["role"],
+            })
+        with Session(engine) as assessing:
+            with assessing.begin():
+                report = inspect_locked_review_candidate(
+                    assessing, candidate=_identity(), command=_command()
+                )
+                assert report["current_rbac_membership_present"] is True
+                assert report["allow_write"] is False
+    finally:
+        with engine.begin() as conn:
+            conn.execute(sa.text(
+                "DELETE FROM app_user_role WHERE id=:id"
+            ), {"id": new_membership})
+            conn.execute(sa.text("""
+                INSERT INTO app_user_role (id,app_user_id,rbac_role_id)
+                VALUES (:id,:user,:role) ON CONFLICT(id) DO NOTHING
+            """), {
+                "id": str(uuid4()), "user": ids["user"], "role": ids["role"]
+            })
+
+
+def test_v125_missing_permission_catalog_remains_explicit_gap(pg):
+    """Do not claim a lock on catalogue rows which never existed."""
+    engine, ids, _schema = pg
+    from backend.app.services.legacy_reconciliation_review_lock_v122_offline import (
+        SUPERVISOR_PERMISSION,
+    )
+    new_permission = str(uuid4())
+    with Session(engine) as assessing:
+        with assessing.begin():
+            report = inspect_locked_review_candidate(
+                assessing, candidate=_identity(), command=_command()
+            )
+            assert report["explicit_supervisor_grant_observed"] is False
+            assert report["known_permission_catalog_rows_locked"] == 1
+            assert report["catalog_insertion_gap_still_possible"] is True
+            assert report["allow_write"] is False
+            # An ABSENT permission code is not locked by a row lock on some
+            # other permission. This succeeds during the assessing TX.
+            with engine.begin() as concurrent:
+                concurrent.execute(sa.text("""
+                    INSERT INTO rbac_permission (id,permission_code)
+                    VALUES (:id,:permission)
+                """), {"id": new_permission,
+                       "permission": SUPERVISOR_PERMISSION})
+    try:
+        with Session(engine) as assessing:
+            with assessing.begin():
+                report = inspect_locked_review_candidate(
+                    assessing, candidate=_identity(), command=_command()
+                )
+                assert report["known_permission_catalog_rows_locked"] == 2
+                assert report["explicit_supervisor_grant_observed"] is False
+                assert report["allow_write"] is False
+    finally:
+        with engine.begin() as conn:
+            conn.execute(sa.text(
+                "DELETE FROM rbac_permission WHERE id=:id"
+            ), {"id": new_permission})

@@ -12,7 +12,6 @@ import hashlib
 import json
 from pathlib import Path
 import re
-import shlex
 from typing import Any
 
 from backend.app.domain.phase2_import import parse_date
@@ -253,12 +252,15 @@ def _runtime_storage_env(path: str) -> dict[str, str]:
         key = key.strip()
         if key not in allowed:
             continue
-        try:
-            parts = shlex.split(value, posix=True)
-        except ValueError:
-            raise ValueError("BLOCKED=V102_RUNTIME_ENV_PARSE")
-        require(len(parts) <= 1, "RUNTIME_ENV_SHAPE")
-        config[key] = parts[0] if parts else ""
+        value = value.strip()
+        if value.startswith(("'", '"')):
+            require(len(value) >= 2 and value[-1] == value[0],
+                    "RUNTIME_ENV_QUOTING")
+            value = value[1:-1]
+        # UNC backslashes must NOT be passed through shlex; it strips them.
+        # No shell execution, no interpolation and no output of credentials.
+        require("\\x00" not in value and "\\n" not in value, "RUNTIME_ENV_SHAPE")
+        config[key] = value
     require(config.get("STORAGE_CLASS") == "synology_smb",
             "UNSUPPORTED_STORAGE_ADAPTER")
     require(bool(config.get("STORAGE_INSPECTION_ROOT")), "INSPECTION_ROOT_MISSING")

@@ -1047,3 +1047,63 @@ def test_v79_canonical_owner_duplicate_not_treated_as_no_decision_proof():
     assert report["decision_all_case_source_record_profile"] == {
         "CASE_OWNER_NOT_UNIQUE": 1
     }
+
+
+@pytest.mark.parametrize("decision_ref,source_minutes,target_minutes,expected_class", [
+    ("QĐ-001", None, None, "EMPTY_BOTH"),
+    ("QĐ-001", "BBKT-1", "BBKT-1", "EXACT_TEXT"),
+    ("QĐ-001", "BBKT-1", None, "SOURCE_PRESENT_TARGET_EMPTY"),
+    ("QĐ-001", None, "BBKT-1", "SOURCE_EMPTY_TARGET_PRESENT_REVIEW"),
+    ("QĐ-001", "BBKT-1", "BBKT-2", "TEXT_DIFFERENT_REVIEW"),
+    ("", "BBKT-1", "BBKT-1", "EXACT_TEXT"),
+    ("", None, "BBKT-1", "SOURCE_EMPTY_TARGET_PRESENT_REVIEW"),
+])
+def test_v80_unrecorded_qdkt_minutes_evidence_is_not_issuance(
+    decision_ref, source_minutes, target_minutes, expected_class
+):
+    source = source_row()
+    source["decision_reference"] = decision_ref
+    source["bbkt_reference"] = source_minutes
+    canonical = canonical_row()
+    canonical.update(
+        decision_reference=decision_ref or None,
+        recorded_decision_count=0,
+        recorded_decision_references=[],
+        bbkt_reference=target_minutes,
+    )
+    report = audit_fields({1: source}, [canonical], segments_single())
+    cohort = "EXACT_TEXT" if decision_ref else "EMPTY_BOTH"
+    assert report["decision_no_record_minutes_evidence"] == {
+        cohort + "__" + expected_class: 1
+    }
+    assert report["decision_all_case_source_record_profile"] == {
+        cohort + "__NONE": 1
+    }
+    assert report["historical_writes_authorized"] == 0
+    assert report["database_writes"] == 0
+
+
+def test_v80_decision_recorded_excludes_minutes_evidence_review():
+    source = source_row()
+    source["bbkt_reference"] = "BBKT-1"
+    canonical = canonical_row()
+    canonical.update(
+        decision_reference="QĐ-001",
+        bbkt_reference="BBKT-1",
+        recorded_decision_count=1,
+        recorded_decision_references=["QĐ-001"],
+    )
+    report = audit_fields({1: source}, [canonical], segments_single())
+    assert report["decision_no_record_minutes_evidence"] == {}
+    assert report["decision_all_case_source_record_profile"] == {
+        "EXACT_TEXT__ONE": 1
+    }
+
+
+def test_v80_case_owner_not_unique_does_not_borrow_minutes_evidence():
+    owner = canonical_row()
+    source = source_row()
+    source["bbkt_reference"] = "BBKT-1"
+    report = audit_fields({1: source}, [owner, deepcopy(owner)], [])
+    assert report["decision_no_record_minutes_evidence"] == {}
+    assert report["source_owner_cardinality"] == {"CANONICAL_CASE_DUPLICATE": 1}

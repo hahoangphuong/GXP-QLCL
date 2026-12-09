@@ -142,13 +142,13 @@ def inventory_runtime(*, runtime_env_path: str) -> dict:
                     tables[table] = {"present": False}
                     continue
                 grants = conn.execute(text("""
-                    SELECT has_table_privilege(current_user, :oid, 'SELECT') AS read,
-                           has_table_privilege(current_user, :oid, 'INSERT') AS ins,
-                           has_table_privilege(current_user, :oid, 'UPDATE') AS upd,
-                           has_table_privilege(current_user, :oid, 'DELETE') AS del,
-                           has_table_privilege(current_user, :oid, 'TRUNCATE') AS trunc,
-                           has_table_privilege(current_user, :oid, 'REFERENCES') AS ref,
-                           has_table_privilege(current_user, :oid, 'TRIGGER') AS trigger
+                    SELECT has_table_privilege(current_user, CAST(:oid AS oid), 'SELECT') AS read,
+                           has_table_privilege(current_user, CAST(:oid AS oid), 'INSERT') AS ins,
+                           has_table_privilege(current_user, CAST(:oid AS oid), 'UPDATE') AS upd,
+                           has_table_privilege(current_user, CAST(:oid AS oid), 'DELETE') AS del,
+                           has_table_privilege(current_user, CAST(:oid AS oid), 'TRUNCATE') AS trunc,
+                           has_table_privilege(current_user, CAST(:oid AS oid), 'REFERENCES') AS ref,
+                           has_table_privilege(current_user, CAST(:oid AS oid), 'TRIGGER') AS trigger
                 """), {"oid": catalog["oid"]}).mappings().one()
                 tables[table] = {
                     "present": True,

@@ -288,9 +288,12 @@ def _runtime_storage_env(path: str) -> dict[str, str]:
     require(bool(config.get("STORAGE_INSPECTION_ROOT")), "INSPECTION_ROOT_MISSING")
     # A direct SMB probe needs a UNC path, not a local path or URL.
     root = config["STORAGE_INSPECTION_ROOT"]
-    require(root.startswith("\\\\") and len(root.split("\\")) >= 4
-            and all(root.split("\\")[i] for i in (2, 3))
-            and "/" not in root, "INSPECTION_ROOT_NOT_UNC")
+    # Match SmbStorageService._normalize_root/_server_from_root.
+    # The production adapter does not reject '/' inside a UNC subfolder.
+    # V102 previously imposed that stricter, unsupported restriction.
+    parts = [part for part in root.lstrip("\\").split("\\") if part]
+    require(root.startswith("\\\\") and len(parts) >= 2,
+            "INSPECTION_ROOT_NOT_UNC")
     # Never inherit the storage factory's 60-second default in this audit.
     config.setdefault("SMB_CONNECTION_TIMEOUT_SECONDS", "8")
     for key in ("SMB_PORT", "SMB_CONNECTION_TIMEOUT_SECONDS"):

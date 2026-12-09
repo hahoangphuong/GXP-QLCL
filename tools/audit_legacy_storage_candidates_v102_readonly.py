@@ -255,6 +255,12 @@ def _runtime_storage_env(path: str) -> dict[str, str]:
             if key.strip() not in allowed:
                 continue
             value = raw_value.strip()
+            if key.strip() == "SMB_PASSWORD":
+                # Runtime parser contract: an unmatched leading quote is a
+                # literal character of an unquoted password, not shell syntax.
+                # Do NOT strip it, transform it or attempt shell evaluation.
+                # A genuinely balanced quote is parsed by parse_env_file.
+                continue
             if value.startswith(("'", '"')):
                 require(len(value) >= 2 and value[-1] == value[0],
                         "RUNTIME_ENV_QUOTING")

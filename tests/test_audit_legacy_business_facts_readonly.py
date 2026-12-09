@@ -1311,3 +1311,70 @@ def test_v83_qdkt_source_record_cohort_not_counted_as_missing_decision():
     assert report["decision_all_case_source_record_profile"] == {
         "SOURCE_PRESENT_TARGET_EMPTY__ONE": 1
     }
+
+
+@pytest.mark.parametrize("raw,expected", [
+    ("-", "SENTINEL"),
+    ("???", "SENTINEL"),
+    ("2025/1/15 extra", "DATE_LIKE_SYNTAX_UNRESOLVED"),
+    ("BBKT-123", "OTHER_DIGIT_BEARING_TEXT"),
+    ("Hồ sơ", "ALPHABETIC_TEXT"),
+    ("@", "OTHER_SYMBOLIC_TEXT"),
+])
+def test_v84_unparsed_minutes_shape_is_only_syntax_triage(raw, expected):
+    from tools.audit_legacy_business_facts_readonly import classify_unparsed_minutes_shape
+    assert classify_unparsed_minutes_shape(raw) == expected
+
+
+@pytest.mark.parametrize("bad", [None, "", "   ", 42])
+def test_v84_unparsed_shape_rejects_missing_or_nonstring_source(bad):
+    from tools.audit_legacy_business_facts_readonly import classify_unparsed_minutes_shape
+    with pytest.raises(ValueError, match="BLOCKED=V84_UNPARSED_SOURCE_SHAPE"):
+        classify_unparsed_minutes_shape(bad)
+
+
+@pytest.mark.parametrize("decision_ref,expected_cohort", [
+    ("QĐ-001", "EXACT_TEXT"),
+    ("", "EMPTY_BOTH"),
+])
+def test_v84_unparsed_source_preserved_has_noninferred_shape(decision_ref, expected_cohort):
+    src = source_row()
+    src.update(decision_reference=decision_ref, bbkt_reference="BBKT-123")
+    owner = canonical_row()
+    owner.update(
+        decision_reference=decision_ref or None,
+        bbkt_reference="BBKT-123",
+        minutes_legacy_raw=None,
+        minutes_child_count=0,
+        recorded_decision_count=0,
+        minutes_recorded_on=None,
+    )
+    report = audit_fields({1: src}, [owner], segments_single(), [])
+    assert report["decision_no_record_full_minutes_integrity"] == {
+        expected_cohort + "__SOURCE_UNPARSED_RAW_PRESERVED": 1
+    }
+    assert report["decision_unparsed_minutes_source_shapes"] == {
+        expected_cohort + "__OTHER_DIGIT_BEARING_TEXT": 1
+    }
+    assert report["database_writes"] == 0
+
+
+def test_v84_exact_dates_never_classed_as_unparsed():
+    src = source_row()
+    src["bbkt_reference"] = "15/10/2025"
+    owner = canonical_row()
+    owner.update(
+        decision_reference="QĐ-001", bbkt_reference="15/10/2025",
+        minutes_child_count=1, minutes_recorded_on=date(2025, 10, 15),
+        recorded_decision_count=0,
+    )
+    minute = [{
+        "outcome_id": "o1", "ordinal": 1, "recorded_on": date(2025, 10, 15),
+        "recorded_time": None, "legacy_raw": "15/10/2025",
+        "precision": "DATE_ONLY", "source_format": "DMY_DATE",
+    }]
+    report = audit_fields({1: src}, [owner], segments_single(), minute)
+    assert report["decision_no_record_full_minutes_integrity"] == {
+        "EXACT_TEXT__EXACT_SOURCE_PRESERVED": 1
+    }
+    assert report["decision_unparsed_minutes_source_shapes"] == {}

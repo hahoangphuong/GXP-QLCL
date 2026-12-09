@@ -42,7 +42,27 @@ def _sql_values(values):
     return ", ".join("'" + x + "'" for x in values)
 
 
+
+def require_separate_migration_actor(conn):
+    """Fail before DDL when the migration actor is the live application role.
+
+    An unprivileged runtime identity must never become owner of new ledger
+    tables/functions. The entire legacy rehearsal database is excluded from
+    this DRAFT revision, regardless of database role.
+    """
+    if conn.dialect.name != "postgresql":
+        return
+    database, actor = conn.exec_driver_sql(
+        "SELECT current_database(), current_user"
+    ).one()
+    if database == "gxp_legacy_rehearsal":
+        raise RuntimeError("V117_REHEARSAL_MIGRATION_PROHIBITED")
+    if actor == "gxp_app":
+        raise RuntimeError("V117_RUNTIME_ROLE_CANNOT_OWN_LEDGER")
+
+
 def upgrade():
+    require_separate_migration_actor(op.get_bind())
     op.create_table(
         "legacy_reconciliation_review",
         sa.Column("id", UUID_TEXT_SAFE, primary_key=True),

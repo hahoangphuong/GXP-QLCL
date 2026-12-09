@@ -200,7 +200,7 @@ def test_v102_source_canonical_144_eligible_and_748_protected():
 def test_v102_unc_preserved_without_shell_evaluation(tmp_path):
     path = tmp_path / "runtime.env"
     unc = "\\\\nas\\share\\inspection"
-    password = "a b='\"\\literal;$() \`uname\`"
+    password = "a b='\"\\literal;$() `uname`"
     # Match the repository's canonical Python-literal dotenv quoting contract.
     path.write_text(
         "STORAGE_CLASS=synology_smb\n"

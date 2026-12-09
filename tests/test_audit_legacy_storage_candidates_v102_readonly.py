@@ -232,7 +232,7 @@ def test_v102_malformed_quote_is_redacted(tmp_path, capsys, bad):
         + bad + "\n", encoding="utf-8")
     with pytest.raises(ValueError) as caught:
         _runtime_storage_env(str(path))
-    assert str(caught.value) == "BLOCKED=V102_RUNTIME_ENV_QUOTING_OR_SHAPE"
+    assert str(caught.value) == "BLOCKED=V102_RUNTIME_ENV_QUOTING"
     assert "SMB_PASSWORD" not in str(caught.value)
     assert not capsys.readouterr().out
 

@@ -18,6 +18,7 @@ from tools.audit_legacy_business_facts_readonly import (
     classify_v97_historic_expression,
     classify_v98_documentary_review_context,
     classify_v99_minutes_coverage, classify_v99_review_priority,
+    classify_v100_document_traceability,
 )
 
 
@@ -2419,4 +2420,95 @@ def test_v99_real_child_alignment_aggregate_cannot_approve():
     assert out["v99_priority_is_business_approval"] is False
     assert out["v99_original_documents_verified"] is False
     assert out["historical_auto_recovery_eligible"] == 0
+    assert out["database_writes"] == 0
+
+
+@pytest.mark.parametrize("decisions,bindings,minutes,expected", [
+    (0, 0, [],
+     "NO_RECORDED_DECISION__NO_MINUTES_CHILD"),
+    (1, 0, [],
+     "RECORDED_DECISION_NO_ISSUED_VERSION_BINDING__NO_MINUTES_CHILD"),
+    (1, 1, [],
+     "ALL_RECORDED_DECISIONS_HAVE_VERSION_BINDINGS_METADATA_ONLY__NO_MINUTES_CHILD"),
+    (3, 1, [],
+     "SOME_RECORDED_DECISIONS_HAVE_VERSION_BINDINGS_METADATA_ONLY__NO_MINUTES_CHILD"),
+    (1, 1, [{"precision": "DAY", "source_format": "legacy-date"}],
+     "ALL_RECORDED_DECISIONS_HAVE_VERSION_BINDINGS_METADATA_ONLY__MINUTES_SOURCE_METADATA_ONLY_NOT_ORIGINAL_DOCUMENT"),
+])
+def test_v100_traceability_is_not_signed_document_proof(
+    decisions, bindings, minutes, expected
+):
+    owner = canonical_row()
+    owner["recorded_decision_count"] = decisions
+    owner["recorded_decision_document_binding_count"] = bindings
+    owner["minutes_child_count"] = len(minutes)
+    assert classify_v100_document_traceability(owner, minutes) == expected
+
+
+@pytest.mark.parametrize("field,bad,expected", [
+    ("recorded_decision_count", True, "BLOCKED=V100_DOCUMENT_COUNT"),
+    ("recorded_decision_document_binding_count", -1, "BLOCKED=V100_DOCUMENT_COUNT"),
+    ("recorded_decision_document_binding_count", 2, "BLOCKED=V100_BINDING_DECISION_COUNT"),
+    ("minutes_child_count", "1", "BLOCKED=V100_DOCUMENT_COUNT"),
+])
+def test_v100_traceability_bad_count_fails_closed(field, bad, expected):
+    owner = canonical_row()
+    owner["recorded_decision_count"] = 1
+    owner["recorded_decision_document_binding_count"] = 0
+    owner["minutes_child_count"] = 0
+    owner[field] = bad
+    with pytest.raises(ValueError, match=expected):
+        classify_v100_document_traceability(owner, [])
+
+
+def test_v100_missing_minutes_metadata_fails_closed():
+    owner = canonical_row()
+    owner["recorded_decision_document_binding_count"] = 0
+    owner["minutes_child_count"] = 1
+    with pytest.raises(ValueError, match="BLOCKED=V100_MINUTES_SOURCE_METADATA"):
+        classify_v100_document_traceability(owner, [{"precision": None, "source_format": "date"}])
+
+
+def test_v100_does_not_infer_missing_minutes_children():
+    owner = canonical_row()
+    owner["recorded_decision_document_binding_count"] = 0
+    owner["minutes_child_count"] = 1
+    assert classify_v100_document_traceability(owner, None).endswith(
+        "__MINUTES_CHILDREN_NOT_LOADED"
+    )
+    with pytest.raises(ValueError, match="BLOCKED=V100_MINUTES_COUNT_DRIFT"):
+        classify_v100_document_traceability(owner, [])
+
+
+def test_v100_end_as_start_with_metadata_no_business_authorization():
+    source = source_row()
+    source["bbkt_reference"] = "17/10/2025"
+    owner = canonical_row()
+    owner["inspected_on"] = date(2025, 10, 17)
+    owner["inspected_to_on"] = None
+    owner["recorded_decision_count"] = 1
+    owner["recorded_decision_document_binding_count"] = 1
+    owner["minutes_child_count"] = 1
+    child = {
+        "outcome_id": "o1", "ordinal": 1, "recorded_on": date(2025, 10, 17),
+        "recorded_time": None, "legacy_raw": "17/10/2025",
+        "source_format": "date", "precision": "DAY",
+    }
+    out = audit_fields({1: source}, [owner], [], minutes_children=[child])
+    assert out["v100_document_traceability_disjoint"] == {
+        "ALL_RECORDED_DECISIONS_HAVE_VERSION_BINDINGS_METADATA_ONLY__MINUTES_SOURCE_METADATA_ONLY_NOT_ORIGINAL_DOCUMENT": 1
+    }
+    assert out["v100_priority_document_traceability_cross_disjoint"] == {
+        "P3_END_AS_START_WITH_DECISION__ALL_RECORDED_DECISIONS_HAVE_VERSION_BINDINGS_METADATA_ONLY__MINUTES_SOURCE_METADATA_ONLY_NOT_ORIGINAL_DOCUMENT": 1
+    }
+    for key in (
+        "v100_document_version_bytes_verified",
+        "v100_document_signatures_verified",
+        "v100_minute_visits_authenticated",
+        "v100_legal_decision_issuance_verified",
+        "v100_reviewer_adjudication_present",
+    ):
+        assert out[key] is False
+    assert out["historical_auto_recovery_eligible"] == 0
+    assert out["historical_writes_authorized"] == 0
     assert out["database_writes"] == 0

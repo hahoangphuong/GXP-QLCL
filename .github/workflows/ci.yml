@@ -63,6 +63,27 @@ jobs:
       - name: Validate Alembic upgrade
         run: python -m alembic upgrade head
 
+      - name: Validate V111 ledger integrity on disposable PostgreSQL only
+        env:
+          GXP_V112_DISPOSABLE_POSTGRES: "1"
+        run: |
+          set -euo pipefail
+          test "${DATABASE_URL}" = "postgresql+psycopg://postgres:postgres@127.0.0.1:5432/gxp_qlcl_test"
+          python -m pytest tests/test_legacy_reconciliation_ledger_v112_postgres.py \
+            -q -p no:cacheprovider -rA \
+            | tee "${RUNNER_TEMP}/v112-disposable-pg.log"
+          python - <<'PY'
+          import os
+          import re
+          from pathlib import Path
+          raw = (Path(os.environ["RUNNER_TEMP"]) / "v112-disposable-pg.log").read_text()
+          assert re.search(r"(?m)^2 passed in [0-9.]+s\\s*$", raw), (
+              "V112 PostgreSQL integrity tests must execute both cases without skips"
+          )
+          assert not re.search(r"(?mi)^\\d+ (skipped|failed|deselected|error)s?\\b", raw)
+          print("V112_DISPOSABLE_POSTGRES_INTEGRITY=PASS")
+          PY
+
       - name: Validate PostgreSQL migration downgrade and re-upgrade
         env:
           A3_POSTGRES_MIGRATION_INTEGRATION: "1"

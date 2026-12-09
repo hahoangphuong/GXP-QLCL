@@ -347,6 +347,44 @@ def classify_v93_scalar_mismatch(source: str | None, owner: dict, segments: list
     return ("START" if start is not None else "END") + "_ONLY_OFFSET_" + band + "_DAYS_PROTECT"
 
 
+def classify_v94_source_end_coincidence(source: str | None, owner: dict, segments: list[dict]) -> str | None:
+    """Characterize V93 end-date coincidence, not importer attribution.
+
+    Bounds are counts/duration bands only. row_version is a version hint,
+    not an immutable edit trail; a single version does not prove no edits.
+    """
+    if classify_v93_scalar_mismatch(source, owner, segments) != "START_EQUALS_SOURCE_END_REVIEW":
+        return None
+    parsed = parse_legacy_inspection_periods(source)
+    if parsed.state != InspectionPeriodSourceState.KNOWN or len(parsed.segments) != 1:
+        raise ValueError("BLOCKED=V94_NOT_SINGLE_KNOWN")
+    expected = parsed.segments[0]
+    days = (expected.ended_on - expected.started_on).days
+    if days <= 0:
+        raise ValueError("BLOCKED=V94_END_COINCIDENCE_NOT_RANGE")
+    if days == 1:
+        band = "1_DAY"
+    elif days <= 3:
+        band = "2_TO_3_DAYS"
+    elif days <= 7:
+        band = "4_TO_7_DAYS"
+    elif days <= 31:
+        band = "8_TO_31_DAYS"
+    else:
+        band = "OVER_31_DAYS"
+    end_scalar = "END_SCALAR_PRESENT" if _present(owner.get("inspected_to_on")) else "END_SCALAR_ABSENT"
+    version = owner.get("outcome_row_version")
+    if version is None:
+        version_band = "VERSION_NOT_LOADED"
+    elif type(version) is not int or version < 1:
+        raise ValueError("BLOCKED=V94_ROW_VERSION_SHAPE")
+    elif version == 1:
+        version_band = "VERSION_1_NOT_EDIT_PROOF"
+    else:
+        version_band = "VERSION_GT1_NOT_FIELD_PROOF"
+    return band + "__" + end_scalar + "__" + version_band
+
+
 def source_cases(snapshot: dict) -> dict[int, dict]:
     """Reuse V63 FK proof to scope the 1,496 Case cohort."""
     sheets = snapshot.get("sheets", snapshot)
@@ -435,6 +473,7 @@ def audit_fields(source: dict[int, dict], rows: list[dict], segments: list[dict]
     v92_text_visit_joint = Counter()  # cross with V89 owner recovery queue
     v93_scalar_mismatch = Counter()  # disjoint exact V92 mismatch partition
     v93_mismatch_owner_cross = Counter()  # relate V93 causes to text owner gates
+    v94_end_coincidence = Counter()  # only V93 source-end matches, not proof
     decision_reference_plan_scope = Counter()
     decision_plan_reference_profile = Counter()
     decision_recorded_source_profile = Counter()
@@ -854,6 +893,16 @@ def audit_fields(source: dict[int, dict], rows: list[dict], segments: list[dict]
             v93_mismatch_owner_cross[assessment_gate + "__" + grade_gate + "__" + mismatch] += 1
         elif mismatch is not None:
             raise ValueError("BLOCKED=V93_OUT_OF_SCOPE_MISMATCH")
+        end_coincidence = classify_v94_source_end_coincidence(
+            row.get("inspected_at"), canonical,
+            child_map[canonical["outcome_id"]] if canonical.get("outcome_id") is not None else [],
+        )
+        if mismatch == "START_EQUALS_SOURCE_END_REVIEW":
+            if end_coincidence is None:
+                raise ValueError("BLOCKED=V94_END_COINCIDENCE_MISSING")
+            v94_end_coincidence[end_coincidence] += 1
+        elif end_coincidence is not None:
+            raise ValueError("BLOCKED=V94_OUT_OF_SCOPE")
         # No claim of issued status from the presence of a plan reference.
         if (canonical.get("outcome_id") is not None
                 and _present(row.get("decision_reference"))
@@ -1076,6 +1125,10 @@ def audit_fields(source: dict[int, dict], rows: list[dict], segments: list[dict]
         raise ValueError("BLOCKED=V93_MISMATCH_SCOPE")
     if sum(v93_mismatch_owner_cross.values()) != sum(v93_scalar_mismatch.values()):
         raise ValueError("BLOCKED=V93_MISMATCH_CROSS_SCOPE")
+    if sum(v94_end_coincidence.values()) != v93_scalar_mismatch.get(
+        "START_EQUALS_SOURCE_END_REVIEW", 0
+    ):
+        raise ValueError("BLOCKED=V94_END_COINCIDENCE_SCOPE")
     for cause, count in v93_scalar_mismatch.items():
         if sum(value for key, value in v93_mismatch_owner_cross.items()
                if key.endswith("__" + cause)) != count:
@@ -1276,6 +1329,9 @@ def audit_fields(source: dict[int, dict], rows: list[dict], segments: list[dict]
         "v92_text_visit_review_cross_disjoint": dict(sorted(v92_text_visit_joint.items())),
         "v93_scalar_mismatch_disjoint": dict(sorted(v93_scalar_mismatch.items())),
         "v93_mismatch_owner_cross_disjoint": dict(sorted(v93_mismatch_owner_cross.items())),
+        "v94_source_end_coincidence_disjoint": dict(sorted(v94_end_coincidence.items())),
+        "v94_end_coincidence_proves_importer_cause": False,
+        "v94_row_version_proves_no_edits": False,
         "v93_mismatch_is_importer_proof": False,
         "v93_scalar_repair_authorized": False,
         "v92_source_version_equivalence_proven": False,
@@ -1363,7 +1419,8 @@ def main() -> int:
                        a.dossier_reference AS application_dossier_reference,
                        aa.id AS assessment_id, aa.assessed_on AS assessed_on,
                        aa.assessment_result AS assessment_result,
-                       o.id AS outcome_id, o.inspected_on AS inspected_on,
+                       o.id AS outcome_id, o.row_version AS outcome_row_version,
+                       o.inspected_on AS inspected_on,
                        o.inspected_to_on AS inspected_to_on,
                        o.inspection_period_state AS inspection_period_state,
                        o.decision_reference AS decision_reference,

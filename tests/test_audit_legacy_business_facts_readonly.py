@@ -17,6 +17,7 @@ from tools.audit_legacy_business_facts_readonly import (
     classify_v96_timestamp_window, summarize_v96_timestamp_windows,
     classify_v97_historic_expression,
     classify_v98_documentary_review_context,
+    classify_v99_minutes_coverage, classify_v99_review_priority,
 )
 
 
@@ -2334,3 +2335,88 @@ def test_v98_two_conflict_causes_preserve_pointer_marginals():
     assert sum(out["v98_document_pointer_presence_disjoint"].values()) == 2
     assert sum(out["v98_mismatch_document_pointer_cross_disjoint"].values()) == 2
     assert out["historical_writes_authorized"] == 0
+
+
+@pytest.mark.parametrize("dates,expected", [
+    ([date(2025, 10, 17)],
+     "SOURCE_END_EQUALS_STORED_MINUTES_DATE_NOT_VISIT_PROOF"),
+    ([date(2025, 10, 18), date(2025, 10, 17)],
+     "SOURCE_END_EQUALS_STORED_MINUTES_DATE_NOT_VISIT_PROOF"),
+    ([date(2025, 10, 16)],
+     "STORED_MINUTES_ALL_BEFORE_SOURCE_END_REVIEW"),
+    ([date(2025, 10, 18)],
+     "STORED_MINUTES_ALL_AFTER_SOURCE_END_REVIEW"),
+    ([date(2025, 10, 16), date(2025, 10, 18)],
+     "STORED_MINUTES_BRACKET_SOURCE_END_REVIEW"),
+    ([], "NO_STORED_MINUTES_CHILDREN"),
+])
+def test_v99_minutes_date_does_not_prove_actual_visit(dates, expected):
+    source = source_row()
+    owner = canonical_row()
+    owner["minutes_child_count"] = len(dates)
+    children = [
+        {"ordinal": i, "recorded_on": d}
+        for i, d in enumerate(dates, 1)
+    ]
+    assert classify_v99_minutes_coverage(source, owner, children) == expected
+
+
+def test_v99_minutes_not_loaded_is_distinct_from_no_minutes():
+    source = source_row()
+    owner = canonical_row()
+    owner["minutes_child_count"] = 1
+    assert classify_v99_minutes_coverage(source, owner, None) == "MINUTES_CHILDREN_NOT_LOADED"
+
+
+@pytest.mark.parametrize("children,count,error", [
+    ([{"ordinal": 1, "recorded_on": date(2025, 10, 17)}], 2,
+     "BLOCKED=V99_MINUTES_CHILD_COUNT_DRIFT"),
+    ([{"ordinal": 0, "recorded_on": date(2025, 10, 17)}], 1,
+     "BLOCKED=V99_MINUTES_ORDINAL"),
+    ([{"ordinal": 1, "recorded_on": "17/10/2025"}], 1,
+     "BLOCKED=V99_MINUTES_DATE"),
+])
+def test_v99_minutes_fail_closed_on_drift(children, count, error):
+    owner = canonical_row()
+    owner["minutes_child_count"] = count
+    with pytest.raises(ValueError, match=error):
+        classify_v99_minutes_coverage(source_row(), owner, children)
+
+
+@pytest.mark.parametrize("cause,n,expected", [
+    ("START_EQUALS_SOURCE_END_REVIEW", 0, "P1_NO_RECORDED_DECISION"),
+    ("START_ONLY_OFFSET_1_TO_7_DAYS_PROTECT", 0, "P1_NO_RECORDED_DECISION"),
+    ("START_ONLY_OFFSET_1_TO_7_DAYS_PROTECT", 1, "P2_OTHER_SCALAR_OFFSET_WITH_DECISION"),
+    ("START_EQUALS_SOURCE_END_REVIEW", 1, "P3_END_AS_START_WITH_DECISION"),
+])
+def test_v99_priority_deterministic_not_approval(cause, n, expected):
+    owner = canonical_row()
+    owner["recorded_decision_count"] = n
+    assert classify_v99_review_priority(cause, owner) == expected
+
+
+def test_v99_real_child_alignment_aggregate_cannot_approve():
+    source = source_row()
+    source["bbkt_reference"] = "17/10/2025"
+    owner = canonical_row()
+    owner["inspected_on"] = date(2025, 10, 17)
+    owner["inspected_to_on"] = None
+    owner["minutes_child_count"] = 1
+    children = [{
+        "outcome_id": "o1", "ordinal": 1, "recorded_on": date(2025, 10, 17),
+        "recorded_time": None, "legacy_raw": "17/10/2025",
+        "source_format": "date", "precision": "day",
+    }]
+    out = audit_fields({1: source}, [owner], [], minutes_children=children)
+    assert out["v99_minutes_source_end_alignment_disjoint"] == {
+        "SOURCE_END_EQUALS_STORED_MINUTES_DATE_NOT_VISIT_PROOF": 1
+    }
+    assert out["v99_review_priority_disjoint"] == {"P1_NO_RECORDED_DECISION": 1}
+    assert out["v99_priority_minutes_cross_disjoint"] == {
+        "P1_NO_RECORDED_DECISION__SOURCE_END_EQUALS_STORED_MINUTES_DATE_NOT_VISIT_PROOF": 1
+    }
+    assert out["v99_minutes_dates_prove_visit_dates"] is False
+    assert out["v99_priority_is_business_approval"] is False
+    assert out["v99_original_documents_verified"] is False
+    assert out["historical_auto_recovery_eligible"] == 0
+    assert out["database_writes"] == 0

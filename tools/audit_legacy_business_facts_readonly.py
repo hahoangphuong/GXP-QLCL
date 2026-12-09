@@ -376,6 +376,11 @@ def audit_fields(source: dict[int, dict], rows: list[dict], segments: list[dict]
                 refs = []
             if not isinstance(refs, (list, tuple)):
                 raise ValueError("BLOCKED=V71_PLAN_REFERENCE_SHAPE")
+            # SQL aggregate can contain blank strings: these are not legal
+            # references. Preserve the original list for diagnosis only.
+            if any(not isinstance(item, str) for item in refs):
+                raise ValueError("BLOCKED=V72_PLAN_REFERENCE_TYPE")
+            refs = [item for item in refs if item.strip()]
             reference = row.get("decision_reference")
             exact = reference in refs
             if exact:

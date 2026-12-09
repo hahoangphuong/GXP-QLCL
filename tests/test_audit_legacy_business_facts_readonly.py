@@ -12,6 +12,7 @@ from tools.audit_legacy_business_facts_readonly import (
     classify_scalar_start_discrepancy, classify_legacy_source_granularity, audit_fields,
     source_cases, FACT_OWNERS, classify_v92_visit_recovery_barrier,
     classify_v93_scalar_mismatch,
+    classify_v94_source_end_coincidence,
 )
 
 
@@ -1921,3 +1922,74 @@ def test_v93_missing_case_does_not_become_mismatch():
     result = audit_fields({1: source_row()}, [], [])
     assert result["v93_scalar_mismatch_disjoint"] == {}
     assert result["v93_mismatch_owner_cross_disjoint"] == {}
+
+
+@pytest.mark.parametrize("source,version,expected", [
+    ("15-17/10/2025", None,
+     "2_TO_3_DAYS__END_SCALAR_ABSENT__VERSION_NOT_LOADED"),
+    ("15-17/10/2025", 1,
+     "2_TO_3_DAYS__END_SCALAR_ABSENT__VERSION_1_NOT_EDIT_PROOF"),
+    ("15-17/10/2025", 9,
+     "2_TO_3_DAYS__END_SCALAR_ABSENT__VERSION_GT1_NOT_FIELD_PROOF"),
+    ("15-16/10/2025", 1,
+     "1_DAY__END_SCALAR_ABSENT__VERSION_1_NOT_EDIT_PROOF"),
+    ("15-20/10/2025", 1,
+     "4_TO_7_DAYS__END_SCALAR_ABSENT__VERSION_1_NOT_EDIT_PROOF"),
+    ("15-30/10/2025", 1,
+     "8_TO_31_DAYS__END_SCALAR_ABSENT__VERSION_1_NOT_EDIT_PROOF"),
+    ("01/01/2025-15/02/2025", 1,
+     "OVER_31_DAYS__END_SCALAR_ABSENT__VERSION_1_NOT_EDIT_PROOF"),
+])
+def test_v94_source_end_match_duration_and_version(source, version, expected):
+    from backend.app.domain.inspection_periods import parse_legacy_inspection_periods
+    parsed = parse_legacy_inspection_periods(source)
+    owner = canonical_row()
+    owner["inspected_on"] = parsed.segments[0].ended_on
+    owner["inspected_to_on"] = None
+    owner["outcome_row_version"] = version
+    assert classify_v94_source_end_coincidence(source, owner, []) == expected
+
+
+def test_v94_end_scalar_present_does_not_authorize_repair():
+    owner = canonical_row()
+    owner["inspected_on"] = date(2025, 10, 17)
+    owner["inspected_to_on"] = date(2025, 10, 17)
+    owner["outcome_row_version"] = 1
+    assert classify_v94_source_end_coincidence("15-17/10/2025", owner, []) == (
+        "2_TO_3_DAYS__END_SCALAR_PRESENT__VERSION_1_NOT_EDIT_PROOF"
+    )
+
+
+@pytest.mark.parametrize("bad", [0, -1, True, "1", 1.2])
+def test_v94_invalid_version_fails_closed(bad):
+    owner = canonical_row()
+    owner["inspected_on"] = date(2025, 10, 17)
+    owner["inspected_to_on"] = None
+    owner["outcome_row_version"] = bad
+    with pytest.raises(ValueError, match="BLOCKED=V94_ROW_VERSION_SHAPE"):
+        classify_v94_source_end_coincidence("15-17/10/2025", owner, [])
+
+
+def test_v94_all_other_visits_not_in_end_coincidence():
+    owner = canonical_row()
+    assert classify_v94_source_end_coincidence("15-17/10/2025", owner, []) is None
+    owner["inspected_on"] = date(2025, 10, 17)
+    owner["inspected_to_on"] = None
+    assert classify_v94_source_end_coincidence("15-17/10/2025; 21/11/2025", owner, []) is None
+    assert classify_v94_source_end_coincidence("15-17/10/2025", owner, segments_single()) is None
+
+
+def test_v94_aggregate_is_a_subset_of_v93_and_not_importer_proof():
+    owner = canonical_row()
+    owner["inspected_on"] = date(2025, 10, 17)
+    owner["inspected_to_on"] = None
+    owner["outcome_row_version"] = 1
+    out = audit_fields({1: source_row()}, [owner], [])
+    assert out["v93_scalar_mismatch_disjoint"] == {"START_EQUALS_SOURCE_END_REVIEW": 1}
+    assert out["v94_source_end_coincidence_disjoint"] == {
+        "2_TO_3_DAYS__END_SCALAR_ABSENT__VERSION_1_NOT_EDIT_PROOF": 1
+    }
+    assert out["v94_end_coincidence_proves_importer_cause"] is False
+    assert out["v94_row_version_proves_no_edits"] is False
+    assert out["historical_writes_authorized"] == 0
+    assert out["database_writes"] == 0

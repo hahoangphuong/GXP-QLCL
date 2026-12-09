@@ -1,5 +1,5 @@
 """V102 offline positive/negative tests; no network, SQL writes or SMB access."""
-from datetime import date
+from datetime import date, timedelta
 import json
 
 import pytest
@@ -167,10 +167,24 @@ def test_v102_source_canonical_144_eligible_and_748_protected():
         }
         if ident <= 24:
             start, end, decisions = date(2025, 10, 17), None, 0
-        elif ident <= 38:
-            start, end, decisions = date(2025, 10, 18), None, 0
         elif ident <= 144:
-            start, end, decisions = date(2025, 10, 18), None, 1
+            # Freeze V93's disjoint real-source bands: 41/53/24/2.
+            # The first 14 offset cases have no decision (P1); the
+            # remaining 106 have a decision (P2).
+            offset_index = ident - 25
+            if offset_index < 41:
+                days = 1
+            elif offset_index < 94:
+                days = 8
+            elif offset_index < 118:
+                days = 32
+            else:
+                days = 367
+            start, end, decisions = (
+                date(2025, 10, 15) + timedelta(days=days),
+                None,
+                0 if ident <= 38 else 1,
+            )
         elif ident <= 892:
             start, end, decisions = date(2025, 10, 17), None, 1
         else:

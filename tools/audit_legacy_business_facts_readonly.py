@@ -284,6 +284,8 @@ def audit_fields(source: dict[int, dict], rows: list[dict], segments: list[dict]
     decision_plan_reference_profile = Counter()
     decision_recorded_source_profile = Counter()
     decision_document_provenance_matrix = Counter()
+    decision_raw_source_profile = Counter()
+    decision_projection_integrity = Counter()
     # Do not treat case_application.dossier_reference as independent evidence:
     # the prospective importer populates it from the same db.ktra Q. định cell.
     alternative_columns = {
@@ -456,6 +458,38 @@ def audit_fields(source: dict[int, dict], rows: list[dict], segments: list[dict]
             decision_document_provenance_matrix[
                 record_band + "__" + projection_match + "__" + document_kind
             ] += 1
+            # V75: compare the exact legacy source cell with persisted raw
+            # decision source and plan's projection, never infer a reference
+            # or legal issuance from arbitrary substrings.
+            if recorded_count == 1:
+                recorded_raw = canonical.get("single_recorded_decision_legacy_raw")
+                plan_raw = canonical.get("plan_decision_legacy_raw")
+                recorded_date = canonical.get("single_recorded_decision_date")
+                plan_date = canonical.get("plan_decision_date")
+                if (_present(recorded_raw) and recorded_raw == reference):
+                    raw_cohort = "SOURCE_EQUALS_RECORDED_RAW"
+                elif (_present(plan_raw) and plan_raw == reference):
+                    raw_cohort = "SOURCE_EQUALS_PLAN_RAW_ONLY"
+                else:
+                    raw_cohort = "SOURCE_NOT_EQUAL_TO_RECORDED_OR_PLAN_RAW"
+                decision_raw_source_profile[raw_cohort] += 1
+                source_reference = recorded[0] if len(recorded) == 1 else None
+                projection_ok = (
+                    source_reference is not None
+                    and len(refs) == 1
+                    and refs[0] == source_reference
+                    and _present(recorded_raw)
+                    and plan_raw == recorded_raw
+                    and _date_stamp(recorded_date) is not None
+                    and _date_stamp(plan_date) == _date_stamp(recorded_date)
+                )
+                decision_projection_integrity[
+                    "FULL_REFERENCE_DATE_RAW_MATCH" if projection_ok
+                    else "INCOMPLETE_OR_DIFFERENT_PROJECTION_REVIEW"
+                ] += 1
+            else:
+                decision_raw_source_profile["NON_SINGLE_DECISION_NOT_COMPARED"] += 1
+                decision_projection_integrity["NON_SINGLE_DECISION_NOT_COMPARED"] += 1
         for field, counter in counts.items():
             owner_key = ROW_OWNER[field]
             if canonical.get(owner_key) is None:
@@ -531,6 +565,10 @@ def audit_fields(source: dict[int, dict], rows: list[dict], segments: list[dict]
         decision_recorded_source_profile.values()
     ):
         raise ValueError("BLOCKED=V74_DOCUMENT_PROVENANCE_SCOPE")
+    if sum(decision_raw_source_profile.values()) != sum(decision_recorded_source_profile.values()):
+        raise ValueError("BLOCKED=V75_RAW_SOURCE_SCOPE")
+    if sum(decision_projection_integrity.values()) != sum(decision_recorded_source_profile.values()):
+        raise ValueError("BLOCKED=V75_PROJECTION_SCOPE")
     if sum(v for k, v in decision_plan_reference_profile.items()
            if k.endswith("__EXACT_STRING_ONLY")) != decision_reference_plan_scope.get(
                "REFERENCE_MATCH_ONLY", 0
@@ -570,6 +608,8 @@ def audit_fields(source: dict[int, dict], rows: list[dict], segments: list[dict]
         "decision_plan_reference_profile": dict(sorted(decision_plan_reference_profile.items())),
         "decision_recorded_source_profile": dict(sorted(decision_recorded_source_profile.items())),
         "decision_document_provenance_matrix": dict(sorted(decision_document_provenance_matrix.items())),
+        "decision_raw_source_profile": dict(sorted(decision_raw_source_profile.items())),
+        "decision_projection_integrity": dict(sorted(decision_projection_integrity.items())),
         "legacy_case_ids_exported": 0,
         "source_values_exported": False,
         "historical_edits_reviewed": False,
@@ -619,8 +659,12 @@ def main() -> int:
                        o.outcome_result AS outcome_result,
                        o.final_evaluation AS final_evaluation,
                        ip.decision_references AS plan_decision_references,
+                       ip.plan_decision_date AS plan_decision_date,
+                       ip.plan_decision_legacy_raw AS plan_decision_legacy_raw,
                        ids.decision_count AS recorded_decision_count,
                        ids.decision_references AS recorded_decision_references,
+                       ids.single_recorded_decision_date AS single_recorded_decision_date,
+                       ids.single_recorded_decision_legacy_raw AS single_recorded_decision_legacy_raw,
                        bd.document_binding_count AS recorded_decision_document_binding_count
                 FROM "case" c
                 LEFT JOIN case_application a ON a.case_id=c.id
@@ -628,13 +672,17 @@ def main() -> int:
                 LEFT JOIN inspection_outcome o ON o.case_id=c.id
                 LEFT JOIN LATERAL (
                     SELECT array_remove(array_agg(DISTINCT p.decision_reference), NULL)
-                           AS decision_references
+                           AS decision_references,
+                           max(p.decision_date) AS plan_decision_date,
+                           max(p.decision_legacy_raw) AS plan_decision_legacy_raw
                     FROM inspection_plan p WHERE p.case_id=c.id
                 ) ip ON TRUE
                 LEFT JOIN LATERAL (
                     SELECT count(d.id)::integer AS decision_count,
                            array_remove(array_agg(DISTINCT d.reference), NULL)
-                               AS decision_references
+                               AS decision_references,
+                           max(d.decision_on) AS single_recorded_decision_date,
+                           max(d.legacy_raw) AS single_recorded_decision_legacy_raw
                     FROM inspection_plan p2
                     JOIN inspection_decision d ON d.inspection_plan_id=p2.id
                     WHERE p2.case_id=c.id

@@ -1794,3 +1794,17 @@ Source inspection at `backend/app/db/models/phase1.py` confirms `InspectionPlan.
 V73 separately aggregates the actual `inspection_decision` rows per Case (via a lateral count and distinct reference array). The 1,220 missing primary-owner reference cases are then partitioned into `ZERO__NO_RECORDED_DECISION_SOURCE`, `ONE__SOURCE_STRING_RECORDED_REVIEW`, `ONE__OTHER_DECISION_SOURCE_RECORDED_REVIEW`, and equivalent MULTIPLE categories. Source-row references are compared exactly, without approving or importing any QĐKT. Count/schema/membership guards fail closed on bad shapes; the partition must cover exactly the primary-owner-gap cohort. Only aggregate categories are printed; neither references nor Case IDs are exported.
 
 This determines whether the plan scalar likely represents a projection without a persisted decision source, while retaining the distinction between **record present**, **operator attestation**, and **externally verified issued decision**. V73 requires exact-head CI and a source-pinned read-only VM audit before any category counts may be claimed. No historical mutation, merge or deploy.
+
+
+## V74 — Separate QĐKT plan projection, persisted decision, and linked PDF metadata
+
+V73 source-pinned read-only replay on `gxp-web-prod` passed (candidate `d967c12f0ebf6c12d329ec230b03cb62b4433221`). All **1,220** source-present `db.ktra.Q. định` / canonical-empty `inspection_outcome.decision_reference` cases have exactly **one** persisted `inspection_decision` with a reference that differs from the original source string. Their `inspection_plan.decision_reference` values also each differ from the source, without an exact or trim-only coincidence. This excludes the hypothesis that every one of those 1,220 cases merely lacks any persisted decision, but it does **not** establish that the source `Q. định` was transferred, signed, or superseded by the recorded decision.
+
+V74 implements an independent aggregate-only three-layer diagnostic in the same fenced read-only PostgreSQL transaction:
+1. `inspection_plan.decision_reference` projected string (never proof of issuance);
+2. `inspection_decision.reference` persisted source-ordered decision record (may be operator-attested but not independently verified);
+3. `qdkt_issued_document_binding` linked version metadata (even a checksum and DocumentVersion link are not independently verified PDF bytes, signature or legal effect).
+
+For the existing 1,220 reference-gap cohort, `decision_document_provenance_matrix` records the persisted decision count (ZERO/ONE/MULTIPLE), whether a plan reference string matches any recorded decision reference, and whether the persisted decisions have zero, some or all document-version bindings. The aggregate counts are fenced to the existing exact 1,220-case cohort, and binding count cannot exceed decision-row count. No Case IDs, references, PDFs, checksum strings, people or source dates are exported.
+
+The table `qdkt_issued_document_binding` is created by schema-only Alembic revision `20261125_0034`; its own migration expressly says no backfill and no validation of signatures or legal issuance. The auditor already fences the rehearsal database and this exact revision. V74 adds only diagnostics, regression tests and documentation. No mutation/backfill/merge/deploy is permitted and no V74 counts should be reported before exact-head CI and VM qualification.

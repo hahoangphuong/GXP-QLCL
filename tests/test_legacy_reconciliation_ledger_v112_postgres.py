@@ -320,3 +320,79 @@ def test_v112_empty_ledger_downgrade_reupgrade(pg):
                     'DROP SCHEMA "' + schema + '" CASCADE'
                 )
         admin.dispose()
+
+
+def test_v114_readonly_operational_role_cannot_mutate_or_bypass_ledger(pg):
+    """Least-privilege role with SELECT, but no table owner or DDL powers.
+
+    This is a disposable CI role only: not a grant to live app users or VM.
+    """
+    engine, schema, _ids = pg
+    url = _guard()
+    role = "v114_reader_" + uuid4().hex[:16]
+    admin = sa.create_engine(url, isolation_level="AUTOCOMMIT", future=True)
+    created = False
+    try:
+        with admin.connect() as conn:
+            assert conn.scalar(sa.text("SELECT current_database()")) == DATABASE_NAME
+            conn.exec_driver_sql('CREATE ROLE "' + role + '" NOLOGIN NOSUPERUSER '
+                                 'NOCREATEDB NOCREATEROLE NOINHERIT NOREPLICATION')
+            created = True
+            conn.exec_driver_sql('GRANT USAGE ON SCHEMA "' + schema +
+                                 '" TO "' + role + '"')
+            for table in _revision().TABLES:
+                conn.exec_driver_sql(
+                    'GRANT SELECT ON TABLE "' + schema + '"."' + table +
+                    '" TO "' + role + '"'
+                )
+
+        denied_sql = (
+            "CREATE TABLE v114_unauthorized (id int)",
+            "ALTER TABLE legacy_reconciliation_review DISABLE TRIGGER ALL",
+            "DROP TABLE legacy_reconciliation_review",
+            "INSERT INTO legacy_reconciliation_review (id) VALUES (:fake_id)",
+            "UPDATE legacy_reconciliation_review SET intake_version=2",
+            "DELETE FROM legacy_reconciliation_review",
+            "TRUNCATE TABLE legacy_reconciliation_review",
+        )
+        for statement in denied_sql:
+            with engine.connect() as conn:
+                tx = conn.begin()
+                try:
+                    conn.exec_driver_sql('SET LOCAL ROLE "' + role + '"')
+                    assert conn.scalar(sa.text("SELECT current_user")) == role
+                    assert conn.scalar(sa.text(
+                        "SELECT has_schema_privilege(current_user, :s, 'CREATE')"
+                    ), {"s": schema}) is False
+                    assert conn.scalar(sa.text(
+                        "SELECT has_table_privilege(current_user, :t, 'SELECT')"
+                    ), {"t": schema + ".legacy_reconciliation_review"}) is True
+                    assert conn.scalar(sa.text(
+                        "SELECT has_table_privilege(current_user, :t, 'INSERT')"
+                    ), {"t": schema + ".legacy_reconciliation_review"}) is False
+                    with pytest.raises(DBAPIError) as exc:
+                        conn.execute(sa.text(statement), {"fake_id": str(uuid4())})
+                    assert getattr(exc.value.orig, "sqlstate", None) == "42501", (
+                        "Expected PostgreSQL insufficient_privilege, not a "
+                        "different integrity or syntax failure"
+                    )
+                finally:
+                    tx.rollback()
+
+        with engine.connect() as conn:
+            assert set(_revision().TABLES).issubset(
+                sa.inspect(conn).get_table_names()
+            )
+    finally:
+        if created:
+            with admin.connect() as conn:
+                for table in _revision().TABLES:
+                    conn.exec_driver_sql(
+                        'REVOKE SELECT ON TABLE "' + schema + '"."' + table +
+                        '" FROM "' + role + '"'
+                    )
+                conn.exec_driver_sql(
+                    'REVOKE USAGE ON SCHEMA "' + schema + '" FROM "' + role + '"'
+                )
+                conn.exec_driver_sql('DROP ROLE "' + role + '"')
+        admin.dispose()

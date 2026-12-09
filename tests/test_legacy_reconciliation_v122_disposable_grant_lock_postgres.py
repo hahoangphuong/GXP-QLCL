@@ -571,3 +571,34 @@ def test_v126_locking_service_refuses_non_ci_or_no_optin(
                     session, candidate=_identity(), command=_command()
                 )
     # The environment change is scoped to the pytest monkeypatch fixture.
+
+
+
+def test_v127_wrong_database_identity_is_rejected_before_locking(
+    pg, monkeypatch,
+):
+    """A forged configured URL cannot replace checking current_database()."""
+    engine, _ids, _schema = pg
+    with Session(engine) as session:
+        with session.begin():
+            real_execute = session.execute
+
+            class FakeScalarResult:
+                def scalar_one(self):
+                    return "gxp_legacy_rehearsal"
+
+            def diverted_execute(statement, *args, **kwargs):
+                if str(statement).strip() == "SELECT current_database()":
+                    return FakeScalarResult()
+                raise AssertionError(
+                    "V127: actor or grant SQL must not run on blocked database"
+                )
+
+            monkeypatch.setattr(session, "execute", diverted_execute)
+            with pytest.raises(
+                PermissionError, match="BLOCKED=V126_NOT_DISPOSABLE_DATABASE"
+            ):
+                inspect_locked_review_candidate(
+                    session, candidate=_identity(), command=_command()
+                )
+            monkeypatch.setattr(session, "execute", real_execute)

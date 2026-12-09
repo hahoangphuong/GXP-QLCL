@@ -1248,3 +1248,66 @@ def test_v82_missing_child_source_is_not_used_to_mint_qdkt():
         "EXACT_TEXT__CHILD_PROOF_NOT_LOADED": 1
     }
     assert no_child_proof["decision_recorded_source_profile"] == {}
+
+
+@pytest.mark.parametrize("decision_ref,minutes_source,minutes_raw,expected", [
+    ("QĐ-001", None, None, "EXACT_TEXT__SOURCE_EMPTY_TARGET_EMPTY"),
+    ("", None, None, "EMPTY_BOTH__SOURCE_EMPTY_TARGET_EMPTY"),
+    ("QĐ-001", "15/10/2025", "15/10/2025",
+     "EXACT_TEXT__CHILD_COUNT_MISMATCH"),
+    ("", "15/10/2025", "DIFFERENT",
+     "EMPTY_BOTH__SOURCE_RAW_DIFFERENT"),
+])
+def test_v83_whole_276_cohort_minutes_integrity_is_independent_of_qdkt(
+    decision_ref, minutes_source, minutes_raw, expected
+):
+    source = source_row()
+    source.update(decision_reference=decision_ref, bbkt_reference=minutes_source)
+    canonical = canonical_row()
+    canonical.update(
+        decision_reference=decision_ref or None,
+        bbkt_reference=minutes_raw,
+        minutes_legacy_raw=None,
+        recorded_decision_count=0,
+        minutes_child_count=0,
+    )
+    report = audit_fields({1: source}, [canonical], segments_single(), [])
+    assert report["decision_no_record_full_minutes_integrity"] == {expected: 1}
+    assert report["decision_all_case_source_record_profile"] == {
+        ("EXACT_TEXT" if decision_ref else "EMPTY_BOTH") + "__NONE": 1
+    }
+    assert report["database_writes"] == 0
+
+
+def test_v83_whole_cohort_child_count_mismatch_is_blocked():
+    source = source_row()
+    source["bbkt_reference"] = None
+    canonical = canonical_row()
+    canonical.update(
+        decision_reference="QĐ-001", minutes_child_count=1,
+        recorded_decision_count=0,
+    )
+    with pytest.raises(ValueError, match="BLOCKED=V83_CHILD_COUNT_DISAGREEMENT"):
+        audit_fields({1: source}, [canonical], segments_single(), [])
+
+
+def test_v83_no_child_rows_loaded_means_no_complete_minutes_proof():
+    canonical = canonical_row()
+    canonical.update(decision_reference="QĐ-001", recorded_decision_count=0)
+    report = audit_fields({1: source_row()}, [canonical], segments_single())
+    assert report["decision_no_record_full_minutes_integrity"] == {}
+    assert report["historical_writes_authorized"] == 0
+
+
+def test_v83_qdkt_source_record_cohort_not_counted_as_missing_decision():
+    canonical = canonical_row()
+    canonical.update(
+        decision_reference=None, recorded_decision_count=1,
+        recorded_decision_references=["QĐ-OTHER"],
+        recorded_decision_document_binding_count=0,
+    )
+    report = audit_fields({1: source_row()}, [canonical], segments_single(), [])
+    assert report["decision_no_record_full_minutes_integrity"] == {}
+    assert report["decision_all_case_source_record_profile"] == {
+        "SOURCE_PRESENT_TARGET_EMPTY__ONE": 1
+    }

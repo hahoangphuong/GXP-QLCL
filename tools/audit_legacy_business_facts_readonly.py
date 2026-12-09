@@ -296,6 +296,9 @@ def audit_fields(source: dict[int, dict], rows: list[dict], segments: list[dict]
         matches = by_case.get(ident, [])
         if len(matches) != 1:
             owner_discrepancies["CANONICAL_CASE_MISSING" if not matches else "CANONICAL_CASE_DUPLICATE"] += 1
+            # Preserve the source cohort count even when a canonical owner is
+            # missing/duplicated. Do not infer any source-field cross match.
+            visit_assessment_provenance["CASE_OWNER_NOT_UNIQUE"] += 1
             for field in counts:
                 counts[field]["CASE_OWNER_NOT_UNIQUE"] += 1
             continue

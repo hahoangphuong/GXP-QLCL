@@ -102,6 +102,26 @@ jobs:
           print("V112_DISPOSABLE_POSTGRES_INTEGRITY=PASS")
           PY
 
+      - name: Validate V119 actor-scoped idempotency on disposable PostgreSQL only
+        env:
+          GXP_V119_DISPOSABLE_POSTGRES: "1"
+        run: |
+          set -euo pipefail
+          test "${DATABASE_URL}" = "postgresql+psycopg://postgres:postgres@127.0.0.1:5432/gxp_qlcl_test"
+          python -m pytest -q -p no:cacheprovider \
+            tests/test_legacy_reconciliation_v119_disposable_idempotency_postgres.py \
+            | tee "${RUNNER_TEMP}/v119-idempotency-pg.log"
+          python - <<'PY'
+          from pathlib import Path
+          import os,re
+          raw=(Path(os.environ["RUNNER_TEMP"])/"v119-idempotency-pg.log").read_text()
+          assert re.search(r"(?m)^2 passed in [0-9.]+s\s*$",raw),(
+              "V119 requires two real disposable PostgreSQL tests with no skip"
+          )
+          assert not re.search(r"(?mi)^\d+ (skipped|failed|deselected|error)s?\b",raw)
+          print("V119_DISPOSABLE_IDEMPOTENCY=PASS")
+          PY
+
       - name: Validate PostgreSQL migration downgrade and re-upgrade
         env:
           A3_POSTGRES_MIGRATION_INTEGRATION: "1"

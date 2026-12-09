@@ -106,6 +106,9 @@ def classify_visits(source: str | None, owner: dict, segments: list[dict]) -> st
             return "VISIT_UNPARSED_TARGET_DATES_REVIEW"
         return ("VISIT_CANONICAL_STATE_MISSING_NO_DATES" if state_missing
                 else "VISIT_SOURCE_NONKNOWN_STATE_PRESERVED")
+    if not segments and state_missing and not _present(owner.get("inspected_on")) and not _present(owner.get("inspected_to_on")):
+        # Source parsing alone is not human validation or proof of importer data loss.
+        return "VISIT_CANONICAL_UNMATERIALIZED_REVIEW"
     if len(segments) != len(parsed.segments):
         return "VISIT_SEGMENT_COUNT_DIFFERENT"
     for real, expected in zip(segments, parsed.segments):
@@ -168,7 +171,7 @@ def audit_fields(source: dict[int, dict], rows: list[dict], segments: list[dict]
     alternate_owner_matches = {name: Counter() for name in text_source_kind_by_field}
     alternative_columns = {
         "assessment_result": ("outcome_result",),
-        "decision_reference": ("application_dossier_reference", "plan_decision_reference"),
+        "decision_reference": ("application_dossier_reference", "plan_decision_references"),
         "outcome_result": ("assessment_result", "final_evaluation"),
     }
     owner_discrepancies = Counter()
@@ -211,7 +214,13 @@ def audit_fields(source: dict[int, dict], rows: list[dict], segments: list[dict]
             if (field in alternate_owner_matches and _present(value)
                     and result not in {"EXACT_TEXT", "EMPTY_BOTH"}):
                 for alternative in alternative_columns[field]:
-                    if canonical.get(alternative) == value:
+                    candidate = canonical.get(alternative)
+                    if alternative == "plan_decision_references":
+                        # One Case may have several decisions; no arbitrary selection.
+                        matched = isinstance(candidate, (list, tuple)) and value in candidate
+                    else:
+                        matched = candidate == value
+                    if matched:
                         alternate_owner_matches[field][alternative] += 1
     if any(sum(c.values()) != len(source) for c in counts.values()):
         raise ValueError("BLOCKED=V64_CLASSIFICATION_SCOPE")
@@ -223,6 +232,14 @@ def audit_fields(source: dict[int, dict], rows: list[dict], segments: list[dict]
         "field_classes": {f: dict(sorted(c.items())) for f, c in counts.items()},
         "visit_source_state_counts": dict(sorted(visit_state_source.items())),
         "visit_canonical_state_counts": dict(sorted(visit_state_canonical.items())),
+        "visit_materialization_class_counts": {
+            "source_known_target_unmaterialized_review": counts["inspection_visits"].get(
+                "VISIT_CANONICAL_UNMATERIALIZED_REVIEW", 0),
+            "source_known_segments_different_review": (
+                counts["inspection_visits"].get("VISIT_SEGMENT_COUNT_DIFFERENT", 0)
+                + counts["inspection_visits"].get("VISIT_SEGMENT_CONTENT_DIFFERENT", 0)
+            ),
+        },
         "text_source_kind_counts": {
             f: dict(sorted(c.items())) for f, c in text_source_kind_by_field.items()
         },
@@ -277,12 +294,16 @@ def main() -> int:
                        o.decision_reference AS decision_reference,
                        o.outcome_result AS outcome_result,
                        o.final_evaluation AS final_evaluation,
-                       ip.decision_reference AS plan_decision_reference
+                       ip.decision_references AS plan_decision_references
                 FROM "case" c
                 LEFT JOIN case_application a ON a.case_id=c.id
                 LEFT JOIN case_assessment aa ON aa.case_id=c.id
                 LEFT JOIN inspection_outcome o ON o.case_id=c.id
-                LEFT JOIN inspection_plan ip ON ip.case_id=c.id
+                LEFT JOIN LATERAL (
+                    SELECT array_remove(array_agg(DISTINCT p.decision_reference), NULL)
+                           AS decision_references
+                    FROM inspection_plan p WHERE p.case_id=c.id
+                ) ip ON TRUE
                 WHERE c.legacy_inspection_id IS NOT NULL
                 ORDER BY c.legacy_inspection_id, c.id
                 LIMIT 20001

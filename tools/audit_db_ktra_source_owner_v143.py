@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import argparse
 from collections import Counter
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from hashlib import sha256
 import json
 from pathlib import Path
@@ -54,6 +54,12 @@ def category(source_value, actual_value):
     return "EXACT" if expected == observed else "DIFFERENT_REVIEW"
 
 def inspection_category(raw, owner):
+    # pyxlsb exposes 477 actual inspection date cells as Excel day serials.
+    # Preserve the raw V143 provenance file, normalize only for source parsing.
+    if isinstance(raw, (int, float)) and not isinstance(raw, bool):
+        if not (raw == int(raw) and 1 <= raw <= 2958465):
+            return "SOURCE_UNRESOLVED"
+        raw = (date(1899, 12, 30) + timedelta(days=int(raw))).isoformat()
     parsed = parse_legacy_inspection_periods(raw)
     if parsed.state != InspectionPeriodSourceState.KNOWN:
         return "SOURCE_UNRESOLVED"

@@ -77,3 +77,13 @@ def test_bad_population_blocks(mutation,code):
     if mutation=="unrelated_target":targets[0]["legacy_inspection_id"]=99999
     with pytest.raises(ValueError,match="BLOCKED=V143_"+code):
         compare_source_owner(source,targets)
+
+@pytest.mark.parametrize("raw,observed,expected", [
+    (41501, date(2013,8,15), "EXACT_SINGLE_PERIOD"),
+    (41501.0, date(2013,8,15), "EXACT_SINGLE_PERIOD"),
+    (0, None, "SOURCE_UNRESOLVED"),
+    (41501.5, None, "SOURCE_UNRESOLVED"),
+])
+def test_v143_excel_serial_inspection_day(raw, observed, expected):
+    assert inspection_category(raw, {"inspected_on": observed,
+                                     "inspected_to_on": observed}) == expected

@@ -259,7 +259,7 @@ def _runtime_storage_env(path: str) -> dict[str, str]:
         require(False, "RUNTIME_ENV_QUOTING_OR_SHAPE")
     config = {key: value for key, value in source.items() if key in allowed}
     for value in config.values():
-        require(isinstance(value, str) and not any(c in value for c in ("\\x00", "\\n", "\\r")),
+        require(isinstance(value, str) and not any(c in value for c in ("\x00", "\n", "\r")),
                 "RUNTIME_ENV_SHAPE")
     require(config.get("STORAGE_CLASS") == "synology_smb",
             "UNSUPPORTED_STORAGE_ADAPTER")

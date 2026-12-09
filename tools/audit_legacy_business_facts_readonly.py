@@ -280,6 +280,10 @@ def source_cases(snapshot: dict) -> dict[int, dict]:
 
 def audit_fields(source: dict[int, dict], rows: list[dict], segments: list[dict], minutes_children: list[dict] | None = None, audit_footprints: dict[str, int] | None = None) -> dict:
     """Cross-owner audit with explicit cardinality guards and aggregate output."""
+    if audit_footprints is not None and any(
+        type(value) is not int or value < 0 for value in audit_footprints.values()
+    ):
+        raise ValueError("BLOCKED=V88_FOOTPRINT_SHAPE")
     by_case: dict[int, list[dict]] = defaultdict(list)
     outcomes = set()
     for record in rows:
@@ -617,8 +621,6 @@ def audit_fields(source: dict[int, dict], rows: list[dict], segments: list[dict]
         if audit_footprints is None:
             assessment_audit = outcome_audit = "NOT_QUERIED"
         else:
-            if any(type(value) is not int or value < 0 for value in audit_footprints.values()):
-                raise ValueError("BLOCKED=V88_FOOTPRINT_SHAPE")
             assessment_id = canonical.get("assessment_id")
             outcome_id = canonical.get("outcome_id")
             assessment_audit = (

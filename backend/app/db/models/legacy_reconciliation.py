@@ -13,7 +13,7 @@ from sqlalchemy import (
 )
 from sqlalchemy.orm import Mapped, mapped_column
 
-from backend.app.db.base import Base, UUIDPrimaryKeyMixin
+from backend.app.db.base import Base, UUIDPrimaryKeyMixin, UUID_TEXT_SAFE
 
 
 REVIEW_ROUTE_CODES = (
@@ -122,7 +122,7 @@ class LegacyReconciliationReviewEvent(UUIDPrimaryKeyMixin, Base):
         ForeignKey("legacy_reconciliation_review.id"), nullable=False
     )
     sequence_no: Mapped[int] = mapped_column(Integer, nullable=False)
-    previous_event_id: Mapped[str | None] = mapped_column(nullable=True)
+    previous_event_id: Mapped[str | None] = mapped_column(UUID_TEXT_SAFE, nullable=True)
     event_type: Mapped[str] = mapped_column(String(32), nullable=False)
     actor_user_id: Mapped[str] = mapped_column(
         ForeignKey("app_user.id"), nullable=False

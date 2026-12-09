@@ -294,15 +294,22 @@ def _runtime_storage_env(path: str) -> dict[str, str]:
     parts = [part for part in root.lstrip("\\").split("\\") if part]
     require(root.startswith("\\\\") and len(parts) >= 2,
             "INSPECTION_ROOT_NOT_UNC")
-    # Never inherit the storage factory's 60-second default in this audit.
-    config.setdefault("SMB_CONNECTION_TIMEOUT_SECONDS", "8")
-    for key in ("SMB_PORT", "SMB_CONNECTION_TIMEOUT_SECONDS"):
-        if key in config:
-            value = config[key]
-            require(value.isascii() and value.isdecimal(), "SMB_NUMERIC_CONFIG")
-            number = int(value)
-            require((1 <= number <= 65535) if key == "SMB_PORT"
-                    else (1 <= number <= 15), "SMB_NUMERIC_CONFIG")
+    # Validate the configured port without changing it. Distinguish its
+    # failures from a connection-timeout policy mismatch.
+    port = config.get("SMB_PORT", "445")
+    require(bool(port) and port.isascii() and port.isdecimal() and
+            len(port) <= 5 and 1 <= int(port) <= 65535,
+            "SMB_PORT_INVALID")
+    configured_timeout = config.get("SMB_CONNECTION_TIMEOUT_SECONDS", "60")
+    require(bool(configured_timeout) and configured_timeout.isascii()
+            and configured_timeout.isdecimal()
+            and len(configured_timeout) <= 6
+            and 1 <= int(configured_timeout) <= 86400,
+            "SMB_TIMEOUT_INVALID")
+    # An operational timeout of 60s is allowed by the production adapter,
+    # but cannot dictate the bounded read-only audit's latency budget.
+    # Only the ephemeral in-memory config is lowered, never runtime.env.
+    config["SMB_CONNECTION_TIMEOUT_SECONDS"] = str(min(int(configured_timeout), 8))
     return config
 
 

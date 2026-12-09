@@ -136,3 +136,36 @@ def test_v64_owner_cardinality_and_orphan_segment_fences():
         assert count == {"CASE_OWNER_NOT_UNIQUE": 1}
     with pytest.raises(ValueError, match="V64_ORPHAN_SEGMENT"):
         audit_fields(src, [canonical_row()], [{"outcome_id": "other", "ordinal": 1}])
+
+
+def test_v65_missing_canonical_period_state_does_not_mask_child_integrity():
+    owner = canonical_row()
+    owner["inspection_period_state"] = None
+    assert classify_visits(source_row()["inspected_at"], owner, segments_single()) == (
+        "VISIT_CANONICAL_STATE_MISSING_SEGMENTS_EXACT"
+    )
+    assert classify_visits(source_row()["inspected_at"], owner, []) == (
+        "VISIT_SEGMENT_COUNT_DIFFERENT"
+    )
+    owner["inspected_to_on"] = date(2025, 10, 18)
+    assert classify_visits(source_row()["inspected_at"], owner, segments_single()) == (
+        "VISIT_SINGLETON_SCALAR_DIFFERENT"
+    )
+
+
+def test_v65_missing_canonical_period_state_without_dates_distinct_from_source():
+    row = canonical_row()
+    row.update(inspection_period_state=None, inspected_on=None, inspected_to_on=None)
+    assert classify_visits("", row, []) == "VISIT_CANONICAL_STATE_MISSING_NO_DATES"
+    row["inspected_on"] = date(2024, 1, 1)
+    assert classify_visits("", row, []) == "VISIT_UNPARSED_TARGET_DATES_REVIEW"
+
+
+def test_v65_owner_provenance_summary_never_emits_source_strings():
+    source = source_row()
+    source["assessment_result"] = "-"
+    result = audit_fields({1: source}, [canonical_row()], segments_single())
+    assert result["text_source_kind_counts"]["assessment_result"] == {"DASH_SENTINEL": 1}
+    assert result["visit_source_state_counts"] == {"KNOWN": 1}
+    assert result["visit_canonical_state_counts"] == {"KNOWN": 1}
+    assert result["source_values_exported"] is False

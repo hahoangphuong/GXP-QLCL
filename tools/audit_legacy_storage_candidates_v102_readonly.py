@@ -53,6 +53,9 @@ def select_probe_cohort(source: dict[int, dict], owners: list[dict]) -> list[dic
         seen.add(ident)
         n_segments = owner.get("segment_count")
         require(type(n_segments) is int and n_segments == 0, "SEGMENT_BASELINE")
+        # V92 gates on the persisted inspection_outcome owner FK. Do not
+        # silently classify a missing SQL projection as a real missing owner.
+        require("outcome_id" in owner, "OUTCOME_PROJECTION")
         mismatch = classify_v93_scalar_mismatch(
             source[ident].get("inspected_at"), owner, []
         )
@@ -345,6 +348,7 @@ def main() -> int:
             owners = [dict(row) for row in conn.execute(text("""
                 SELECT c.legacy_inspection_id AS legacy_id,
                        c.legacy_inspection_code, s.legacy_site_id AS site_legacy_id,
+                       o.id AS outcome_id,
                        o.inspected_on, o.inspected_to_on, o.inspection_period_state,
                        (SELECT count(*)::integer FROM inspection_period_segment ps
                         WHERE ps.inspection_outcome_id=o.id) AS segment_count,

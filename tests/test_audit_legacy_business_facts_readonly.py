@@ -42,6 +42,9 @@ def canonical_row():
         "recorded_decision_count": 0,
         "recorded_decision_references": [],
         "recorded_decision_document_binding_count": 0,
+        "bbkt_reference": None,
+        "minutes_legacy_raw": None,
+        "minutes_child_count": 0,
     }
 
 

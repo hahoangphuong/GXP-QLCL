@@ -309,6 +309,8 @@ def audit_fields(source: dict[int, dict], rows: list[dict], segments: list[dict]
     visit_assessment_provenance = Counter()
     final_evaluation_overlap = Counter()
     cross_owner_joint_evidence = Counter()  # disjoint 2x2; never authorizes migration
+    owner_target_provenance = Counter()  # disjoint target-state diagnostics
+    owner_evidence_by_visit_storage = Counter()  # disjoint cross-owner / visit source matrix
     decision_reference_plan_scope = Counter()
     decision_plan_reference_profile = Counter()
     decision_recorded_source_profile = Counter()
@@ -350,6 +352,8 @@ def audit_fields(source: dict[int, dict], rows: list[dict], segments: list[dict]
             # missing/duplicated. Do not infer any source-field cross match.
             visit_assessment_provenance["CASE_OWNER_NOT_UNIQUE"] += 1
             cross_owner_joint_evidence["CASE_OWNER_NOT_UNIQUE"] += 1
+            owner_target_provenance["CASE_OWNER_NOT_UNIQUE"] += 1
+            owner_evidence_by_visit_storage["CASE_OWNER_NOT_UNIQUE"] += 1
             decision_all_case_source_record_profile["CASE_OWNER_NOT_UNIQUE"] += 1
             for field in counts:
                 counts[field]["CASE_OWNER_NOT_UNIQUE"] += 1
@@ -563,10 +567,48 @@ def audit_fields(source: dict[int, dict], rows: list[dict], segments: list[dict]
             ] += 1
         # These independent source fields can overlap within one Case.
         # Equality is evidence for review, not proof of importer provenance.
-        cross_owner_joint_evidence[
+        overlap_class = (
             ("ASSESSMENT_IN_OUTCOME" if assessment_candidate else "ASSESSMENT_NOT_IN_OUTCOME")
             + "__" + ("GRADE_IN_FINAL" if final_evaluation_candidate else "GRADE_NOT_IN_FINAL")
+        )
+        cross_owner_joint_evidence[overlap_class] += 1
+        # The primary owner may be empty or hold a different value. This
+        # distinction must survive triage: a populated owner could represent
+        # a legitimate post-import edit and must never be overwritten.
+        assessment_target = (
+            "CHILD_MISSING" if canonical.get("assessment_id") is None
+            else classify_text(source_assessment, canonical.get("assessment_result"))
+        )
+        grade_target = (
+            "CHILD_MISSING" if canonical.get("outcome_id") is None
+            else classify_text(legacy_outcome, canonical.get("outcome_result"))
+        )
+        if assessment_candidate and assessment_target != "SOURCE_PRESENT_TARGET_EMPTY":
+            raise ValueError("BLOCKED=V87_ASSESSMENT_TARGET_CONTRADICTION")
+        if final_evaluation_candidate and grade_target not in {
+            "SOURCE_PRESENT_TARGET_EMPTY", "TEXT_DIFFERENT_REVIEW",
+        }:
+            raise ValueError("BLOCKED=V87_GRADE_TARGET_CONTRADICTION")
+        owner_target_provenance[
+            overlap_class + "__ASSESSMENT_" + assessment_target
+            + "__GRADE_" + grade_target
         ] += 1
+        # Independent visit-storage evidence differentiates likely importer
+        # storage legacy from segment materialization. Never use it to infer
+        # a reviewed/approved visit period or provenance of manual changes.
+        if source_visit_state != InspectionPeriodSourceState.KNOWN.value:
+            visit_storage = "SOURCE_VISIT_NOT_KNOWN"
+        else:
+            child_segments = child_map[canonical["outcome_id"]] if canonical.get("outcome_id") is not None else []
+            if child_segments:
+                visit_storage = "SEGMENTS_PRESENT"
+            elif _present(canonical.get("inspected_on")) and _present(canonical.get("inspected_to_on")):
+                visit_storage = "NO_SEGMENTS_BOTH_SCALARS"
+            elif _present(canonical.get("inspected_on")) or _present(canonical.get("inspected_to_on")):
+                visit_storage = "NO_SEGMENTS_PARTIAL_SCALAR"
+            else:
+                visit_storage = "NO_SEGMENTS_NO_SCALARS"
+        owner_evidence_by_visit_storage[overlap_class + "__" + visit_storage] += 1
         # No claim of issued status from the presence of a plan reference.
         if (canonical.get("outcome_id") is not None
                 and _present(row.get("decision_reference"))
@@ -765,6 +807,21 @@ def audit_fields(source: dict[int, dict], rows: list[dict], segments: list[dict]
         raise ValueError("BLOCKED=V71_FINAL_EVALUATION_SCOPE")
     if sum(cross_owner_joint_evidence.values()) != len(source):
         raise ValueError("BLOCKED=V86_JOINT_SCOPE")
+    if sum(owner_target_provenance.values()) != len(source):
+        raise ValueError("BLOCKED=V87_TARGET_SCOPE")
+    if sum(owner_evidence_by_visit_storage.values()) != len(source):
+        raise ValueError("BLOCKED=V87_VISIT_SCOPE")
+    for cohort, total in cross_owner_joint_evidence.items():
+        if sum(n for name, n in owner_target_provenance.items()
+               if name == cohort or name.startswith(cohort + "__")) != total:
+            raise ValueError("BLOCKED=V87_TARGET_MARGINAL")
+        if sum(n for name, n in owner_evidence_by_visit_storage.items()
+               if name == cohort or name.startswith(cohort + "__")) != total:
+            raise ValueError("BLOCKED=V87_VISIT_MARGINAL")
+    for storage, total in visit_storage_shapes.items():
+        if sum(n for name, n in owner_evidence_by_visit_storage.items()
+               if name.endswith("__" + storage)) != total:
+            raise ValueError("BLOCKED=V87_STORAGE_MARGINAL")
     if sum(v for k, v in cross_owner_joint_evidence.items()
            if k.startswith("ASSESSMENT_IN_OUTCOME__")) != sum(misplaced_assessment_overlap.values()):
         raise ValueError("BLOCKED=V86_ASSESSMENT_JOINT_MARGINAL")
@@ -891,6 +948,8 @@ def audit_fields(source: dict[int, dict], rows: list[dict], segments: list[dict]
         "visit_assessment_provenance_matrix": dict(sorted(visit_assessment_provenance.items())),
         "final_evaluation_alternate_owner_classes": dict(sorted(final_evaluation_overlap.items())),
         "cross_owner_joint_evidence_disjoint": dict(sorted(cross_owner_joint_evidence.items())),
+        "owner_target_provenance_disjoint": dict(sorted(owner_target_provenance.items())),
+        "owner_evidence_by_visit_storage_disjoint": dict(sorted(owner_evidence_by_visit_storage.items())),
         "decision_reference_plan_scope": dict(sorted(decision_reference_plan_scope.items())),
         "decision_plan_reference_profile": dict(sorted(decision_plan_reference_profile.items())),
         "decision_recorded_source_profile": dict(sorted(decision_recorded_source_profile.items())),

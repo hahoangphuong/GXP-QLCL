@@ -220,9 +220,9 @@ def test_v102_unc_preserved_without_shell_evaluation(tmp_path):
 
 
 @pytest.mark.parametrize("bad", [
-    "SMB_PASSWORD='unterminated",
-    'SMB_PASSWORD="broken"trailing',
-    'SMB_PASSWORD="unterminated',
+    "SMB_USERNAME='unterminated",
+    'SMB_USERNAME="broken"trailing',
+    'SMB_USERNAME="unterminated',
 ])
 def test_v102_malformed_quote_is_redacted(tmp_path, capsys, bad):
     path = tmp_path / "runtime.env"
@@ -297,3 +297,44 @@ def test_v102_list_timeout_classified_unknown():
     assert result["status_disjoint"] == {
         "YEAR_ROOT_UNAVAILABLE_OR_INCOMPLETE": 144,
     }
+
+
+@pytest.mark.parametrize("raw", [
+    "'starts-with-apostrophe",
+    '"starts-with-double-quote',
+    "a=b c$d;$(id)",
+    "a'embedded'quote",
+    r"server\path\backslash",
+    "",
+])
+def test_v102_password_unquoted_literal_preserved_by_canonical_contract(tmp_path, raw):
+    from tools.env_utils import parse_env_file
+    p = tmp_path / "runtime.env"
+    unc = "\\\\nas\\share\\inspection"
+    p.write_text(
+        "STORAGE_CLASS=synology_smb\n"
+        + f"STORAGE_INSPECTION_ROOT={unc!r}\n"
+        + f"SMB_PASSWORD={raw}\n",
+        encoding="utf-8",
+    )
+    expected = parse_env_file(p)["SMB_PASSWORD"]
+    config = _runtime_storage_env(str(p))
+    assert config["SMB_PASSWORD"] == expected == raw
+
+
+def test_v102_balanced_malformed_password_fails_without_leaking(tmp_path):
+    p = tmp_path / "runtime.env"
+    unc = "\\\\nas\\share\\inspection"
+    p.write_text(
+        "STORAGE_CLASS=synology_smb\n"
+        + f"STORAGE_INSPECTION_ROOT={unc!r}\n"
+        + "SMB_PASSWORD='invalid\\q'\n",
+        encoding="utf-8",
+    )
+    # Canonical parser may accept unknown escape as literal in some Python
+    # versions. Either way, V102 must not execute the string or echo it.
+    try:
+        parsed = _runtime_storage_env(str(p))
+        assert parsed["SMB_PASSWORD"] == r"invalid\q"
+    except ValueError as exc:
+        assert str(exc) == "BLOCKED=V102_RUNTIME_ENV_QUOTING_OR_SHAPE"

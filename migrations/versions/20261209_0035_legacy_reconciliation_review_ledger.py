@@ -69,6 +69,8 @@ def require_separate_migration_actor(conn):
 
 def upgrade():
     require_separate_migration_actor(op.get_bind())
+    # Unique parent index works on PostgreSQL and SQLite without rebuilding Case.
+    op.create_index("uq_case_id_site_legacy_review", "case", ["id", "site_id"], unique=True)
     op.create_table(
         "legacy_reconciliation_review",
         sa.Column("id", UUID_TEXT_SAFE, primary_key=True),
@@ -85,6 +87,10 @@ def upgrade():
                   nullable=False),
         sa.Column("opened_at", sa.DateTime(timezone=True), nullable=False,
                   server_default=sa.func.now()),
+        sa.ForeignKeyConstraint(
+            ["case_id", "site_id"], ["case.id", "case.site_id"],
+            name="fk_legacy_review_case_site", onupdate="RESTRICT", ondelete="RESTRICT",
+        ),
         sa.UniqueConstraint("case_id", "source_snapshot_sha256",
                             name="uq_legacy_review_case_snapshot"),
         sa.CheckConstraint("length(source_snapshot_sha256) = 64",
@@ -271,3 +277,4 @@ def downgrade():
     op.drop_index("ix_legacy_review_site_route",
                   table_name="legacy_reconciliation_review")
     op.drop_table("legacy_reconciliation_review")
+    op.drop_index("uq_case_id_site_legacy_review", table_name="case")

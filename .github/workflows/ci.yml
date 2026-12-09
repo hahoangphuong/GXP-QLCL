@@ -81,6 +81,20 @@ jobs:
           print("V118_DRAFT_DENY_ALL_CONTRACT=PASS")
           PY
 
+      - name: Validate V139 Case-Site integrity (23 no-skip cases)
+        run: |
+          set -euo pipefail
+          python -m pytest -q -p no:cacheprovider \
+            tests/test_legacy_reconciliation_v139_case_site.py \
+            | tee "${RUNNER_TEMP}/v139-case-site.log"
+          python - <<'PY'
+          import os,re
+          from pathlib import Path
+          raw=(Path(os.environ["RUNNER_TEMP"])/"v139-case-site.log").read_text()
+          assert re.search(r"(?m)^23 passed in [0-9.]+s\s*$",raw)
+          print("V139_CASE_SITE_INTEGRITY=PASS")
+          PY
+
       - name: Validate V138 migration and runtime isolation (70 no-skip cases)
         run: |
           set -euo pipefail

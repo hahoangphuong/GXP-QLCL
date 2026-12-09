@@ -82,9 +82,10 @@ def pg():
         with scoped.begin() as conn:
             assert conn.scalar(sa.text("SELECT current_schema()")) == schema
             for parent in ("case", "site", "app_user"):
-                conn.exec_driver_sql(
-                    'CREATE TABLE "' + parent + '" (id UUID PRIMARY KEY)'
-                )
+                columns = "id UUID PRIMARY KEY"
+                if parent == "case":
+                    columns += ", site_id UUID NOT NULL"
+                conn.exec_driver_sql('CREATE TABLE "' + parent + '" (' + columns + ')')
             ids = {
                 "case-id": str(uuid4()),
                 "site-id": str(uuid4()),
@@ -92,9 +93,13 @@ def pg():
             }
             for parent, alias in (("case", "case-id"), ("site", "site-id"),
                                   ("app_user", "user-id")):
-                conn.execute(sa.text(
-                    'INSERT INTO "' + parent + '" (id) VALUES (:id)'
-                ), {"id": ids[alias]})
+                if parent == "case":
+                    conn.execute(sa.text('INSERT INTO "case" (id, site_id) VALUES (:id, :site)'),
+                                 {"id": ids[alias], "site": ids["site-id"]})
+                else:
+                    conn.execute(sa.text(
+                        'INSERT INTO "' + parent + '" (id) VALUES (:id)'
+                    ), {"id": ids[alias]})
             revision = _revision()
             with Operations.context(MigrationContext.configure(conn)):
                 revision.upgrade()
@@ -153,6 +158,28 @@ def test_v112_postgres_constraints_triggers_concurrency_and_downgrade(pg):
         _review(conn, ids, review1, snapshot="a" * 64)
         _review(conn, ids, review2, snapshot="b" * 64)
         _event(conn, ids, review1, event1)
+
+    # V139: real PostgreSQL FK rejects a different existing Site and reparenting.
+    other_site = str(uuid4())
+    with engine.begin() as conn:
+        conn.execute(sa.text("INSERT INTO site (id) VALUES (:id)"), {"id": other_site})
+    for sql, params in (
+        ("""INSERT INTO legacy_reconciliation_review
+           (id,case_id,site_id,source_snapshot_sha256,evidence_route,opened_by_user_id)
+           VALUES (:id,:case,:site,:sha,'EXACT_IDENTITY_FOLDER_METADATA_ONLY',:user)""",
+         {"id": str(uuid4()), "case": ids["case-id"], "site": other_site,
+          "sha": "c" * 64, "user": ids["user-id"]}),
+        ('UPDATE "case" SET site_id=:site WHERE id=:case',
+         {"site": other_site, "case": ids["case-id"]}),
+    ):
+        with pytest.raises(IntegrityError) as exc:
+            with engine.begin() as conn:
+                conn.execute(sa.text(sql), params)
+        assert getattr(exc.value.orig, "sqlstate", None) == "23503"
+        assert "fk_legacy_review_case_site" in str(exc.value)
+    with engine.connect() as conn:
+        assert str(conn.scalar(sa.text('SELECT site_id FROM "case" WHERE id=:id'),
+                               {"id": ids["case-id"]})) == ids["site-id"]
 
     # Test invalid writes without changing real table state.
     checks = [
@@ -291,9 +318,10 @@ def test_v112_empty_ledger_downgrade_reupgrade(pg):
         with empty.begin() as conn:
             assert conn.scalar(sa.text("SELECT current_schema()")) == schema
             for parent in ("case", "site", "app_user"):
-                conn.exec_driver_sql(
-                    'CREATE TABLE "' + parent + '" (id UUID PRIMARY KEY)'
-                )
+                columns = "id UUID PRIMARY KEY"
+                if parent == "case":
+                    columns += ", site_id UUID NOT NULL"
+                conn.exec_driver_sql('CREATE TABLE "' + parent + '" (' + columns + ')')
             revision = _revision()
             with Operations.context(MigrationContext.configure(conn)):
                 revision.upgrade()

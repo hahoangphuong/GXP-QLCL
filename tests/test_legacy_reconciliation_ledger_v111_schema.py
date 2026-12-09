@@ -54,10 +54,17 @@ def db():
     with engine.begin() as conn:
         conn.exec_driver_sql("PRAGMA foreign_keys=ON")
         for table in ("case", "site", "app_user"):
-            conn.exec_driver_sql(f'CREATE TABLE "{table}" (id VARCHAR(36) PRIMARY KEY)')
+            columns = "id VARCHAR(36) PRIMARY KEY"
+            if table == "case":
+                columns += ", site_id VARCHAR(36) NOT NULL"
+            conn.exec_driver_sql(f'CREATE TABLE "{table}" ({columns})')
         for table in ("case", "site", "app_user"):
-            conn.execute(sa.text(f'INSERT INTO "{table}" (id) VALUES (:id)'),
-                         {"id": table + "-id"})
+            if table == "case":
+                conn.execute(sa.text('INSERT INTO "case" (id, site_id) VALUES (:id, :site)'),
+                             {"id": "case-id", "site": "site-id"})
+            else:
+                conn.execute(sa.text(f'INSERT INTO "{table}" (id) VALUES (:id)'),
+                             {"id": table + "-id"})
         revision = _revision()
         context = MigrationContext.configure(conn)
         with Operations.context(context):
@@ -196,7 +203,10 @@ def test_v111_downgrade_empty_tables_is_reversible():
     engine = sa.create_engine("sqlite+pysqlite:///:memory:")
     with engine.begin() as conn:
         for table in ("case", "site", "app_user"):
-            conn.exec_driver_sql(f'CREATE TABLE "{table}" (id VARCHAR(36) PRIMARY KEY)')
+            columns = "id VARCHAR(36) PRIMARY KEY"
+            if table == "case":
+                columns += ", site_id VARCHAR(36) NOT NULL"
+            conn.exec_driver_sql(f'CREATE TABLE "{table}" ({columns})')
         with Operations.context(MigrationContext.configure(conn)):
             r = _revision()
             r.upgrade()

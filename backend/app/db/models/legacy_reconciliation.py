@@ -57,6 +57,10 @@ class LegacyReconciliationReview(UUIDPrimaryKeyMixin, Base):
     )
 
     __table_args__ = (
+        ForeignKeyConstraint(
+            ["case_id", "site_id"], ["case.id", "case.site_id"],
+            name="fk_legacy_review_case_site", onupdate="RESTRICT", ondelete="RESTRICT",
+        ),
         UniqueConstraint("case_id", "source_snapshot_sha256",
                          name="uq_legacy_review_case_snapshot"),
         Index("ix_legacy_review_site_route", "site_id", "evidence_route"),

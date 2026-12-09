@@ -986,3 +986,64 @@ def test_v78_matching_source_but_recorded_decision_is_not_in_95_case_cohort():
     assert report["decision_all_case_source_record_profile"] == {
         "EXACT_TEXT__ONE": 1
     }
+
+
+@pytest.mark.parametrize("decision_source,expected_prefix", [
+    ("QĐ-001", "EXACT_TEXT"),
+    ("", "EMPTY_BOTH"),
+])
+@pytest.mark.parametrize("visit_source,expected_visit", [
+    ("15-17/10/2025", "NO_START_MISMATCH"),
+    ("-", "SOURCE_VISIT_NOT_KNOWN"),
+])
+def test_v79_unrecorded_decision_visit_evidence_is_triage_only(
+    decision_source, expected_prefix, visit_source, expected_visit
+):
+    source = source_row()
+    source["decision_reference"] = decision_source
+    source["inspected_at"] = visit_source
+    canonical = canonical_row()
+    canonical.update(
+        decision_reference=decision_source or None,
+        recorded_decision_count=0,
+        recorded_decision_references=[],
+        recorded_decision_document_binding_count=0,
+        inspected_on=date(2025, 10, 15) if visit_source != "-" else None,
+        inspected_to_on=date(2025, 10, 17) if visit_source != "-" else None,
+        inspection_period_state="KNOWN" if visit_source != "-" else None,
+    )
+    report = audit_fields({1: source}, [canonical],
+        segments_single() if visit_source != "-" else [])
+    assert report["decision_no_record_visit_assessment_matrix"] == {
+        expected_prefix + "__" + expected_visit +
+        "__NO_ASSESSMENT_ALTERNATE_OWNER": 1
+    }
+    assert report["decision_all_case_source_record_profile"] == {
+        expected_prefix + "__NONE": 1
+    }
+    assert report["database_writes"] == 0
+
+
+def test_v79_alternate_assessment_does_not_fabricate_qdkt_record():
+    canonical = canonical_row()
+    canonical.update(
+        decision_reference="QĐ-001", assessment_result=None,
+        outcome_result="Đạt",
+        recorded_decision_count=0,
+        recorded_decision_references=[],
+    )
+    report = audit_fields({1: source_row()}, [canonical], segments_single())
+    assert report["decision_no_record_visit_assessment_matrix"] == {
+        "EXACT_TEXT__NO_START_MISMATCH__ASSESSMENT_ALTERNATE_OWNER": 1
+    }
+    assert report["decision_recorded_source_profile"] == {}
+    assert report["historical_writes_authorized"] == 0
+
+
+def test_v79_canonical_owner_duplicate_not_treated_as_no_decision_proof():
+    owner = canonical_row()
+    report = audit_fields({1: source_row()}, [owner, deepcopy(owner)], [])
+    assert report["decision_no_record_visit_assessment_matrix"] == {}
+    assert report["decision_all_case_source_record_profile"] == {
+        "CASE_OWNER_NOT_UNIQUE": 1
+    }

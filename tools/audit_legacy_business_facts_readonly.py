@@ -291,6 +291,7 @@ def audit_fields(source: dict[int, dict], rows: list[dict], segments: list[dict]
     decision_all_case_source_record_profile = Counter()
     decision_exact_without_record_plan_evidence = Counter()
     decision_no_record_visit_assessment_matrix = Counter()
+    decision_no_record_minutes_evidence = Counter()
     # Do not treat case_application.dossier_reference as independent evidence:
     # the prospective importer populates it from the same db.ktra Q. định cell.
     alternative_columns = {
@@ -425,6 +426,11 @@ def audit_fields(source: dict[int, dict], rows: list[dict], segments: list[dict]
                 + ("ASSESSMENT_ALTERNATE_OWNER" if assessment_candidate
                    else "NO_ASSESSMENT_ALTERNATE_OWNER")
             ] += 1
+            # V80: original B. bản and its compatibility scalar are only
+            # minutes-reference evidence, not proof of signed QDKT.
+            minutes_class = classify_text(row.get("bbkt_reference"),
+                                          canonical.get("bbkt_reference"))
+            decision_no_record_minutes_evidence[owner_ref + "__" + minutes_class] += 1
         # Keep final evaluation as an alternate-owner coincidence only.
         # Never interpret it as an issued/accepted outcome.
         legacy_outcome = row.get("outcome_result")
@@ -668,6 +674,9 @@ def audit_fields(source: dict[int, dict], rows: list[dict], segments: list[dict]
                      if key.startswith(cohort + "__"))
         if actual != expected:
             raise ValueError("BLOCKED=V79_NO_RECORDED_DECISION_COHORT")
+        if sum(value for key, value in decision_no_record_minutes_evidence.items()
+               if key.startswith(cohort + "__")) != expected:
+            raise ValueError("BLOCKED=V80_MINUTES_EVIDENCE_SCOPE")
     for owner_class, counts_per_class in counts.items():
         if owner_class != "decision_reference":
             continue
@@ -743,6 +752,9 @@ def audit_fields(source: dict[int, dict], rows: list[dict], segments: list[dict]
         "decision_no_record_visit_assessment_matrix": dict(
             sorted(decision_no_record_visit_assessment_matrix.items())
         ),
+        "decision_no_record_minutes_evidence": dict(
+            sorted(decision_no_record_minutes_evidence.items())
+        ),
         "legacy_case_ids_exported": 0,
         "source_values_exported": False,
         "historical_edits_reviewed": False,
@@ -789,6 +801,7 @@ def main() -> int:
                        o.inspected_to_on AS inspected_to_on,
                        o.inspection_period_state AS inspection_period_state,
                        o.decision_reference AS decision_reference,
+                       o.bbkt_reference AS bbkt_reference,
                        o.outcome_result AS outcome_result,
                        o.final_evaluation AS final_evaluation,
                        ip.decision_references AS plan_decision_references,

@@ -25,9 +25,9 @@ def owners():
         "site_legacy_id": i + 1,
         "legacy_inspection_code": f"KT-{i + 1}",
     } for i in range(1496)]
-    result[500]["legacy_inspection_code"] = "KT-999"
+    result[500]["legacy_inspection_code"] = "KT-2999"
     result[500]["site_legacy_id"] = 30
-    result[501]["legacy_inspection_code"] = "KT-998"
+    result[501]["legacy_inspection_code"] = "KT-2998"
     result[501]["site_legacy_id"] = 800
     return result
 
@@ -42,8 +42,8 @@ def year_rows(year):
         for i in sorted(matched)
     ]
     rows.extend([
-        ("Different inspection (ID-30) (KT-999)", True),
-        ("Other site code (ID-31) (KT-998)", True),
+        ("Different inspection (ID-30) (KT-2999)", True),
+        ("Other site code (ID-31) (KT-2998)", True),
         ("Orphan code (ID-122) (KT-77777)", True),
         ("Unspecified inspection (ID-123)", True),
     ])
@@ -87,7 +87,7 @@ def test_v105_owner_crosscheck_four_site_only_cases_without_side_effects():
     assert report["document_binaries_opened"] is False
     assert report["database_writes"] == report["storage_bindings_written"] == 0
     serialized = json.dumps(report)
-    for sensitive in ("KT-999", "KT-998", "KT-77777", "Facility (ID-"):
+    for sensitive in ("KT-2999", "KT-2998", "KT-77777", "Facility (ID-"):
         assert sensitive not in serialized
 
 

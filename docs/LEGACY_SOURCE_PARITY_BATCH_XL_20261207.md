@@ -1778,3 +1778,8 @@ V71 read-only VM replay on 2026-12-09 passed with 1,496 canonical Case, 0 DB wri
 To avoid treating the 1,220 plan references as one homogenous owner error, V72 adds `decision_plan_reference_profile`. Only cases with source-present/target-empty `Q. định` enter this profile. Their distinct non-null plan references are grouped by multiplicity (ZERO, ONE, TWO, THREE_OR_MORE) and comparison (`EXACT_STRING_ONLY`, `TRIM_ONLY_REVIEW`, `NO_REFERENCE_MATCH_REVIEW`). A whitespace-only coincidence is explicitly *not* a canonical Match, and an existing plan is not evidence of issuance; values are never exported or used to modify PostgreSQL. New fail-closed gates enforce profile cardinality against the 1,220 source-present/target-empty cases and exact-string profile against the existing independent reference-match tally.
 
 CI and source-pinned replay must qualify V72 before reporting new counts. Do not change original `inspection_plan`, `inspection_outcome`, `case_assessment`, or human review ledger; still no historical writes, merge or deploy.
+
+
+### V72 fail-closed blank-reference guard
+
+A plan reference array aggregated from PostgreSQL may contain empty or whitespace-only entries. V72 now ignores those entries when calculating the number of nonempty plan references and when comparing exact or trim-only textual coincidences. An empty/whitespace-only collection is classed `ZERO__NO_REFERENCE_MATCH_REVIEW`, not evidence of another decision. Unexpected nonstring reference values fail closed. The raw database and source text remain unchanged; neither reference matching nor plan record existence is proof of issuance.

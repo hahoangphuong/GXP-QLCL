@@ -277,6 +277,8 @@ def audit_fields(source: dict[int, dict], rows: list[dict], segments: list[dict]
         ("assessment_result", "decision_reference", "outcome_result")}
     alternate_owner_matches = {name: Counter() for name in text_source_kind_by_field}
     misplaced_assessment_overlap = Counter()
+    # Cross-tab the two suspected historical importer patterns; only counts.
+    visit_assessment_provenance = Counter()
     # Do not treat case_application.dossier_reference as independent evidence:
     # the prospective importer populates it from the same db.ktra Q. định cell.
     alternative_columns = {
@@ -304,6 +306,7 @@ def audit_fields(source: dict[int, dict], rows: list[dict], segments: list[dict]
         )
         visit_state_canonical[canonical_bucket] += 1
         # Aggregate-only storage diagnostics: never export Case IDs or dates.
+        visit_cohort = "SOURCE_VISIT_NOT_KNOWN"
         if source_visit_state == InspectionPeriodSourceState.KNOWN.value:
             child_segments = child_map[canonical["outcome_id"]] if canonical.get("outcome_id") is not None else []
             scalar_kind = classify_legacy_scalar_evidence(row.get("inspected_at"), canonical, child_segments)
@@ -313,6 +316,13 @@ def audit_fields(source: dict[int, dict], rows: list[dict], segments: list[dict]
             discrepancy = _classify_discrepancy_shape(row.get("inspected_at"), canonical, child_segments)
             if discrepancy is not None:
                 visit_start_discrepancy[discrepancy] += 1
+            visit_cohort = (
+                "SCALAR_EQUALS_SOURCE_END"
+                if discrepancy == "SINGLE_RANGE_EQUALS_SOURCE_END"
+                else "OTHER_SCALAR_START_MISMATCH"
+                if scalar_kind == "SINGLE_START_ONLY_DIFFERENT_REVIEW"
+                else "NO_START_MISMATCH"
+            )
             has_start = _present(canonical.get("inspected_on"))
             has_end = _present(canonical.get("inspected_to_on"))
             if child_segments:
@@ -327,15 +337,22 @@ def audit_fields(source: dict[int, dict], rows: list[dict], segments: list[dict]
         # alternate outcome_result, separately from source Đ. giá's own owner.
         # All dimensions are aggregate-only; no owner substitution is approved.
         source_assessment = row.get("assessment_result")
-        if (canonical.get("assessment_id") is not None
-                and canonical.get("outcome_id") is not None
-                and _present(source_assessment)
-                and not _present(canonical.get("assessment_result"))
-                and canonical.get("outcome_result") == source_assessment):
+        assessment_candidate = (
+            canonical.get("assessment_id") is not None
+            and canonical.get("outcome_id") is not None
+            and _present(source_assessment)
+            and not _present(canonical.get("assessment_result"))
+            and canonical.get("outcome_result") == source_assessment
+        )
+        if assessment_candidate:
             observed_outcome_class = classify_text(
                 row.get("outcome_result"), canonical.get("outcome_result")
             )
             misplaced_assessment_overlap[observed_outcome_class] += 1
+        visit_assessment_provenance[
+            visit_cohort + "__" + ("ASSESSMENT_ALTERNATE_OWNER" if assessment_candidate
+                                  else "NO_ASSESSMENT_ALTERNATE_OWNER")
+        ] += 1
         for field, counter in counts.items():
             owner_key = ROW_OWNER[field]
             if canonical.get(owner_key) is None:
@@ -379,6 +396,18 @@ def audit_fields(source: dict[int, dict], rows: list[dict], segments: list[dict]
         "assessment_result"
     ].get("outcome_result", 0):
         raise ValueError("BLOCKED=V70_ASSESSMENT_OVERLAP_SCOPE")
+    if sum(visit_assessment_provenance.values()) != len(source):
+        raise ValueError("BLOCKED=V71_CROSS_COHORT_SCOPE")
+    if sum(v for k, v in visit_assessment_provenance.items()
+           if k.endswith("__ASSESSMENT_ALTERNATE_OWNER")) != sum(
+               misplaced_assessment_overlap.values()
+           ):
+        raise ValueError("BLOCKED=V71_ASSESSMENT_CROSS_COHORT")
+    if sum(v for k, v in visit_assessment_provenance.items()
+           if k.startswith("SCALAR_EQUALS_SOURCE_END__")) != visit_start_discrepancy.get(
+               "SINGLE_RANGE_EQUALS_SOURCE_END", 0
+           ):
+        raise ValueError("BLOCKED=V71_END_DATE_CROSS_COHORT")
     return {
         "status": "V64_BUSINESS_FACT_PARITY_READ_ONLY",
         "snapshot_case_scope": len(source),
@@ -407,6 +436,7 @@ def audit_fields(source: dict[int, dict], rows: list[dict], segments: list[dict]
             f: dict(sorted(c.items())) for f, c in alternate_owner_matches.items()
         },
         "assessment_misplacement_outcome_overlap": dict(sorted(misplaced_assessment_overlap.items())),
+        "visit_assessment_provenance_matrix": dict(sorted(visit_assessment_provenance.items())),
         "legacy_case_ids_exported": 0,
         "source_values_exported": False,
         "historical_edits_reviewed": False,

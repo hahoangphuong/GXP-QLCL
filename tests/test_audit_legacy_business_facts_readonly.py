@@ -1107,3 +1107,61 @@ def test_v80_case_owner_not_unique_does_not_borrow_minutes_evidence():
     report = audit_fields({1: source}, [owner, deepcopy(owner)], [])
     assert report["decision_no_record_minutes_evidence"] == {}
     assert report["source_owner_cardinality"] == {"CANONICAL_CASE_DUPLICATE": 1}
+
+
+@pytest.mark.parametrize("decision_ref,alternate_raw,child_count,expected", [
+    ("QĐ-001", None, 0, "EXACT_TEXT__ALTERNATE_RAW_ABSENT__ZERO_CHILD"),
+    ("QĐ-001", "BBKT-1", 1, "EXACT_TEXT__ALTERNATE_RAW_EXACT__ONE_CHILD"),
+    ("QĐ-001", "OTHER", 2, "EXACT_TEXT__ALTERNATE_RAW_DIFFERENT__MULTIPLE_CHILD"),
+    ("", "BBKT-1", 0, "EMPTY_BOTH__ALTERNATE_RAW_EXACT__ZERO_CHILD"),
+])
+def test_v81_missing_bbkt_scalar_uses_independent_raw_and_minutes_child_count(
+    decision_ref, alternate_raw, child_count, expected
+):
+    src = source_row()
+    src.update(decision_reference=decision_ref, bbkt_reference="BBKT-1")
+    owner = canonical_row()
+    owner.update(
+        decision_reference=decision_ref or None,
+        recorded_decision_count=0,
+        recorded_decision_references=[],
+        bbkt_reference=None,
+        minutes_legacy_raw=alternate_raw,
+        minutes_child_count=child_count,
+    )
+    result = audit_fields({1: src}, [owner], segments_single())
+    assert result["decision_no_record_missing_minutes_source"] == {expected: 1}
+    assert result["decision_no_record_minutes_evidence"] == {
+        ("EXACT_TEXT" if decision_ref else "EMPTY_BOTH") +
+        "__SOURCE_PRESENT_TARGET_EMPTY": 1
+    }
+    assert result["database_writes"] == 0
+    assert result["historical_writes_authorized"] == 0
+
+
+@pytest.mark.parametrize("bad", [None, -1, True, "1"])
+def test_v81_bad_minutes_child_cardinality_fails_closed(bad):
+    src = source_row()
+    src["bbkt_reference"] = "BBKT-1"
+    owner = canonical_row()
+    owner.update(
+        decision_reference="QĐ-001", bbkt_reference=None,
+        recorded_decision_count=0, minutes_child_count=bad,
+    )
+    with pytest.raises(ValueError, match="BLOCKED=V81_MINUTES_CHILD_COUNT"):
+        audit_fields({1: src}, [owner], segments_single())
+
+
+def test_v81_minutes_child_does_not_imply_decision_or_issued_minutes():
+    src = source_row()
+    src["bbkt_reference"] = "BBKT-1"
+    owner = canonical_row()
+    owner.update(
+        decision_reference="QĐ-001", bbkt_reference="BBKT-1",
+        minutes_child_count=2, recorded_decision_count=0,
+    )
+    result = audit_fields({1: src}, [owner], segments_single())
+    assert result["decision_no_record_missing_minutes_source"] == {}
+    assert result["decision_all_case_source_record_profile"] == {
+        "EXACT_TEXT__NONE": 1
+    }

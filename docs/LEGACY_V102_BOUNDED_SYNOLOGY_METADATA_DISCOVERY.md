@@ -63,3 +63,23 @@ synthetic inputs, but the private file must be rechecked on the VM without
 printing it. An inaccessible root is UNKNOWN, never proof of missing documents.
 All 144 P1/P2 cases remain the only permitted cohort, and a successful
 metadata probe does not validate a document signature or historical date.
+
+## Follow-up: observed VM quoting classification (2026-12-09)
+
+The operator's **structure-only** audit identified line 26 `SMB_PASSWORD` as
+starting with an unmatched single quote. Its value was never displayed, sent
+or changed. This does **not** prove a malformed runtime password: the
+repository-wide `tools.env_utils._decode_env_value` treats an unmatched
+leading quote as **literal raw text**, and the V102-specific preflight
+incorrectly rejected it before delegating to the canonical parser.
+
+The V102 owner now exempts **only `SMB_PASSWORD`** from the redundant
+preflight quote-pair check and delegates the original full value to
+`parse_env_file` unchanged. No general shell sourcing, shell expansion,
+password normalization, or runtime environment edit is introduced. Any
+balanced but invalid Python quoted literal remains blocked and its diagnostic
+redacted. All other storage configuration keys retain preflight quotation
+checks. Synthetic regression covers unmatched initial apostrophe/double
+quote, equal signs, whitespace, shell metacharacters and backslashes as raw
+password data. VM and Synology qualification must be re-run; the earlier
+quoting block does not itself prove authentication will succeed.

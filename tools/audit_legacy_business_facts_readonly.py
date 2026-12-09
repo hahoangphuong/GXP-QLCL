@@ -16,7 +16,7 @@ import re
 from pathlib import Path
 from typing import Any
 
-from backend.app.domain.phase2_import import normalize_row, parse_dt
+from backend.app.domain.phase2_import import normalize_row, parse_dt, parse_date
 from backend.app.domain.inspection_periods import (
     InspectionPeriodSourceState, parse_legacy_inspection_periods,
 )
@@ -486,6 +486,35 @@ def summarize_v96_timestamp_windows(windows: list[tuple[str, str, str, str]]) ->
     }
 
 
+def classify_v97_historic_expression(source: dict, owner: dict) -> tuple[str, str]:
+    """Compare observed scalar against 09-Sep-2026 bbkt-first code expression.
+
+    Does not establish that a particular build executed or prove the Excel
+    source cells are identical to those used in the historical import.
+    """
+    bbkt = parse_date(source.get("bbkt_reference", ""))
+    inspected = parse_date(source.get("inspected_at", ""))
+    historical = bbkt or inspected
+    observed_stamp = _date_stamp(owner.get("inspected_on"))
+    if historical is None:
+        match_class = "HISTORIC_EXPRESSION_NULL"
+    elif observed_stamp is None:
+        match_class = "OBSERVED_START_NULL"
+    elif observed_stamp == historical.isoformat():
+        match_class = "HISTORIC_EXPRESSION_MATCH"
+    else:
+        match_class = "HISTORIC_EXPRESSION_DIFFERENT"
+    parsed = parse_legacy_inspection_periods(source.get("inspected_at"))
+    if parsed.state == InspectionPeriodSourceState.KNOWN and len(parsed.segments) == 1:
+        end = parsed.segments[0].ended_on
+        bbkt_relation = ("BBKT_EQUALS_SOURCE_END" if bbkt == end
+                         else "BBKT_PARSED_OTHER" if bbkt is not None
+                         else "BBKT_NOT_PARSEABLE")
+    else:
+        bbkt_relation = "SOURCE_NOT_SINGLE_KNOWN"
+    return match_class, bbkt_relation
+
+
 def source_cases(snapshot: dict) -> dict[int, dict]:
     """Reuse V63 FK proof to scope the 1,496 Case cohort."""
     sheets = snapshot.get("sheets", snapshot)
@@ -578,6 +607,8 @@ def audit_fields(source: dict[int, dict], rows: list[dict], segments: list[dict]
     v95_write_footprint = Counter()  # structural timestamps/row versions, NOT edits
     v96_coincidence_windows: list[tuple[str, str, str, str]] = []
     v96_offset_control_windows: list[tuple[str, str, str, str]] = []
+    v97_expression_cohorts = Counter()
+    v97_bbkt_source_end = Counter()
     v96_unloaded_windows = Counter()
     decision_reference_plan_scope = Counter()
     decision_plan_reference_profile = Counter()
@@ -1020,6 +1051,11 @@ def audit_fields(source: dict[int, dict], rows: list[dict], segments: list[dict]
                 v96_coincidence_windows.append(window)
         elif end_coincidence is not None:
             raise ValueError("BLOCKED=V94_OUT_OF_SCOPE")
+        if mismatch is not None:
+            expression_relation, bbkt_relation = classify_v97_historic_expression(row, canonical)
+            v97_expression_cohorts[mismatch + "__" + expression_relation] += 1
+            if mismatch == "START_EQUALS_SOURCE_END_REVIEW":
+                v97_bbkt_source_end[bbkt_relation] += 1
         if mismatch is not None and mismatch.startswith("START_ONLY_OFFSET_"):
             window = classify_v96_timestamp_window(canonical)
             if window is None:
@@ -1254,6 +1290,16 @@ def audit_fields(source: dict[int, dict], rows: list[dict], segments: list[dict]
         raise ValueError("BLOCKED=V94_END_COINCIDENCE_SCOPE")
     if sum(v95_write_footprint.values()) != sum(v94_end_coincidence.values()):
         raise ValueError("BLOCKED=V95_FOOTPRINT_SCOPE")
+    if sum(v97_expression_cohorts.values()) != sum(v93_scalar_mismatch.values()):
+        raise ValueError("BLOCKED=V97_EXPRESSION_SCOPE")
+    if sum(v97_bbkt_source_end.values()) != v93_scalar_mismatch.get(
+        "START_EQUALS_SOURCE_END_REVIEW", 0
+    ):
+        raise ValueError("BLOCKED=V97_BBKT_SCOPE")
+    for mismatch_cause, expected in v93_scalar_mismatch.items():
+        if sum(v for name, v in v97_expression_cohorts.items()
+               if name.startswith(mismatch_cause + "__")) != expected:
+            raise ValueError("BLOCKED=V97_MISMATCH_CAUSE_MARGINAL")
     if len(v96_coincidence_windows) + v96_unloaded_windows["COINCIDENCE"] != sum(v94_end_coincidence.values()):
         raise ValueError("BLOCKED=V96_COINCIDENCE_SCOPE")
     if len(v96_offset_control_windows) + v96_unloaded_windows["OFFSET_CONTROL"] != sum(
@@ -1465,6 +1511,11 @@ def audit_fields(source: dict[int, dict], rows: list[dict], segments: list[dict]
         "v95_write_footprint_disjoint": dict(sorted(v95_write_footprint.items())),
         "v96_coincidence_window_concentration": summarize_v96_timestamp_windows(v96_coincidence_windows),
         "v96_offset_control_window_concentration": summarize_v96_timestamp_windows(v96_offset_control_windows),
+        "v97_historic_import_expression_by_mismatch_disjoint": dict(sorted(v97_expression_cohorts.items())),
+        "v97_bbkt_source_end_relation_disjoint": dict(sorted(v97_bbkt_source_end.items())),
+        "v97_original_import_execution_sha_proven": False,
+        "v97_source_at_original_write_proven": False,
+        "v97_expression_match_authorizes_repair": False,
         "v96_timestamp_not_loaded": dict(sorted(v96_unloaded_windows.items())),
         "v96_concentrated_windows_prove_common_writer": False,
         "v96_historical_write_operation_proven": False,

@@ -19,6 +19,7 @@ from tools.audit_legacy_business_facts_readonly import (
     classify_v98_documentary_review_context,
     classify_v99_minutes_coverage, classify_v99_review_priority,
     classify_v100_document_traceability,
+    classify_v101_storage_locator_evidence,
 )
 
 
@@ -2512,3 +2513,86 @@ def test_v100_end_as_start_with_metadata_no_business_authorization():
     assert out["historical_auto_recovery_eligible"] == 0
     assert out["historical_writes_authorized"] == 0
     assert out["database_writes"] == 0
+
+
+@pytest.mark.parametrize("values,expected", [
+    ((0, 0, 0, 0, 0, 0),
+     "NO_CASE_FOLDER_LOCATOR_OBSERVED__NO_CASE_DOCUMENT_ROW_OBSERVED"),
+    ((1, 0, 0, 0, 0, 0),
+     "CASE_FOLDER_BINDING_METADATA__NO_CASE_DOCUMENT_ROW_OBSERVED"),
+    ((0, 0, 0, 0, 0, 1),
+     "LOOKUP_ATTEMPT_METADATA_NO_BINDING__NO_CASE_DOCUMENT_ROW_OBSERVED"),
+    ((0, 1, 0, 0, 0, 0),
+     "NO_CASE_FOLDER_LOCATOR_OBSERVED__CASE_DOCUMENT_WITHOUT_VERSION"),
+    ((1, 2, 3, 0, 2, 0),
+     "CASE_FOLDER_BINDING_METADATA__CASE_DOCUMENT_VERSION_WITHOUT_EXACT_LOCATOR"),
+    ((0, 1, 1, 1, 1, 0),
+     "NO_CASE_FOLDER_LOCATOR_OBSERVED__CASE_DOCUMENT_VERSION_LOCATOR_METADATA"),
+])
+def test_v101_storage_locator_metadata_not_file_existence(values, expected):
+    fields = (
+        "v101_case_storage_binding_count", "v101_case_document_count",
+        "v101_case_document_version_count", "v101_case_version_locator_count",
+        "v101_case_version_checksum_count", "v101_storage_resolution_count",
+    )
+    owner = canonical_row()
+    owner.update(dict(zip(fields, values)))
+    assert classify_v101_storage_locator_evidence(owner) == expected
+
+
+def test_v101_missing_metadata_is_explicitly_unloaded_not_missing_document():
+    assert classify_v101_storage_locator_evidence(canonical_row()) == (
+        "STORAGE_METADATA_NOT_LOADED"
+    )
+
+
+@pytest.mark.parametrize("key,value,error", [
+    ("v101_case_storage_binding_count", -1, "BLOCKED=V101_STORAGE_METADATA_COUNT"),
+    ("v101_case_document_count", True, "BLOCKED=V101_STORAGE_METADATA_COUNT"),
+    ("v101_case_document_version_count", "2", "BLOCKED=V101_STORAGE_METADATA_COUNT"),
+    ("v101_case_version_locator_count", 2, "BLOCKED=V101_STORAGE_RELATIONSHIP"),
+    ("v101_case_version_checksum_count", 2, "BLOCKED=V101_STORAGE_RELATIONSHIP"),
+])
+def test_v101_fail_closed_on_corrupt_storage_metadata(key, value, error):
+    fields = (
+        "v101_case_storage_binding_count", "v101_case_document_count",
+        "v101_case_document_version_count", "v101_case_version_locator_count",
+        "v101_case_version_checksum_count", "v101_storage_resolution_count",
+    )
+    owner = canonical_row()
+    owner.update(dict(zip(fields, (0, 1, 1, 0, 0, 0))))
+    owner[key] = value
+    with pytest.raises(ValueError, match=error):
+        classify_v101_storage_locator_evidence(owner)
+
+
+def test_v101_case_without_locator_never_implies_document_absent():
+    source = source_row()
+    source["bbkt_reference"] = "17/10/2025"
+    owner = canonical_row()
+    owner["inspected_on"] = date(2025, 10, 17)
+    owner["inspected_to_on"] = None
+    owner.update({
+        "v101_case_storage_binding_count": 0,
+        "v101_case_document_count": 0,
+        "v101_case_document_version_count": 0,
+        "v101_case_version_locator_count": 0,
+        "v101_case_version_checksum_count": 0,
+        "v101_storage_resolution_count": 0,
+    })
+    report = audit_fields({1: source}, [owner], [])
+    assert report["v101_case_storage_locator_evidence_disjoint"] == {
+        "NO_CASE_FOLDER_LOCATOR_OBSERVED__NO_CASE_DOCUMENT_ROW_OBSERVED": 1
+    }
+    assert report["v101_priority_storage_locator_cross_disjoint"] == {
+        "P1_NO_RECORDED_DECISION__NO_CASE_FOLDER_LOCATOR_OBSERVED__NO_CASE_DOCUMENT_ROW_OBSERVED": 1
+    }
+    for key in (
+        "v101_external_storage_scanned",
+        "v101_document_binaries_checked",
+        "v101_absent_record_proves_document_missing",
+        "v101_physical_paper_inventory_verified",
+    ):
+        assert report[key] is False
+    assert report["historical_writes_authorized"] == 0
+    assert report["database_writes"] == 0

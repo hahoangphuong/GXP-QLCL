@@ -316,6 +316,7 @@ def audit_fields(source: dict[int, dict], rows: list[dict], segments: list[dict]
     owner_target_provenance = Counter()  # disjoint target-state diagnostics
     owner_evidence_by_visit_storage = Counter()  # disjoint cross-owner / visit source matrix
     owner_audit_footprint_matrix = Counter()  # event existence, NOT edit provenance
+    recovery_barrier_matrix = Counter()  # disjoint human-review queue, NEVER write eligibility
     decision_reference_plan_scope = Counter()
     decision_plan_reference_profile = Counter()
     decision_recorded_source_profile = Counter()
@@ -360,6 +361,7 @@ def audit_fields(source: dict[int, dict], rows: list[dict], segments: list[dict]
             owner_target_provenance["CASE_OWNER_NOT_UNIQUE"] += 1
             owner_evidence_by_visit_storage["CASE_OWNER_NOT_UNIQUE"] += 1
             owner_audit_footprint_matrix["CASE_OWNER_NOT_UNIQUE"] += 1
+            recovery_barrier_matrix["BLOCKED_CASE_OWNER_NOT_UNIQUE"] += 1
             decision_all_case_source_record_profile["CASE_OWNER_NOT_UNIQUE"] += 1
             for field in counts:
                 counts[field]["CASE_OWNER_NOT_UNIQUE"] += 1
@@ -637,6 +639,21 @@ def audit_fields(source: dict[int, dict], rows: list[dict], segments: list[dict]
             overlap_class + "__ASSESSMENT_" + assessment_audit
             + "__OUTCOME_" + outcome_audit
         ] += 1
+        # V89: disjoint REVIEW queues, not a historical UPDATE candidate.
+        # A populated correct owner is protected even when final_evaluation
+        # contains identical source text. No event absence establishes edit
+        # history, and no source snapshot equality proves the source version.
+        if assessment_candidate:
+            assessment_gate = "ASSESSMENT_EMPTY_REVIEW_PROVENANCE"
+        else:
+            assessment_gate = "NO_ASSESSMENT_ALTERNATE_SIGNAL"
+        if final_evaluation_candidate and grade_target == "SOURCE_PRESENT_TARGET_EMPTY":
+            grade_gate = "GRADE_EMPTY_REVIEW_PROVENANCE"
+        elif final_evaluation_candidate:
+            grade_gate = "GRADE_POPULATED_PROTECT_CURRENT"
+        else:
+            grade_gate = "NO_GRADE_ALTERNATE_SIGNAL"
+        recovery_barrier_matrix[assessment_gate + "__" + grade_gate] += 1
         # No claim of issued status from the presence of a plan reference.
         if (canonical.get("outcome_id") is not None
                 and _present(row.get("decision_reference"))
@@ -841,6 +858,8 @@ def audit_fields(source: dict[int, dict], rows: list[dict], segments: list[dict]
         raise ValueError("BLOCKED=V87_VISIT_SCOPE")
     if sum(owner_audit_footprint_matrix.values()) != len(source):
         raise ValueError("BLOCKED=V88_FOOTPRINT_SCOPE")
+    if sum(recovery_barrier_matrix.values()) != len(source):
+        raise ValueError("BLOCKED=V89_REVIEW_QUEUE_SCOPE")
     for cohort, total in cross_owner_joint_evidence.items():
         if sum(n for name, n in owner_target_provenance.items()
                if name == cohort or name.startswith(cohort + "__")) != total:
@@ -851,6 +870,17 @@ def audit_fields(source: dict[int, dict], rows: list[dict], segments: list[dict]
         if sum(n for name, n in owner_audit_footprint_matrix.items()
                if name == cohort or name.startswith(cohort + "__")) != total:
             raise ValueError("BLOCKED=V88_FOOTPRINT_MARGINAL")
+    if sum(n for k, n in recovery_barrier_matrix.items()
+           if k.startswith("ASSESSMENT_EMPTY_REVIEW_PROVENANCE__")) != sum(
+               misplaced_assessment_overlap.values()
+           ):
+        raise ValueError("BLOCKED=V89_ASSESSMENT_REVIEW_MARGINAL")
+    if sum(n for k, n in recovery_barrier_matrix.items()
+           if k.endswith("__GRADE_EMPTY_REVIEW_PROVENANCE")
+           or k.endswith("__GRADE_POPULATED_PROTECT_CURRENT")) != sum(
+               final_evaluation_overlap.values()
+           ):
+        raise ValueError("BLOCKED=V89_GRADE_REVIEW_MARGINAL")
     for storage, total in visit_storage_shapes.items():
         if sum(n for name, n in owner_evidence_by_visit_storage.items()
                if name.endswith("__" + storage)) != total:
@@ -984,6 +1014,9 @@ def audit_fields(source: dict[int, dict], rows: list[dict], segments: list[dict]
         "owner_target_provenance_disjoint": dict(sorted(owner_target_provenance.items())),
         "owner_evidence_by_visit_storage_disjoint": dict(sorted(owner_evidence_by_visit_storage.items())),
         "owner_audit_footprint_disjoint": dict(sorted(owner_audit_footprint_matrix.items())),
+        "historical_recovery_review_barriers_disjoint": dict(sorted(recovery_barrier_matrix.items())),
+        "historical_auto_recovery_eligible": 0,
+        "historical_recovery_gate": "CLOSED_FIELD_LEVEL_PROVENANCE_AND_SOURCE_VERSION_UNPROVEN",
         "decision_reference_plan_scope": dict(sorted(decision_reference_plan_scope.items())),
         "decision_plan_reference_profile": dict(sorted(decision_plan_reference_profile.items())),
         "decision_recorded_source_profile": dict(sorted(decision_recorded_source_profile.items())),

@@ -165,6 +165,12 @@ def audit_fields(source: dict[int, dict], rows: list[dict], segments: list[dict]
     visit_state_canonical = Counter()
     text_source_kind_by_field = {name: Counter() for name in
         ("assessment_result", "decision_reference", "outcome_result")}
+    alternate_owner_matches = {name: Counter() for name in text_source_kind_by_field}
+    alternative_columns = {
+        "assessment_result": ("outcome_result",),
+        "decision_reference": ("application_dossier_reference", "plan_decision_reference"),
+        "outcome_result": ("assessment_result", "final_evaluation"),
+    }
     owner_discrepancies = Counter()
     for ident, row in source.items():
         matches = by_case.get(ident, [])
@@ -177,7 +183,13 @@ def audit_fields(source: dict[int, dict], rows: list[dict], segments: list[dict]
         source_visit_state = parse_legacy_inspection_periods(row.get("inspected_at")).state.value
         actual_visit_state = canonical.get("inspection_period_state")
         visit_state_source[source_visit_state] += 1
-        visit_state_canonical[(str(actual_visit_state) if actual_visit_state else "NULL")] += 1
+        allowed_states = {state.value for state in InspectionPeriodSourceState}
+        canonical_bucket = (
+            "NULL" if not actual_visit_state
+            else str(actual_visit_state) if str(actual_visit_state) in allowed_states
+            else "UNKNOWN_STATE"
+        )
+        visit_state_canonical[canonical_bucket] += 1
         for field, counter in counts.items():
             owner_key = ROW_OWNER[field]
             if canonical.get(owner_key) is None:
@@ -196,6 +208,11 @@ def audit_fields(source: dict[int, dict], rows: list[dict], segments: list[dict]
             else:
                 result = classify_text(value, canonical.get(field))
             counter[result] += 1
+            if (field in alternate_owner_matches and _present(value)
+                    and result not in {"EXACT_TEXT", "EMPTY_BOTH"}):
+                for alternative in alternative_columns[field]:
+                    if canonical.get(alternative) == value:
+                        alternate_owner_matches[field][alternative] += 1
     if any(sum(c.values()) != len(source) for c in counts.values()):
         raise ValueError("BLOCKED=V64_CLASSIFICATION_SCOPE")
     return {
@@ -208,6 +225,9 @@ def audit_fields(source: dict[int, dict], rows: list[dict], segments: list[dict]
         "visit_canonical_state_counts": dict(sorted(visit_state_canonical.items())),
         "text_source_kind_counts": {
             f: dict(sorted(c.items())) for f, c in text_source_kind_by_field.items()
+        },
+        "source_equals_alternate_canonical_owner": {
+            f: dict(sorted(c.items())) for f, c in alternate_owner_matches.items()
         },
         "legacy_case_ids_exported": 0,
         "source_values_exported": False,
@@ -248,17 +268,21 @@ def main() -> int:
             rows = [dict(x) for x in conn.execute(text("""
                 SELECT c.legacy_inspection_id AS legacy_id,
                        a.id AS application_id, a.submitted_on AS submitted_on,
+                       a.dossier_reference AS application_dossier_reference,
                        aa.id AS assessment_id, aa.assessed_on AS assessed_on,
                        aa.assessment_result AS assessment_result,
                        o.id AS outcome_id, o.inspected_on AS inspected_on,
                        o.inspected_to_on AS inspected_to_on,
                        o.inspection_period_state AS inspection_period_state,
                        o.decision_reference AS decision_reference,
-                       o.outcome_result AS outcome_result
+                       o.outcome_result AS outcome_result,
+                       o.final_evaluation AS final_evaluation,
+                       ip.decision_reference AS plan_decision_reference
                 FROM "case" c
                 LEFT JOIN case_application a ON a.case_id=c.id
                 LEFT JOIN case_assessment aa ON aa.case_id=c.id
                 LEFT JOIN inspection_outcome o ON o.case_id=c.id
+                LEFT JOIN inspection_plan ip ON ip.case_id=c.id
                 WHERE c.legacy_inspection_id IS NOT NULL
                 ORDER BY c.legacy_inspection_id, c.id
                 LIMIT 20001

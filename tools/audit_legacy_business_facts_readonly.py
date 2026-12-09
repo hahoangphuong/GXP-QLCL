@@ -289,6 +289,7 @@ def audit_fields(source: dict[int, dict], rows: list[dict], segments: list[dict]
     decision_projection_difference_dimensions = Counter()
     decision_raw_source_projection_cross = Counter()
     decision_all_case_source_record_profile = Counter()
+    decision_exact_without_record_plan_evidence = Counter()
     # Do not treat case_application.dossier_reference as independent evidence:
     # the prospective importer populates it from the same db.ktra Q. định cell.
     alternative_columns = {
@@ -323,6 +324,39 @@ def audit_fields(source: dict[int, dict], rows: list[dict], segments: list[dict]
             raise ValueError("BLOCKED=V73_RECORDED_DECISION_COUNT")
         record_band = "NONE" if record_count == 0 else "ONE" if record_count == 1 else "MULTIPLE"
         decision_all_case_source_record_profile[owner_ref + "__" + record_band] += 1
+        # V78: source and compatibility outcome field agree but no persisted
+        # InspectionDecision. Identify only which independent plan atoms exist;
+        # no plan value is elevated into proof of a recorded or issued decision.
+        if owner_ref == "EXACT_TEXT" and record_count == 0:
+            plan_refs = canonical.get("plan_decision_references")
+            if plan_refs is None:
+                plan_refs = []
+            if not isinstance(plan_refs, (list, tuple)):
+                raise ValueError("BLOCKED=V78_PLAN_REFERENCE_SHAPE")
+            if any(not isinstance(item, str) for item in plan_refs):
+                raise ValueError("BLOCKED=V78_PLAN_REFERENCE_TYPE")
+            plan_refs = [item for item in plan_refs if item.strip()]
+            source_decision = row.get("decision_reference")
+            if source_decision in plan_refs:
+                plan_category = "PLAN_REFERENCE_EXACT"
+            elif plan_refs:
+                plan_category = "PLAN_REFERENCE_DIFFERENT"
+            else:
+                plan_category = "PLAN_REFERENCE_ABSENT"
+            raw = canonical.get("plan_decision_legacy_raw")
+            if _present(raw) and raw == source_decision:
+                raw_category = "PLAN_RAW_EXACT"
+            elif _present(raw):
+                raw_category = "PLAN_RAW_DIFFERENT"
+            else:
+                raw_category = "PLAN_RAW_ABSENT"
+            date_category = (
+                "PLAN_DATE_PRESENT" if _date_stamp(canonical.get("plan_decision_date"))
+                else "PLAN_DATE_ABSENT"
+            )
+            decision_exact_without_record_plan_evidence[
+                plan_category + "__" + raw_category + "__" + date_category
+            ] += 1
         source_visit_state = parse_legacy_inspection_periods(row.get("inspected_at")).state.value
         actual_visit_state = canonical.get("inspection_period_state")
         visit_state_source[source_visit_state] += 1
@@ -614,6 +648,10 @@ def audit_fields(source: dict[int, dict], rows: list[dict], segments: list[dict]
         raise ValueError("BLOCKED=V76_PROJECTION_DIFFERENCE_SCOPE")
     if sum(decision_all_case_source_record_profile.values()) != len(source):
         raise ValueError("BLOCKED=V77_ALL_CASE_DECISION_SCOPE")
+    if sum(decision_exact_without_record_plan_evidence.values()) != (
+        decision_all_case_source_record_profile.get("EXACT_TEXT__NONE", 0)
+    ):
+        raise ValueError("BLOCKED=V78_EXACT_WITHOUT_RECORD_SCOPE")
     for owner_class, counts_per_class in counts.items():
         if owner_class != "decision_reference":
             continue
@@ -682,6 +720,9 @@ def audit_fields(source: dict[int, dict], rows: list[dict], segments: list[dict]
         ),
         "decision_all_case_source_record_profile": dict(
             sorted(decision_all_case_source_record_profile.items())
+        ),
+        "decision_exact_without_record_plan_evidence": dict(
+            sorted(decision_exact_without_record_plan_evidence.items())
         ),
         "legacy_case_ids_exported": 0,
         "source_values_exported": False,

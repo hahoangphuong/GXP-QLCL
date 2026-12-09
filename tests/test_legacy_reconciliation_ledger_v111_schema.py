@@ -203,3 +203,30 @@ def test_v111_downgrade_empty_tables_is_reversible():
         for table in _revision().TABLES:
             assert table not in sa.inspect(conn).get_table_names()
     engine.dispose()
+
+
+def test_v111_predecessor_cannot_cross_review_scope(db):
+    _review(db)
+    with db.begin() as conn:
+        conn.execute(sa.text("""
+            INSERT INTO legacy_reconciliation_review
+            (id,case_id,site_id,source_snapshot_sha256,evidence_route,
+             opened_by_user_id)
+            VALUES ('second-review','case-id','site-id',:sha,
+                    'SOURCE_YEAR_NOT_ACCESSIBLE','app_user-id')
+        """), {"sha": "b" * 64})
+        conn.execute(sa.text("""
+            INSERT INTO legacy_reconciliation_review_event
+            (id,review_id,sequence_no,event_type,actor_user_id,rationale)
+            VALUES ('event-first','review-id',1,'INTAKE_RECORDED',
+                    'app_user-id','first event')
+        """))
+    with pytest.raises(IntegrityError):
+        with db.begin() as conn:
+            conn.execute(sa.text("""
+                INSERT INTO legacy_reconciliation_review_event
+                (id,review_id,sequence_no,previous_event_id,event_type,
+                 actor_user_id,rationale)
+                VALUES ('cross-review-event','second-review',2,'event-first',
+                        'REVIEW_NOTE','app_user-id','cross review rejected')
+            """))

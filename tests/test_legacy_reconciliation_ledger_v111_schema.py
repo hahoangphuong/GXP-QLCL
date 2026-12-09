@@ -84,7 +84,8 @@ def test_v111_fresh_migration_creates_empty_intake_only_tables(db):
         assert set(_revision().TABLES).issubset(sa.inspect(conn).get_table_names())
         triggers = conn.execute(sa.text(
             "SELECT name FROM sqlite_master WHERE type='trigger' "
-            "AND name LIKE 'trg_legacy_reconciliation_%'"
+            "AND (name LIKE 'trg_legacy_reconciliation_%' "
+            "OR name = 'trg_legacy_review_event_insert_chain')"
         )).scalars().all()
         assert len(triggers) == 7
 

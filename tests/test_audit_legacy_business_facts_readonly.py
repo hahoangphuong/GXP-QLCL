@@ -10,7 +10,7 @@ import pytest
 from tools.audit_legacy_business_facts_readonly import (
     classify_date, classify_text, classify_visits, classify_legacy_scalar_evidence,
     classify_scalar_start_discrepancy, classify_legacy_source_granularity, audit_fields,
-    source_cases, FACT_OWNERS,
+    source_cases, FACT_OWNERS, classify_v92_visit_recovery_barrier,
 )
 
 
@@ -1776,3 +1776,75 @@ def test_v91_invalid_business_event_count_blocks(invalid):
 def test_v91_missing_owner_business_event_is_not_mapped_to_case():
     out = audit_fields({1: source_row()}, [], [], inspection_event_counts={})
     assert out["inspection_business_event_disjoint"] == {"CASE_OWNER_NOT_UNIQUE": 1}
+
+
+@pytest.mark.parametrize("raw,start,end,expected", [
+    ("15-17/10/2025", date(2025, 10, 15), date(2025, 10, 17),
+     "SINGLE_BOTH_SCALARS_EXACT_REVIEW_PROVENANCE"),
+    ("15-17/10/2025", date(2025, 10, 15), None,
+     "SINGLE_PARTIAL_SCALAR_EXACT_REVIEW_PROVENANCE"),
+    ("15-17/10/2025", None, date(2025, 10, 17),
+     "SINGLE_PARTIAL_SCALAR_EXACT_REVIEW_PROVENANCE"),
+    ("15-17/10/2025", None, None,
+     "SINGLE_NO_SCALARS_REVIEW_PROVENANCE"),
+    ("15-17/10/2025", date(2025, 10, 17), None,
+     "SINGLE_SCALAR_DIFFERENT_PROTECT"),
+    ("15-17/10/2025", date(2025, 10, 15), date(2025, 10, 16),
+     "SINGLE_SCALAR_DIFFERENT_PROTECT"),
+    ("15-17/10/2025; 21/11/2025", None, None,
+     "MULTI_VISIT_REVIEW_NO_ENVELOPE"),
+    ("15-17/10/2025; 21/11/2025", date(2025, 10, 15), date(2025, 11, 21),
+     "MULTI_VISIT_REVIEW_NO_ENVELOPE"),
+    ("-", None, None, "SOURCE_NOT_KNOWN"),
+])
+def test_v92_visit_recovery_barrier_is_source_bounded(raw, start, end, expected):
+    owner = canonical_row()
+    owner["inspected_on"] = start
+    owner["inspected_to_on"] = end
+    assert classify_v92_visit_recovery_barrier(raw, owner, []) == expected
+
+
+def test_v92_present_segments_are_protected_even_if_source_differs():
+    owner = canonical_row()
+    assert classify_v92_visit_recovery_barrier(
+        "15-17/10/2025; 21/11/2025", owner, segments_single()
+    ) == "SEGMENTS_ALREADY_PRESENT_PROTECT"
+
+
+def test_v92_missing_outcome_does_not_grant_visit_review():
+    owner = canonical_row()
+    owner["outcome_id"] = None
+    assert classify_v92_visit_recovery_barrier(
+        "15-17/10/2025", owner, []
+    ) == "OWNER_MISSING_PROTECT"
+
+
+def test_v92_review_queue_is_disjoint_and_not_authorization():
+    source = source_row()
+    source["inspected_at"] = "15-17/10/2025; 21/11/2025"
+    owner = canonical_row()
+    owner["assessment_result"] = None
+    owner["outcome_result"] = source["assessment_result"]
+    result = audit_fields({1: source}, [owner], [])
+    queue = result["historical_recovery_review_barriers_disjoint"]
+    visits = result["v92_visit_recovery_barriers_disjoint"]
+    joint = result["v92_text_visit_review_cross_disjoint"]
+    assert queue == {
+        "ASSESSMENT_EMPTY_REVIEW_PROVENANCE__NO_GRADE_ALTERNATE_SIGNAL": 1
+    }
+    assert visits == {"MULTI_VISIT_REVIEW_NO_ENVELOPE": 1}
+    assert sum(joint.values()) == 1
+    assert result["v92_review_queue_is_write_authorization"] is False
+    assert result["v92_source_version_equivalence_proven"] is False
+    assert result["historical_auto_recovery_eligible"] == 0
+    assert result["database_writes"] == 0
+
+
+def test_v92_missing_case_is_blocked_by_both_recovery_gates():
+    result = audit_fields({1: source_row()}, [], [])
+    assert result["v92_visit_recovery_barriers_disjoint"] == {
+        "CASE_OWNER_NOT_UNIQUE": 1
+    }
+    assert result["v92_text_visit_review_cross_disjoint"] == {
+        "BLOCKED_CASE_OWNER_NOT_UNIQUE__CASE_OWNER_NOT_UNIQUE": 1
+    }

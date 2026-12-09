@@ -147,14 +147,14 @@ def upgrade():
 
     conn = op.get_bind()
     if conn.dialect.name == "postgresql":
-        op.execute(sa.text("""
+        conn.exec_driver_sql("""
             CREATE FUNCTION legacy_reconciliation_reject_mutation()
             RETURNS trigger LANGUAGE plpgsql AS $$
             BEGIN
                 RAISE EXCEPTION 'LEGACY_RECONCILIATION_APPEND_ONLY';
             END;
-            $$
-        """))
+            $
+        """)
         for table in TABLES:
             op.execute(sa.text(
                 "CREATE TRIGGER trg_" + table + "_append_only "
@@ -168,7 +168,7 @@ def upgrade():
                 "BEFORE TRUNCATE ON " + table +
                 " FOR EACH STATEMENT EXECUTE FUNCTION legacy_reconciliation_reject_mutation()"
             ))
-        op.execute(sa.text("""
+        conn.exec_driver_sql("""
             CREATE FUNCTION legacy_reconciliation_check_chain()
             RETURNS trigger LANGUAGE plpgsql AS $
             DECLARE prior_sequence INTEGER;

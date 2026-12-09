@@ -87,3 +87,48 @@ def test_bad_population_blocks(mutation,code):
 def test_v143_excel_serial_inspection_day(raw, observed, expected):
     assert inspection_category(raw, {"inspected_on": observed,
                                      "inspected_to_on": observed}) == expected
+
+@pytest.mark.parametrize("rows,verdict",[
+ ([], "CHILDREN_MISSING"),
+ ([{"ordinal":1,"started_on":date(2025,10,15),"ended_on":date(2025,10,17)}],"ORDERED_CHILDREN_EXACT"),
+ ([{"ordinal":1,"started_on":date(2025,10,16),"ended_on":date(2025,10,17)}],"CHILD_CONTENT_DIFFERENT"),
+ ([{"ordinal":1,"started_on":date(2025,10,15),"ended_on":date(2025,10,17)},
+   {"ordinal":2,"started_on":date(2025,10,18),"ended_on":date(2025,10,19)}],"CHILD_COUNT_DIFFERENT"),
+])
+def test_visit_children(rows,verdict):
+    from tools.audit_db_ktra_source_owner_v143 import segment_category
+    assert segment_category("15-17/10/2025",rows)==verdict
+
+def test_scalar_match_does_not_prove_children():
+    row=_owner()
+    row["inspected_on"]=date(2025,10,15)
+    row["inspected_to_on"]=date(2025,10,17)
+    summary,details=compare_source_owner(_source(),[row],segment_rows=[])
+    assert summary["classifications"]["inspection_children:CHILDREN_MISSING"]==1
+    assert details[1454]["visit_parity_confirmed"] is False
+
+def test_matching_scalar_and_child_prove_single_visit():
+    row=_owner()
+    row["inspected_on"]=date(2025,10,15)
+    row["inspected_to_on"]=date(2025,10,17)
+    children=[{"inspection_outcome_id":"outcome","ordinal":1,
+               "started_on":date(2025,10,15),"ended_on":date(2025,10,17)}]
+    summary,details=compare_source_owner(_source(),[row],segment_rows=children)
+    assert summary["classifications"]["inspection_children:ORDERED_CHILDREN_EXACT"]==1
+    assert details[1454]["visit_parity_confirmed"] is True
+
+def test_multivisit_child_order():
+    from tools.audit_db_ktra_source_owner_v143 import segment_category
+    children=[{"ordinal":1,"started_on":date(2025,10,15),"ended_on":date(2025,10,16)},
+              {"ordinal":2,"started_on":date(2025,10,20),"ended_on":date(2025,10,21)}]
+    assert segment_category("15-16/10/2025; 20-21/10/2025",children)=="ORDERED_CHILDREN_EXACT"
+    children[1]["started_on"]=date(2025,10,19)
+    assert segment_category("15-16/10/2025; 20-21/10/2025",children)=="CHILD_CONTENT_DIFFERENT"
+
+@pytest.mark.parametrize("children",[
+ [{"inspection_outcome_id":"outcome","ordinal":1},{"inspection_outcome_id":"outcome","ordinal":1}],
+ [{"inspection_outcome_id":"outcome","ordinal":2},{"inspection_outcome_id":"outcome","ordinal":1}],
+])
+def test_invalid_child_ordinals_rejected(children):
+    with pytest.raises(ValueError,match="BLOCKED=V143_CHILD_ORDER_INVALID"):
+        compare_source_owner(_source(),[_owner()],segment_rows=children)

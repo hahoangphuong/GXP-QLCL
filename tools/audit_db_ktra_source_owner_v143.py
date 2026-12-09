@@ -28,6 +28,7 @@ SOURCE_SCHEMA = "gxp-db-ktra-source-owner-projection/v143"
 EXPECTED_SOURCE_IDS = 1533
 FIELDS = {
     "submitted_on": "case_application",
+    "dossier_code": "case_application",
     "assessed_on": "case_assessment",
     "assessment_result": "case_assessment",
     "outcome_result": "inspection_outcome",
@@ -74,7 +75,30 @@ def inspection_category(raw, owner):
         return "SOURCE_END_AS_SCALAR_START_REVIEW"
     return "SOURCE_SINGLE_PERIOD_DIFFERS_REVIEW"
 
-def compare_source_owner(source_records, db_rows):
+def segment_category(raw, children):
+    if children is None:
+        return "CHILDREN_NOT_READ"
+    if not children:
+        return "CHILDREN_MISSING"
+    if isinstance(raw, (int,float)) and not isinstance(raw,bool):
+        if raw!=int(raw) or not 1<=raw<=2958465:
+            return "SOURCE_UNRESOLVED"
+        raw=(date(1899,12,30)+timedelta(days=int(raw))).isoformat()
+    parsed=parse_legacy_inspection_periods(raw)
+    if parsed.state!=InspectionPeriodSourceState.KNOWN:
+        return "SOURCE_UNRESOLVED"
+    if len(parsed.segments)!=len(children):
+        return "CHILD_COUNT_DIFFERENT"
+    for expected, actual in zip(parsed.segments,children):
+        if (type(actual.get("ordinal")) is not int
+            or actual["ordinal"]!=expected.ordinal
+            or stamp(actual.get("started_on"))!=expected.started_on.isoformat()
+            or stamp(actual.get("ended_on"))!=expected.ended_on.isoformat()):
+            return "CHILD_CONTENT_DIFFERENT"
+    return "ORDERED_CHILDREN_EXACT"
+
+
+def compare_source_owner(source_records, db_rows, *, segment_rows=None):
     source={}
     for record in source_records:
         ident=record.get("legacy_inspection_id")
@@ -89,6 +113,19 @@ def compare_source_owner(source_records, db_rows):
                 "CANONICAL_OWNER_CARDINALITY")
         canonical[ident]=row
     require(set(canonical) <= set(source),"UNEXPECTED_CANONICAL_ID")
+    children_by_owner=None
+    if segment_rows is not None:
+        children_by_owner={}
+        for child in segment_rows:
+            owner=child.get("inspection_outcome_id")
+            require(owner is not None,"CHILD_OWNER_MISSING")
+            children_by_owner.setdefault(str(owner),[]).append(child)
+        for children in children_by_owner.values():
+            ordinals=[child.get("ordinal") for child in children]
+            require(all(type(i) is int and i>0 for i in ordinals)
+                    and ordinals==sorted(ordinals)
+                    and len(ordinals)==len(set(ordinals)),
+                    "CHILD_ORDER_INVALID")
     counts=Counter()
     details=[]
     for ident, expected in sorted(source.items()):
@@ -127,6 +164,16 @@ def compare_source_owner(source_records, db_rows):
                                        observed)
         counts["inspection_period:"+period]+=1
         row_detail["comparisons"]["inspection_period"]=period
+        if observed.get("inspection_outcome_id") is None:
+            child_result="OWNER_MISSING"
+        else:
+            owner=str(observed["inspection_outcome_id"])
+            children=None if children_by_owner is None else children_by_owner.get(owner,[])
+            child_result=segment_category(expected.get("source_inspection_period"),children)
+        counts["inspection_children:"+child_result]+=1
+        row_detail["comparisons"]["inspection_children"]=child_result
+        row_detail["visit_parity_confirmed"]=(
+            period=="EXACT_SINGLE_PERIOD" and child_result=="ORDERED_CHILDREN_EXACT")
         details.append(row_detail)
     require(sum(n for k,n in counts.items() if k.startswith("OWNER:"))
             == EXPECTED_SOURCE_IDS,"OWNER_ACCOUNTING")
@@ -135,6 +182,7 @@ def compare_source_owner(source_records, db_rows):
              "source_projection_sha256":SOURCE_SHA,
              "source_ids":EXPECTED_SOURCE_IDS,
              "canonical_cases":len(canonical),
+             "persisted_segments_read":None if segment_rows is None else len(segment_rows),
              "classifications":dict(sorted(counts.items())),
              "historical_writes_authorized":0,
              "database_mutated":False,
@@ -158,7 +206,7 @@ SQL = """
 SELECT c.legacy_inspection_id, c.id::text AS case_id,
        s.legacy_site_id,
        a.id::text AS case_application_id,
-       a.submitted_on,
+       a.submitted_on, a.dossier_code,
        aa.id::text AS case_assessment_id,
        aa.assessed_on, aa.assessment_result,
        o.id::text AS inspection_outcome_id,
@@ -170,6 +218,17 @@ LEFT JOIN case_assessment aa ON aa.case_id=c.id
 LEFT JOIN inspection_outcome o ON o.case_id=c.id
 WHERE c.legacy_inspection_id IS NOT NULL
 ORDER BY c.legacy_inspection_id
+LIMIT 20001
+"""
+
+SEGMENT_SQL = """
+SELECT o.id::text AS inspection_outcome_id, seg.ordinal,
+       seg.started_on, seg.ended_on
+FROM inspection_period_segment seg
+JOIN inspection_outcome o ON o.id=seg.inspection_outcome_id
+JOIN "case" c ON c.id=o.case_id
+WHERE c.legacy_inspection_id IS NOT NULL
+ORDER BY o.id, seg.ordinal
 LIMIT 20001
 """
 
@@ -191,8 +250,10 @@ def _fetch_db(runtime_env):
                 ==REQUIRED_REVISION,"REVISION_DRIFT")
             rows=[dict(x) for x in connection.execute(text(SQL)).mappings()]
             require(len(rows)<20001,"QUERY_LIMIT")
+            children=[dict(x) for x in connection.execute(text(SEGMENT_SQL)).mappings()]
+            require(len(children)<20001,"CHILD_QUERY_LIMIT")
             connection.rollback()
-            return rows
+            return rows,children
     finally:
         engine.dispose()
 
@@ -214,8 +275,8 @@ def main():
     args=parser.parse_args()
     try:
         source=_read_source(args.source_projection)
-        rows=_fetch_db(args.runtime_env)
-        report,details=compare_source_owner(source,rows)
+        rows,children=_fetch_db(args.runtime_env)
+        report,details=compare_source_owner(source,rows,segment_rows=children)
         if args.private_output is not None:
             _private_output(args.private_output,report,details)
     except Exception as exc:

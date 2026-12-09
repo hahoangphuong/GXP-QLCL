@@ -1,0 +1,1 @@
+V144: Same read-only V143 source-owner parity now checks dossier_code and actual ordered inspection_period_segment children. Exact scalar dates alone cannot prove canonical visit materialization. A missing, extra, reordered or different child is Review; no historical writes, deployment, document authentication, source substitution or approval.

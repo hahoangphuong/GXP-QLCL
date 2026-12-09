@@ -244,6 +244,20 @@ def _runtime_storage_env(path: str) -> dict[str, str]:
     try:
         # Canonical parser uses ast.literal_eval for quoted values, not shlex
         # and not the V102 ad-hoc opening/closing-quote removal.
+        # Reject dangling quotes in storage fields before the canonical parser:
+        # parse_env_file deliberately treats unmatched quotes as raw strings.
+        raw_config = Path(path).read_text(encoding="utf-8")
+        for raw_line in raw_config.splitlines():
+            line = raw_line.strip()
+            if not line or line.startswith("#") or "=" not in line:
+                continue
+            key, raw_value = line.split("=", 1)
+            if key.strip() not in allowed:
+                continue
+            value = raw_value.strip()
+            if value.startswith(("'", '"')):
+                require(len(value) >= 2 and value[-1] == value[0],
+                        "RUNTIME_ENV_QUOTING")
         source = parse_env_file(Path(path))
     except FileNotFoundError:
         require(False, "RUNTIME_ENV_MISSING")

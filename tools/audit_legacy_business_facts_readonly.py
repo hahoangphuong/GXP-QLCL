@@ -290,6 +290,7 @@ def audit_fields(source: dict[int, dict], rows: list[dict], segments: list[dict]
     decision_raw_source_projection_cross = Counter()
     decision_all_case_source_record_profile = Counter()
     decision_exact_without_record_plan_evidence = Counter()
+    decision_no_record_visit_assessment_matrix = Counter()
     # Do not treat case_application.dossier_reference as independent evidence:
     # the prospective importer populates it from the same db.ktra Q. định cell.
     alternative_columns = {
@@ -415,6 +416,15 @@ def audit_fields(source: dict[int, dict], rows: list[dict], segments: list[dict]
             visit_cohort + "__" + ("ASSESSMENT_ALTERNATE_OWNER" if assessment_candidate
                                   else "NO_ASSESSMENT_ALTERNATE_OWNER")
         ] += 1
+        # V79: only two Case cohorts without an InspectionDecision source.
+        # Aggregate visit and assessment clues are triage, not legal issuance
+        # evidence. No raw source facts or identifiers leave this audit.
+        if owner_ref in {"EXACT_TEXT", "EMPTY_BOTH"} and record_count == 0:
+            decision_no_record_visit_assessment_matrix[
+                owner_ref + "__" + visit_cohort + "__"
+                + ("ASSESSMENT_ALTERNATE_OWNER" if assessment_candidate
+                   else "NO_ASSESSMENT_ALTERNATE_OWNER")
+            ] += 1
         # Keep final evaluation as an alternate-owner coincidence only.
         # Never interpret it as an issued/accepted outcome.
         legacy_outcome = row.get("outcome_result")
@@ -652,6 +662,12 @@ def audit_fields(source: dict[int, dict], rows: list[dict], segments: list[dict]
         decision_all_case_source_record_profile.get("EXACT_TEXT__NONE", 0)
     ):
         raise ValueError("BLOCKED=V78_EXACT_WITHOUT_RECORD_SCOPE")
+    for cohort in ("EXACT_TEXT", "EMPTY_BOTH"):
+        expected = decision_all_case_source_record_profile.get(cohort + "__NONE", 0)
+        actual = sum(value for key, value in decision_no_record_visit_assessment_matrix.items()
+                     if key.startswith(cohort + "__"))
+        if actual != expected:
+            raise ValueError("BLOCKED=V79_NO_RECORDED_DECISION_COHORT")
     for owner_class, counts_per_class in counts.items():
         if owner_class != "decision_reference":
             continue
@@ -723,6 +739,9 @@ def audit_fields(source: dict[int, dict], rows: list[dict], segments: list[dict]
         ),
         "decision_exact_without_record_plan_evidence": dict(
             sorted(decision_exact_without_record_plan_evidence.items())
+        ),
+        "decision_no_record_visit_assessment_matrix": dict(
+            sorted(decision_no_record_visit_assessment_matrix.items())
         ),
         "legacy_case_ids_exported": 0,
         "source_values_exported": False,

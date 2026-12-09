@@ -1,0 +1,275 @@
+"""V64 read-only parity inventory: six independent db.ktra business facts.
+
+Compare the V1 snapshot to canonical rehearsal without repairing historical
+records. A divergence is an audit signal, NOT proof of an importer bug: later
+authorized operator edits may explain it. No source strings, IDs or dates
+are emitted. Primary documents and VBA live state are outside this proof.
+"""
+from __future__ import annotations
+
+import argparse
+from collections import Counter, defaultdict
+from datetime import date, datetime
+import hashlib
+import json
+from pathlib import Path
+from typing import Any
+
+from backend.app.domain.phase2_import import normalize_row, parse_dt
+from backend.app.domain.inspection_periods import (
+    InspectionPeriodSourceState, parse_legacy_inspection_periods,
+)
+from tools.audit_legacy_minutes_cohort_readonly import site_fk_provenance
+from tools.audit_legacy_case_parity_readonly import (
+    database_url_from_runtime_file, REHEARSAL_DB, REQUIRED_REVISION,
+)
+
+FACT_OWNERS = {
+    "submitted_on": "case_application.submitted_on",
+    "assessed_on": "case_assessment.assessed_on",
+    "assessment_result": "case_assessment.assessment_result",
+    "inspection_visits": "inspection_outcome+inspection_period_segment",
+    "decision_reference": "inspection_outcome.decision_reference",
+    "outcome_result": "inspection_outcome.outcome_result",
+}
+SOURCE_KEYS = {
+    "submitted_on": "submitted_at",
+    "assessed_on": "assessed_at",
+    "assessment_result": "assessment_result",
+    "inspection_visits": "inspected_at",
+    "decision_reference": "decision_reference",
+    "outcome_result": "outcome_result",
+}
+ROW_OWNER = {
+    "submitted_on": "application_id",
+    "assessed_on": "assessment_id",
+    "assessment_result": "assessment_id",
+    "inspection_visits": "outcome_id",
+    "decision_reference": "outcome_id",
+    "outcome_result": "outcome_id",
+}
+
+
+def _present(v: Any) -> bool:
+    return v is not None and bool(str(v).strip())
+
+
+def _date_stamp(v: Any) -> str | None:
+    if v is None:
+        return None
+    if isinstance(v, (date, datetime)):
+        return v.isoformat()[:10]
+    if isinstance(v, str):
+        # No parsing of unsupported DB expressions; only real ISO dates.
+        try:
+            return date.fromisoformat(v[:10]).isoformat()
+        except ValueError:
+            return None
+    return None
+
+
+def classify_date(source: str | None, canonical: Any) -> str:
+    """Source date is parsed by the importer owner, never by an ad-hoc rule."""
+    expected = parse_dt(source or "")
+    if expected is None and _present(source) and str(source).strip() != "-":
+        return "SOURCE_DATE_UNPARSED"
+    observed = _date_stamp(canonical)
+    if expected is None:
+        return "EMPTY_BOTH" if observed is None and not _present(canonical) else "SOURCE_EMPTY_TARGET_PRESENT_REVIEW"
+    if observed is None:
+        return "SOURCE_PRESENT_TARGET_EMPTY"
+    return "EXACT_DATE" if observed == expected.date().isoformat() else "DATE_DIFFERENT_REVIEW"
+
+
+def classify_text(source: str | None, canonical: Any) -> str:
+    """Strict importer string semantics; no guessing aliases/translations."""
+    expected = source or None
+    actual = canonical or None
+    if expected == actual:
+        return "EXACT_TEXT" if _present(expected) else "EMPTY_BOTH"
+    if not _present(expected):
+        return "SOURCE_EMPTY_TARGET_PRESENT_REVIEW"
+    if not _present(actual):
+        return "SOURCE_PRESENT_TARGET_EMPTY"
+    return "TEXT_DIFFERENT_REVIEW"
+
+
+def classify_visits(source: str | None, owner: dict, segments: list[dict]) -> str:
+    parsed = parse_legacy_inspection_periods(source)
+    source_state = parsed.state.value
+    canonical_state = str(owner.get("inspection_period_state") or "")
+    if canonical_state != source_state:
+        return "VISIT_STATE_DIFFERENT_REVIEW"
+    if parsed.state != InspectionPeriodSourceState.KNOWN:
+        if segments or _present(owner.get("inspected_on")) or _present(owner.get("inspected_to_on")):
+            return "VISIT_UNPARSED_TARGET_DATES_REVIEW"
+        return "VISIT_SOURCE_NONKNOWN_STATE_PRESERVED"
+    if len(segments) != len(parsed.segments):
+        return "VISIT_SEGMENT_COUNT_DIFFERENT"
+    for real, expected in zip(segments, parsed.segments):
+        if (real["ordinal"] != expected.ordinal
+                or _date_stamp(real["started_on"]) != expected.started_on.isoformat()
+                or _date_stamp(real["ended_on"]) != expected.ended_on.isoformat()):
+            return "VISIT_SEGMENT_CONTENT_DIFFERENT"
+    if len(parsed.segments) == 1:
+        seg = parsed.segments[0]
+        if (_date_stamp(owner.get("inspected_on")) != seg.started_on.isoformat()
+                or _date_stamp(owner.get("inspected_to_on")) != seg.ended_on.isoformat()):
+            return "VISIT_SINGLETON_SCALAR_DIFFERENT"
+    elif _present(owner.get("inspected_on")) or _present(owner.get("inspected_to_on")):
+        return "VISIT_MULTISEGMENT_SCALAR_PRESENT_REVIEW"
+    return "VISIT_EXACT"
+
+
+def source_cases(snapshot: dict) -> dict[int, dict]:
+    """Reuse V63 FK proof to scope the 1,496 Case cohort."""
+    sheets = snapshot.get("sheets", snapshot)
+    fk = site_fk_provenance(snapshot)
+    result = {}
+    for raw in sheets["db.ktra"]:
+        ident = str(raw.get("ID") or "").strip()
+        if not ident:
+            continue
+        number = int(ident)
+        if fk[number] != "SOURCE_SITE_FK_PRESENT_IN_V1":
+            continue
+        if number in result:
+            raise ValueError("BLOCKED=V64_SOURCE_DUPLICATE")
+        result[number] = normalize_row(raw)
+    if len(result) != 1496:
+        raise ValueError("BLOCKED=V64_FROZEN_COHORT_DRIFT")
+    return result
+
+
+def audit_fields(source: dict[int, dict], rows: list[dict], segments: list[dict]) -> dict:
+    """Cross-owner audit with explicit cardinality guards and aggregate output."""
+    by_case: dict[int, list[dict]] = defaultdict(list)
+    outcomes = set()
+    for record in rows:
+        ident = record["legacy_id"]
+        if ident in source:
+            by_case[ident].append(record)
+            if record.get("outcome_id") is not None:
+                outcomes.add(record["outcome_id"])
+    child_map: dict[Any, list[dict]] = defaultdict(list)
+    for rec in segments:
+        if rec["outcome_id"] not in outcomes:
+            raise ValueError("BLOCKED=V64_ORPHAN_SEGMENT")
+        child_map[rec["outcome_id"]].append(rec)
+    for group in child_map.values():
+        group.sort(key=lambda r: (r["ordinal"] is None, r["ordinal"] or 0))
+    counts: dict[str, Counter[str]] = {field: Counter() for field in FACT_OWNERS}
+    owner_discrepancies = Counter()
+    for ident, row in source.items():
+        matches = by_case.get(ident, [])
+        if len(matches) != 1:
+            owner_discrepancies["CANONICAL_CASE_MISSING" if not matches else "CANONICAL_CASE_DUPLICATE"] += 1
+            for field in counts:
+                counts[field]["CASE_OWNER_NOT_UNIQUE"] += 1
+            continue
+        canonical = matches[0]
+        for field, counter in counts.items():
+            owner_key = ROW_OWNER[field]
+            if canonical.get(owner_key) is None:
+                counter["CHILD_OWNER_MISSING"] += 1
+                continue
+            value = row.get(SOURCE_KEYS[field])
+            if field in {"submitted_on", "assessed_on"}:
+                result = classify_date(value, canonical.get(field))
+            elif field == "inspection_visits":
+                result = classify_visits(value, canonical, child_map[canonical["outcome_id"]])
+            else:
+                result = classify_text(value, canonical.get(field))
+            counter[result] += 1
+    if any(sum(c.values()) != len(source) for c in counts.values()):
+        raise ValueError("BLOCKED=V64_CLASSIFICATION_SCOPE")
+    return {
+        "status": "V64_BUSINESS_FACT_PARITY_READ_ONLY",
+        "snapshot_case_scope": len(source),
+        "source_owner_cardinality": dict(sorted(owner_discrepancies.items())),
+        "field_owners": FACT_OWNERS,
+        "field_classes": {f: dict(sorted(c.items())) for f, c in counts.items()},
+        "legacy_case_ids_exported": 0,
+        "source_values_exported": False,
+        "historical_edits_reviewed": False,
+        "signed_documents_verified": False,
+        "source_version_equivalence_proven": False,
+        "historical_writes_authorized": 0,
+        "database_writes": 0,
+    }
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--snapshot", type=Path, required=True)
+    parser.add_argument("--snapshot-sha256", required=True)
+    args = parser.parse_args()
+    snapshot_path = args.snapshot.resolve()
+    if snapshot_path.name != "legacy_snapshot.json" or snapshot_path.parent.name != "phase3c":
+        raise ValueError("BLOCKED=V64_SNAPSHOT_PATH")
+    raw = snapshot_path.read_bytes()
+    if hashlib.sha256(raw).hexdigest() != args.snapshot_sha256:
+        raise ValueError("BLOCKED=V64_SNAPSHOT_SHA")
+    source = source_cases(json.loads(raw))
+    from sqlalchemy import create_engine, text
+    from sqlalchemy.pool import NullPool
+    url = database_url_from_runtime_file("/etc/gxp/runtime.env")
+    engine = create_engine(url, poolclass=NullPool, connect_args={"connect_timeout": 8})
+    try:
+        with engine.connect() as conn:
+            conn.exec_driver_sql("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
+            conn.exec_driver_sql("SET LOCAL statement_timeout = '30000ms'")
+            if conn.exec_driver_sql("SHOW transaction_read_only").scalar_one() != "on":
+                raise ValueError("BLOCKED=V64_NOT_READONLY")
+            if conn.exec_driver_sql("SELECT current_database()").scalar_one() != REHEARSAL_DB:
+                raise ValueError("BLOCKED=V64_DATABASE")
+            if conn.exec_driver_sql("SELECT version_num FROM alembic_version").scalar_one() != REQUIRED_REVISION:
+                raise ValueError("BLOCKED=V64_REVISION")
+            rows = [dict(x) for x in conn.execute(text("""
+                SELECT c.legacy_inspection_id AS legacy_id,
+                       a.id AS application_id, a.submitted_on AS submitted_on,
+                       aa.id AS assessment_id, aa.assessed_on AS assessed_on,
+                       aa.assessment_result AS assessment_result,
+                       o.id AS outcome_id, o.inspected_on AS inspected_on,
+                       o.inspected_to_on AS inspected_to_on,
+                       o.inspection_period_state AS inspection_period_state,
+                       o.decision_reference AS decision_reference,
+                       o.outcome_result AS outcome_result
+                FROM "case" c
+                LEFT JOIN case_application a ON a.case_id=c.id
+                LEFT JOIN case_assessment aa ON aa.case_id=c.id
+                LEFT JOIN inspection_outcome o ON o.case_id=c.id
+                WHERE c.legacy_inspection_id IS NOT NULL
+                ORDER BY c.legacy_inspection_id, c.id
+                LIMIT 20001
+            """)).mappings()]
+            if len(rows) >= 20001:
+                raise ValueError("BLOCKED=V64_CASE_LIMIT")
+            segments = [dict(x) for x in conn.execute(text("""
+                SELECT o.id AS outcome_id, p.ordinal, p.started_on, p.ended_on
+                FROM inspection_period_segment p
+                JOIN inspection_outcome o ON o.id=p.inspection_outcome_id
+                JOIN "case" c ON c.id=o.case_id
+                WHERE c.legacy_inspection_id IS NOT NULL
+                ORDER BY o.id, p.ordinal
+                LIMIT 20001
+            """)).mappings()]
+            if len(segments) >= 20001:
+                raise ValueError("BLOCKED=V64_SEGMENT_LIMIT")
+            result = audit_fields(source, rows, segments)
+            conn.rollback()
+    finally:
+        engine.dispose()
+    print(json.dumps(result, ensure_ascii=False, sort_keys=True, indent=2))
+    return 0
+
+
+if __name__ == "__main__":
+    try:
+        raise SystemExit(main())
+    except Exception as error:
+        if isinstance(error, ValueError) and str(error).startswith("BLOCKED=V64_"):
+            print(str(error))
+        else:
+            print("BLOCKED=V64_AUDIT_FAILED")
+        raise SystemExit(2)

@@ -77,8 +77,8 @@ jobs:
           import re
           from pathlib import Path
           raw = (Path(os.environ["RUNNER_TEMP"]) / "v112-disposable-pg.log").read_text()
-          assert re.search(r"(?m)^2 passed in [0-9.]+s\s*$", raw), (
-              "V112 PostgreSQL integrity tests must execute both cases without skips"
+          assert re.search(r"(?m)^3 passed in [0-9.]+s\s*$", raw), (
+              "V112 PostgreSQL integrity tests must execute all three cases without skips"
           )
           assert not re.search(r"(?mi)^\d+ (skipped|failed|deselected|error)s?\b", raw)
           print("V112_DISPOSABLE_POSTGRES_INTEGRITY=PASS")

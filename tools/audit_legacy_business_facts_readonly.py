@@ -279,6 +279,8 @@ def audit_fields(source: dict[int, dict], rows: list[dict], segments: list[dict]
     misplaced_assessment_overlap = Counter()
     # Cross-tab the two suspected historical importer patterns; only counts.
     visit_assessment_provenance = Counter()
+    final_evaluation_overlap = Counter()
+    decision_reference_plan_scope = Counter()
     # Do not treat case_application.dossier_reference as independent evidence:
     # the prospective importer populates it from the same db.ktra Q. định cell.
     alternative_columns = {
@@ -353,6 +355,32 @@ def audit_fields(source: dict[int, dict], rows: list[dict], segments: list[dict]
             visit_cohort + "__" + ("ASSESSMENT_ALTERNATE_OWNER" if assessment_candidate
                                   else "NO_ASSESSMENT_ALTERNATE_OWNER")
         ] += 1
+        # Keep final evaluation as an alternate-owner coincidence only.
+        # Never interpret it as an issued/accepted outcome.
+        legacy_outcome = row.get("outcome_result")
+        if (canonical.get("outcome_id") is not None
+                and _present(legacy_outcome)
+                and classify_text(legacy_outcome, canonical.get("outcome_result"))
+                    not in {"EXACT_TEXT", "EMPTY_BOTH"}
+                and canonical.get("final_evaluation") == legacy_outcome):
+            final_evaluation_overlap[
+                classify_text(legacy_outcome, canonical.get("outcome_result"))
+            ] += 1
+        # No claim of issued status from the presence of a plan reference.
+        if (canonical.get("outcome_id") is not None
+                and _present(row.get("decision_reference"))
+                and not _present(canonical.get("decision_reference"))):
+            refs = canonical.get("plan_decision_references")
+            if refs is None:
+                refs = []
+            if not isinstance(refs, (list, tuple)):
+                raise ValueError("BLOCKED=V71_PLAN_REFERENCE_SHAPE")
+            if row.get("decision_reference") in refs:
+                decision_reference_plan_scope["REFERENCE_MATCH_ONLY"] += 1
+            elif refs:
+                decision_reference_plan_scope["OTHER_PLAN_REFERENCES_ONLY"] += 1
+            else:
+                decision_reference_plan_scope["NO_NONEMPTY_PLAN_REFERENCE"] += 1
         for field, counter in counts.items():
             owner_key = ROW_OWNER[field]
             if canonical.get(owner_key) is None:
@@ -408,6 +436,14 @@ def audit_fields(source: dict[int, dict], rows: list[dict], segments: list[dict]
                "SINGLE_RANGE_EQUALS_SOURCE_END", 0
            ):
         raise ValueError("BLOCKED=V71_END_DATE_CROSS_COHORT")
+    if sum(final_evaluation_overlap.values()) != alternate_owner_matches[
+        "outcome_result"
+    ].get("final_evaluation", 0):
+        raise ValueError("BLOCKED=V71_FINAL_EVALUATION_SCOPE")
+    if sum(decision_reference_plan_scope.values()) != counts[
+        "decision_reference"
+    ].get("SOURCE_PRESENT_TARGET_EMPTY", 0):
+        raise ValueError("BLOCKED=V71_PLAN_REFERENCE_SCOPE")
     return {
         "status": "V64_BUSINESS_FACT_PARITY_READ_ONLY",
         "snapshot_case_scope": len(source),
@@ -437,6 +473,8 @@ def audit_fields(source: dict[int, dict], rows: list[dict], segments: list[dict]
         },
         "assessment_misplacement_outcome_overlap": dict(sorted(misplaced_assessment_overlap.items())),
         "visit_assessment_provenance_matrix": dict(sorted(visit_assessment_provenance.items())),
+        "final_evaluation_alternate_owner_classes": dict(sorted(final_evaluation_overlap.items())),
+        "decision_reference_plan_scope": dict(sorted(decision_reference_plan_scope.items())),
         "legacy_case_ids_exported": 0,
         "source_values_exported": False,
         "historical_edits_reviewed": False,

@@ -278,12 +278,20 @@ def source_cases(snapshot: dict) -> dict[int, dict]:
     return result
 
 
-def audit_fields(source: dict[int, dict], rows: list[dict], segments: list[dict], minutes_children: list[dict] | None = None, audit_footprints: dict[str, int] | None = None) -> dict:
+def audit_fields(source: dict[int, dict], rows: list[dict], segments: list[dict], minutes_children: list[dict] | None = None, audit_footprints: dict[str, int] | None = None, case_audit_footprints: dict[str, int] | None = None, workbook_marker_count: int | None = None) -> dict:
     """Cross-owner audit with explicit cardinality guards and aggregate output."""
     if audit_footprints is not None and any(
         type(value) is not int or value < 0 for value in audit_footprints.values()
     ):
         raise ValueError("BLOCKED=V88_FOOTPRINT_SHAPE")
+    if case_audit_footprints is not None and any(
+        type(value) is not int or value < 0 for value in case_audit_footprints.values()
+    ):
+        raise ValueError("BLOCKED=V90_CASE_FOOTPRINT_SHAPE")
+    if workbook_marker_count is not None and (
+        type(workbook_marker_count) is not int or workbook_marker_count < 0
+    ):
+        raise ValueError("BLOCKED=V90_WORKBOOK_MARKER_SHAPE")
     by_case: dict[int, list[dict]] = defaultdict(list)
     outcomes = set()
     for record in rows:
@@ -316,6 +324,7 @@ def audit_fields(source: dict[int, dict], rows: list[dict], segments: list[dict]
     owner_target_provenance = Counter()  # disjoint target-state diagnostics
     owner_evidence_by_visit_storage = Counter()  # disjoint cross-owner / visit source matrix
     owner_audit_footprint_matrix = Counter()  # event existence, NOT edit provenance
+    audit_scope_reconciliation = Counter()  # case-scope vs owner-scope footprints
     recovery_barrier_matrix = Counter()  # disjoint human-review queue, NEVER write eligibility
     decision_reference_plan_scope = Counter()
     decision_plan_reference_profile = Counter()
@@ -361,6 +370,7 @@ def audit_fields(source: dict[int, dict], rows: list[dict], segments: list[dict]
             owner_target_provenance["CASE_OWNER_NOT_UNIQUE"] += 1
             owner_evidence_by_visit_storage["CASE_OWNER_NOT_UNIQUE"] += 1
             owner_audit_footprint_matrix["CASE_OWNER_NOT_UNIQUE"] += 1
+            audit_scope_reconciliation["CASE_OWNER_NOT_UNIQUE"] += 1
             recovery_barrier_matrix["BLOCKED_CASE_OWNER_NOT_UNIQUE"] += 1
             decision_all_case_source_record_profile["CASE_OWNER_NOT_UNIQUE"] += 1
             for field in counts:
@@ -639,6 +649,24 @@ def audit_fields(source: dict[int, dict], rows: list[dict], segments: list[dict]
             overlap_class + "__ASSESSMENT_" + assessment_audit
             + "__OUTCOME_" + outcome_audit
         ] += 1
+        # Case-level events are NOT field-level write provenance. The legacy
+        # importer emitted one workbook event rather than per-child events.
+        if case_audit_footprints is None:
+            case_event = "CASE_NOT_QUERIED"
+        elif canonical.get("case_id") is None:
+            case_event = "CASE_ID_MISSING"
+        elif case_audit_footprints.get(str(canonical["case_id"]), 0) > 0:
+            case_event = "CASE_EVENT_PRESENT"
+        else:
+            case_event = "NO_CASE_EVENT_OBSERVED"
+        child_event = (
+            "CHILD_EVENT_PRESENT"
+            if assessment_audit == "EVENT_PRESENT" or outcome_audit == "EVENT_PRESENT"
+            else "NO_CHILD_EVENT_OBSERVED"
+            if assessment_audit != "NOT_QUERIED" and outcome_audit != "NOT_QUERIED"
+            else "CHILD_NOT_QUERIED"
+        )
+        audit_scope_reconciliation[overlap_class + "__" + case_event + "__" + child_event] += 1
         # V89: disjoint REVIEW queues, not a historical UPDATE candidate.
         # A populated correct owner is protected even when final_evaluation
         # contains identical source text. No event absence establishes edit
@@ -858,6 +886,8 @@ def audit_fields(source: dict[int, dict], rows: list[dict], segments: list[dict]
         raise ValueError("BLOCKED=V87_VISIT_SCOPE")
     if sum(owner_audit_footprint_matrix.values()) != len(source):
         raise ValueError("BLOCKED=V88_FOOTPRINT_SCOPE")
+    if sum(audit_scope_reconciliation.values()) != len(source):
+        raise ValueError("BLOCKED=V90_AUDIT_SCOPE")
     if sum(recovery_barrier_matrix.values()) != len(source):
         raise ValueError("BLOCKED=V89_REVIEW_QUEUE_SCOPE")
     for cohort, total in cross_owner_joint_evidence.items():
@@ -870,6 +900,9 @@ def audit_fields(source: dict[int, dict], rows: list[dict], segments: list[dict]
         if sum(n for name, n in owner_audit_footprint_matrix.items()
                if name == cohort or name.startswith(cohort + "__")) != total:
             raise ValueError("BLOCKED=V88_FOOTPRINT_MARGINAL")
+        if sum(n for name, n in audit_scope_reconciliation.items()
+               if name == cohort or name.startswith(cohort + "__")) != total:
+            raise ValueError("BLOCKED=V90_AUDIT_SCOPE_MARGINAL")
     if sum(n for k, n in recovery_barrier_matrix.items()
            if k.startswith("ASSESSMENT_EMPTY_REVIEW_PROVENANCE__")) != sum(
                misplaced_assessment_overlap.values()
@@ -1014,6 +1047,9 @@ def audit_fields(source: dict[int, dict], rows: list[dict], segments: list[dict]
         "owner_target_provenance_disjoint": dict(sorted(owner_target_provenance.items())),
         "owner_evidence_by_visit_storage_disjoint": dict(sorted(owner_evidence_by_visit_storage.items())),
         "owner_audit_footprint_disjoint": dict(sorted(owner_audit_footprint_matrix.items())),
+        "audit_scope_reconciliation_disjoint": dict(sorted(audit_scope_reconciliation.items())),
+        "workbook_import_marker_events": workbook_marker_count,
+        "workbook_marker_proves_field_level_provenance": False,
         "historical_recovery_review_barriers_disjoint": dict(sorted(recovery_barrier_matrix.items())),
         "historical_auto_recovery_eligible": 0,
         "historical_recovery_gate": "CLOSED_FIELD_LEVEL_PROVENANCE_AND_SOURCE_VERSION_UNPROVEN",
@@ -1093,7 +1129,7 @@ def main() -> int:
             if conn.exec_driver_sql("SELECT version_num FROM alembic_version").scalar_one() != REQUIRED_REVISION:
                 raise ValueError("BLOCKED=V64_REVISION")
             rows = [dict(x) for x in conn.execute(text("""
-                SELECT c.legacy_inspection_id AS legacy_id,
+                SELECT c.legacy_inspection_id AS legacy_id, c.id AS case_id,
                        a.id AS application_id, a.submitted_on AS submitted_on,
                        a.dossier_reference AS application_dossier_reference,
                        aa.id AS assessment_id, aa.assessed_on AS assessed_on,
@@ -1194,6 +1230,10 @@ def main() -> int:
                     FROM inspection_outcome o
                     JOIN "case" c ON c.id=o.case_id
                     WHERE c.legacy_inspection_id IS NOT NULL
+                    UNION
+                    SELECT c.id::text AS owner_id
+                    FROM "case" c
+                    WHERE c.legacy_inspection_id IS NOT NULL
                 )
                 SELECT e.entity_id, count(*)::integer AS event_count
                 FROM audit_event e
@@ -1204,7 +1244,17 @@ def main() -> int:
             if len(audit_footprint_rows) >= 20001:
                 raise ValueError("BLOCKED=V88_FOOTPRINT_LIMIT")
             footprints = {str(x["entity_id"]): x["event_count"] for x in audit_footprint_rows}
-            result = audit_fields(source, rows, segments, minutes_children, footprints)
+            marker_count = conn.execute(text("""
+                SELECT count(*)::integer
+                FROM audit_event e
+                WHERE e.action = 'phase2_import_completed'
+                  AND e.entity_type = 'legacy_workbook_snapshot'
+                  AND e.entity_id = 'Danh sach Kiem tra GPs.xlsb'
+            """)).scalar_one()
+            result = audit_fields(
+                source, rows, segments, minutes_children, footprints,
+                case_audit_footprints=footprints, workbook_marker_count=marker_count,
+            )
             conn.rollback()
     finally:
         engine.dispose()

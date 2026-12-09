@@ -515,6 +515,28 @@ def classify_v97_historic_expression(source: dict, owner: dict) -> tuple[str, st
     return match_class, bbkt_relation
 
 
+def classify_v98_documentary_review_context(source: dict, owner: dict) -> str:
+    """Presence-only triage; neither metadata nor BBKT dates authenticate visits.
+
+    A recorded decision and stored minutes are document *pointers*, not a
+    verified primary signed inspection record. This cannot approve any repair.
+    """
+    decision_count = owner.get("recorded_decision_count")
+    minutes_count = owner.get("minutes_child_count")
+    if (type(decision_count) is not int or decision_count < 0
+            or type(minutes_count) is not int or minutes_count < 0):
+        raise ValueError("BLOCKED=V98_REVIEW_POINTER_COUNTS")
+    decision = "RECORDED_DECISION_POINTER" if decision_count else (
+        "SOURCE_DECISION_REFERENCE_ONLY" if _present(source.get("decision_reference"))
+        else "NO_DECISION_REFERENCE_OBSERVED"
+    )
+    minutes = "STORED_MINUTES_POINTER" if minutes_count else (
+        "SOURCE_BBKT_VALUE_ONLY" if _present(source.get("bbkt_reference"))
+        else "NO_BBKT_VALUE_OBSERVED"
+    )
+    return decision + "__" + minutes
+
+
 def source_cases(snapshot: dict) -> dict[int, dict]:
     """Reuse V63 FK proof to scope the 1,496 Case cohort."""
     sheets = snapshot.get("sheets", snapshot)
@@ -609,6 +631,8 @@ def audit_fields(source: dict[int, dict], rows: list[dict], segments: list[dict]
     v96_offset_control_windows: list[tuple[str, str, str, str]] = []
     v97_expression_cohorts = Counter()
     v97_bbkt_source_end = Counter()
+    v98_review_pointers = Counter()  # document references, NOT verified originals
+    v98_group_review_pointers = Counter()
     v96_unloaded_windows = Counter()
     decision_reference_plan_scope = Counter()
     decision_plan_reference_profile = Counter()
@@ -1054,6 +1078,9 @@ def audit_fields(source: dict[int, dict], rows: list[dict], segments: list[dict]
         if mismatch is not None:
             expression_relation, bbkt_relation = classify_v97_historic_expression(row, canonical)
             v97_expression_cohorts[mismatch + "__" + expression_relation] += 1
+            review_context = classify_v98_documentary_review_context(row, canonical)
+            v98_review_pointers[review_context] += 1
+            v98_group_review_pointers[mismatch + "__" + review_context] += 1
             if mismatch == "START_EQUALS_SOURCE_END_REVIEW":
                 v97_bbkt_source_end[bbkt_relation] += 1
         if mismatch is not None and mismatch.startswith("START_ONLY_OFFSET_"):
@@ -1290,6 +1317,18 @@ def audit_fields(source: dict[int, dict], rows: list[dict], segments: list[dict]
         raise ValueError("BLOCKED=V94_END_COINCIDENCE_SCOPE")
     if sum(v95_write_footprint.values()) != sum(v94_end_coincidence.values()):
         raise ValueError("BLOCKED=V95_FOOTPRINT_SCOPE")
+    if sum(v98_review_pointers.values()) != sum(v93_scalar_mismatch.values()):
+        raise ValueError("BLOCKED=V98_REVIEW_SCOPE")
+    if sum(v98_group_review_pointers.values()) != sum(v93_scalar_mismatch.values()):
+        raise ValueError("BLOCKED=V98_REVIEW_CROSS_SCOPE")
+    for context, total in v98_review_pointers.items():
+        if sum(v for key, v in v98_group_review_pointers.items()
+               if key.endswith("__" + context)) != total:
+            raise ValueError("BLOCKED=V98_POINTER_MARGINAL")
+    for cause, total in v93_scalar_mismatch.items():
+        if sum(v for key, v in v98_group_review_pointers.items()
+               if key.startswith(cause + "__")) != total:
+            raise ValueError("BLOCKED=V98_CAUSE_MARGINAL")
     if sum(v97_expression_cohorts.values()) != sum(v93_scalar_mismatch.values()):
         raise ValueError("BLOCKED=V97_EXPRESSION_SCOPE")
     if sum(v97_bbkt_source_end.values()) != v93_scalar_mismatch.get(
@@ -1513,6 +1552,12 @@ def audit_fields(source: dict[int, dict], rows: list[dict], segments: list[dict]
         "v96_offset_control_window_concentration": summarize_v96_timestamp_windows(v96_offset_control_windows),
         "v97_historic_import_expression_by_mismatch_disjoint": dict(sorted(v97_expression_cohorts.items())),
         "v97_bbkt_source_end_relation_disjoint": dict(sorted(v97_bbkt_source_end.items())),
+        "v98_document_pointer_presence_disjoint": dict(sorted(v98_review_pointers.items())),
+        "v98_mismatch_document_pointer_cross_disjoint": dict(sorted(v98_group_review_pointers.items())),
+        "v98_primary_document_authenticity_verified": False,
+        "v98_human_adjudications_verified": False,
+        "v98_execution_receipt_verified": False,
+        "v98_migration_authorized": False,
         "v97_original_import_execution_sha_proven": False,
         "v97_source_at_original_write_proven": False,
         "v97_expression_match_authorizes_repair": False,

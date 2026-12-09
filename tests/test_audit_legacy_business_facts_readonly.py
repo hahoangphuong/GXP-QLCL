@@ -16,6 +16,7 @@ from tools.audit_legacy_business_facts_readonly import (
     classify_v95_end_coincidence_write_footprint,
     classify_v96_timestamp_window, summarize_v96_timestamp_windows,
     classify_v97_historic_expression,
+    classify_v98_documentary_review_context,
 )
 
 
@@ -2246,3 +2247,90 @@ def test_v97_canonical_owner_unchanged_despite_matching_expression():
     assert result["database_writes"] == 0
     assert result["historical_auto_recovery_eligible"] == 0
     assert result["historical_writes_authorized"] == 0
+
+
+@pytest.mark.parametrize("decision_count,minutes_count,src_decision,src_bbkt,expected", [
+    (0, 0, None, None,
+     "NO_DECISION_REFERENCE_OBSERVED__NO_BBKT_VALUE_OBSERVED"),
+    (0, 0, "QĐ-01", "17/10/2025",
+     "SOURCE_DECISION_REFERENCE_ONLY__SOURCE_BBKT_VALUE_ONLY"),
+    (1, 0, "QĐ-01", "17/10/2025",
+     "RECORDED_DECISION_POINTER__SOURCE_BBKT_VALUE_ONLY"),
+    (0, 2, None, "17/10/2025",
+     "NO_DECISION_REFERENCE_OBSERVED__STORED_MINUTES_POINTER"),
+    (2, 3, None, None,
+     "RECORDED_DECISION_POINTER__STORED_MINUTES_POINTER"),
+])
+def test_v98_document_pointer_presence_only(
+    decision_count, minutes_count, src_decision, src_bbkt, expected
+):
+    source = source_row()
+    source["decision_reference"] = src_decision
+    source["bbkt_reference"] = src_bbkt
+    owner = canonical_row()
+    owner["recorded_decision_count"] = decision_count
+    owner["minutes_child_count"] = minutes_count
+    assert classify_v98_documentary_review_context(source, owner) == expected
+
+
+@pytest.mark.parametrize("field,invalid", [
+    ("recorded_decision_count", -1),
+    ("recorded_decision_count", True),
+    ("recorded_decision_count", None),
+    ("minutes_child_count", "0"),
+    ("minutes_child_count", -3),
+])
+def test_v98_bad_document_pointer_fails_closed(field, invalid):
+    owner = canonical_row()
+    owner[field] = invalid
+    with pytest.raises(ValueError, match="BLOCKED=V98_REVIEW_POINTER_COUNTS"):
+        classify_v98_documentary_review_context(source_row(), owner)
+
+
+def test_v98_end_as_start_does_not_become_approved_from_bbkt():
+    source = source_row()
+    source["bbkt_reference"] = "17/10/2025"
+    owner = canonical_row()
+    owner["inspected_on"] = date(2025, 10, 17)
+    owner["inspected_to_on"] = None
+    out = audit_fields({1: source}, [owner], [])
+    assert out["v98_document_pointer_presence_disjoint"] == {
+        "SOURCE_DECISION_REFERENCE_ONLY__SOURCE_BBKT_VALUE_ONLY": 1
+    }
+    assert out["v98_mismatch_document_pointer_cross_disjoint"] == {
+        "START_EQUALS_SOURCE_END_REVIEW__SOURCE_DECISION_REFERENCE_ONLY__SOURCE_BBKT_VALUE_ONLY": 1
+    }
+    assert out["v98_primary_document_authenticity_verified"] is False
+    assert out["v98_human_adjudications_verified"] is False
+    assert out["v98_execution_receipt_verified"] is False
+    assert out["v98_migration_authorized"] is False
+    assert out["historical_auto_recovery_eligible"] == 0
+    assert out["database_writes"] == 0
+
+
+def test_v98_source_matching_existing_scalar_is_not_conflict_review():
+    out = audit_fields({1: source_row()}, [canonical_row()], segments_single())
+    assert out["v98_document_pointer_presence_disjoint"] == {}
+    assert out["v98_mismatch_document_pointer_cross_disjoint"] == {}
+
+
+def test_v98_two_conflict_causes_preserve_pointer_marginals():
+    source_a = source_row()
+    source_a["bbkt_reference"] = "17/10/2025"
+    owner_a = canonical_row()
+    owner_a["inspected_on"] = date(2025, 10, 17)
+    owner_a["inspected_to_on"] = None
+
+    source_b = source_row()
+    source_b["bbkt_reference"] = "14/10/2025"
+    owner_b = canonical_row()
+    owner_b["legacy_id"] = 2
+    owner_b["outcome_id"] = "o2"
+    owner_b["inspected_on"] = date(2025, 10, 14)
+    owner_b["inspected_to_on"] = None
+    owner_b["recorded_decision_count"] = 1
+    owner_b["minutes_child_count"] = 1
+    out = audit_fields({1: source_a, 2: source_b}, [owner_a, owner_b], [])
+    assert sum(out["v98_document_pointer_presence_disjoint"].values()) == 2
+    assert sum(out["v98_mismatch_document_pointer_cross_disjoint"].values()) == 2
+    assert out["historical_writes_authorized"] == 0

@@ -1861,7 +1861,7 @@ def test_v92_missing_case_is_blocked_by_both_recovery_gates():
     (date(2025, 10, 14), None, "START_ONLY_OFFSET_1_TO_7_DAYS_PROTECT"),
     (date(2025, 9, 1), None, "START_ONLY_OFFSET_32_TO_366_DAYS_PROTECT"),
     (None, date(2025, 10, 18), "END_ONLY_OFFSET_1_TO_7_DAYS_PROTECT"),
-    (None, date(2026, 10, 18), "END_ONLY_OFFSET_OVER_366_DAYS_PROTECT"),
+    (None, date(2027, 10, 18), "END_ONLY_OFFSET_OVER_366_DAYS_PROTECT"),
 ])
 def test_v93_scalar_cause_explicit_positive_negative(start, end, expected):
     owner = canonical_row()
@@ -1874,7 +1874,7 @@ def test_v93_day_month_transpose_is_review_only():
     owner = canonical_row()
     owner["inspected_on"] = date(2025, 5, 4)
     owner["inspected_to_on"] = None
-    assert classify_v93_scalar_mismatch("04/05/2025", owner, []) == "DAY_MONTH_TRANSPOSE_REVIEW"
+    assert classify_v93_scalar_mismatch("05/04/2025", owner, []) == "DAY_MONTH_TRANSPOSE_REVIEW"
 
 
 @pytest.mark.parametrize("source,begin,end", [

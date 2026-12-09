@@ -737,3 +737,82 @@ def test_v74_plan_reference_does_not_imply_persisted_document_binding():
         "ONE__PLAN_MATCHES_RECORDED_STRING__NO_PDF_BINDING": 1
     }
     assert report["database_writes"] == 0
+
+
+@pytest.mark.parametrize("recorded_raw,plan_raw,expected_raw", [
+    ("QĐ-001", "QĐ-001", "SOURCE_EQUALS_RECORDED_RAW"),
+    ("OTHER SOURCE", "QĐ-001", "SOURCE_EQUALS_PLAN_RAW_ONLY"),
+    ("OTHER SOURCE", "OTHER SOURCE", "SOURCE_NOT_EQUAL_TO_RECORDED_OR_PLAN_RAW"),
+    (None, None, "SOURCE_NOT_EQUAL_TO_RECORDED_OR_PLAN_RAW"),
+])
+def test_v75_source_qdkt_raw_must_be_exact_and_never_inferred(
+    recorded_raw, plan_raw, expected_raw
+):
+    canonical = canonical_row()
+    canonical.update(
+        decision_reference=None,
+        plan_decision_references=["REC-1"],
+        recorded_decision_count=1,
+        recorded_decision_references=["REC-1"],
+        recorded_decision_document_binding_count=0,
+        single_recorded_decision_date=date(2025, 10, 1),
+        plan_decision_date=date(2025, 10, 1),
+        single_recorded_decision_legacy_raw=recorded_raw,
+        plan_decision_legacy_raw=plan_raw,
+    )
+    result = audit_fields({1: source_row()}, [canonical], segments_single())
+    assert result["decision_raw_source_profile"] == {expected_raw: 1}
+    assert result["field_classes"]["decision_reference"] == {
+        "SOURCE_PRESENT_TARGET_EMPTY": 1
+    }
+    assert result["historical_writes_authorized"] == 0
+
+
+def test_v75_full_plan_projection_requires_reference_date_and_raw_identity():
+    canonical = canonical_row()
+    canonical.update(
+        decision_reference=None,
+        plan_decision_references=["REC-1"],
+        recorded_decision_count=1,
+        recorded_decision_references=["REC-1"],
+        recorded_decision_document_binding_count=0,
+        single_recorded_decision_date=date(2025, 10, 1),
+        plan_decision_date=date(2025, 10, 1),
+        single_recorded_decision_legacy_raw="SOURCE RAW",
+        plan_decision_legacy_raw="SOURCE RAW",
+    )
+    matched = audit_fields({1: source_row()}, [canonical], segments_single())
+    assert matched["decision_projection_integrity"] == {
+        "FULL_REFERENCE_DATE_RAW_MATCH": 1
+    }
+    canonical["plan_decision_date"] = date(2025, 10, 2)
+    mismatch = audit_fields({1: source_row()}, [canonical], segments_single())
+    assert mismatch["decision_projection_integrity"] == {
+        "INCOMPLETE_OR_DIFFERENT_PROJECTION_REVIEW": 1
+    }
+    canonical["plan_decision_date"] = date(2025, 10, 1)
+    canonical["plan_decision_legacy_raw"] = "OTHER RAW"
+    changed_raw = audit_fields({1: source_row()}, [canonical], segments_single())
+    assert changed_raw["decision_projection_integrity"] == {
+        "INCOMPLETE_OR_DIFFERENT_PROJECTION_REVIEW": 1
+    }
+
+
+def test_v75_plan_projection_not_proven_from_reference_alone():
+    canonical = canonical_row()
+    canonical.update(
+        decision_reference=None,
+        plan_decision_references=["REC-1"],
+        recorded_decision_count=1,
+        recorded_decision_references=["REC-1"],
+        recorded_decision_document_binding_count=0,
+        single_recorded_decision_date=date(2025, 10, 1),
+        plan_decision_date=None,
+        single_recorded_decision_legacy_raw="SOURCE RAW",
+        plan_decision_legacy_raw="SOURCE RAW",
+    )
+    result = audit_fields({1: source_row()}, [canonical], segments_single())
+    assert result["decision_projection_integrity"] == {
+        "INCOMPLETE_OR_DIFFERENT_PROJECTION_REVIEW": 1
+    }
+    assert result["database_writes"] == 0

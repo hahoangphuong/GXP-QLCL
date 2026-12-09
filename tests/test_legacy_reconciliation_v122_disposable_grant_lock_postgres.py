@@ -370,9 +370,17 @@ def test_v124_new_grant_insert_waits_for_locked_permission_catalog(pg):
         REVIEW_PERMISSION,
     )
     new_grant = str(uuid4())
-    # The fixture grants were reassigned to an unrelated permission in V122;
-    # ensure a deterministic no-review-grant precondition regardless of order.
-    with engine.connect() as conn:
+    # Establish the missing-grant precondition locally; do not depend on
+    # prior tests having mutated the module-scoped disposable fixture.
+    with engine.begin() as conn:
+        original_permission = conn.execute(sa.text("""
+            SELECT rbac_permission_id FROM rbac_role_permission
+            WHERE id=:id
+        """), {"id": ids["grant"]}).scalar_one()
+        conn.execute(sa.text("""
+            UPDATE rbac_role_permission SET rbac_permission_id=:unrelated
+            WHERE id=:id
+        """), {"unrelated": ids["other_permission"], "id": ids["grant"]})
         assert conn.scalar(sa.text("""
             SELECT count(*) FROM rbac_role_permission rp
             JOIN rbac_permission p ON p.id=rp.rbac_permission_id
@@ -429,3 +437,7 @@ def test_v124_new_grant_insert_waits_for_locked_permission_catalog(pg):
             conn.execute(sa.text(
                 "DELETE FROM rbac_role_permission WHERE id=:id"
             ), {"id": new_grant})
+            conn.execute(sa.text("""
+                UPDATE rbac_role_permission SET rbac_permission_id=:original
+                WHERE id=:id
+            """), {"original": original_permission, "id": ids["grant"]})

@@ -153,7 +153,7 @@ def upgrade():
             BEGIN
                 RAISE EXCEPTION 'LEGACY_RECONCILIATION_APPEND_ONLY';
             END;
-            $
+            $$
         """)
         for table in TABLES:
             op.execute(sa.text(
@@ -161,7 +161,7 @@ def upgrade():
                 "BEFORE UPDATE OR DELETE ON " + table +
                 " FOR EACH ROW EXECUTE FUNCTION legacy_reconciliation_reject_mutation()"
             ))
-        # TRUNCATE never fires row-level DELETE triggers. Block it explicitly.
+        # TRUNCATE does not fire row-level DELETE triggers.
         for table in TABLES:
             op.execute(sa.text(
                 "CREATE TRIGGER trg_" + table + "_truncate_block "
@@ -170,7 +170,7 @@ def upgrade():
             ))
         conn.exec_driver_sql("""
             CREATE FUNCTION legacy_reconciliation_check_chain()
-            RETURNS trigger LANGUAGE plpgsql AS $
+            RETURNS trigger LANGUAGE plpgsql AS $$
             DECLARE prior_sequence INTEGER;
             BEGIN
                 IF NEW.sequence_no > 1 THEN
@@ -183,8 +183,8 @@ def upgrade():
                 END IF;
                 RETURN NEW;
             END;
-            $
-        """))
+            $$
+        """)
         op.execute(sa.text("""
             CREATE TRIGGER trg_legacy_review_event_insert_chain
             BEFORE INSERT ON legacy_reconciliation_review_event

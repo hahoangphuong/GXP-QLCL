@@ -1765,3 +1765,16 @@ The V71 read-only audit also partitions two previously unresolved cohorts, witho
 - All source `Đ. giá` coincidences in alternate `inspection_outcome.final_evaluation` are classified by the *primary outcome owner* comparison, preserving the distinction between narrative outcome, final evaluation and signed conclusion. The independent total must equal the alternate-owner coincidence count (V70 baseline 370). No alternative owner is used as an automatic Match.
 
 Together with the 1,496-case visit/assessment cross-tab, these aggregate partitions allow one V71 replay to investigate 772 date-end projections, 764 wrong-owner assessment candidates, 1,220 decision-reference gaps and 370 final-evaluation coincidences without additional VM passes for each anomaly. No Case-level data is exported.
+
+
+## V72 — Audit inspection-plan reference multiplicity without assuming issuance
+
+V71 read-only VM replay on 2026-12-09 passed with 1,496 canonical Case, 0 DB writes and no active release change. The verified four major cohorts are:
+
+- `SCALAR_EQUALS_SOURCE_END = 772` and `ASSESSMENT_ALTERNATE_OWNER = 764` with **461 Case in their intersection**. The remaining matrix marginals are 311 source-end-only and 303 assessment-alternate-only; the association is diagnostic, not proof of a common importer writer.
+- The source `Q. định` is present while `inspection_outcome.decision_reference` is empty in 1,220 Case; all 1,220 had at least one *different* `inspection_plan.decision_reference` string. No exact matches. The presence of unrelated plan references does **not** prove that the legacy decision was ever created, approved, signed, or issued.
+- 370 source `Đ. giá` values coincide with alternate canonical `final_evaluation`: 349 have different primary `outcome_result`, and 21 have the primary owner empty. Owner co-occurrence does not imply semantic equivalence.
+
+To avoid treating the 1,220 plan references as one homogenous owner error, V72 adds `decision_plan_reference_profile`. Only cases with source-present/target-empty `Q. định` enter this profile. Their distinct non-null plan references are grouped by multiplicity (ZERO, ONE, TWO, THREE_OR_MORE) and comparison (`EXACT_STRING_ONLY`, `TRIM_ONLY_REVIEW`, `NO_REFERENCE_MATCH_REVIEW`). A whitespace-only coincidence is explicitly *not* a canonical Match, and an existing plan is not evidence of issuance; values are never exported or used to modify PostgreSQL. New fail-closed gates enforce profile cardinality against the 1,220 source-present/target-empty cases and exact-string profile against the existing independent reference-match tally.
+
+CI and source-pinned replay must qualify V72 before reporting new counts. Do not change original `inspection_plan`, `inspection_outcome`, `case_assessment`, or human review ledger; still no historical writes, merge or deploy.

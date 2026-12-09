@@ -1643,3 +1643,28 @@ create Cases, backfill site IDs or apply the frozen snapshot.
 Release invariants remain: no database writes, no historical repairs,
 no migration authority, no auto-generated human reviews, and no merger
 or deployment of Draft PR #755.
+
+
+## V64 — Six independent business facts (qualification pending)
+
+A new bounded tool, `tools/audit_legacy_business_facts_readonly.py`, compares
+exactly the 1,496 source records with valid `db.ktra.ID CƠ SỞ` from the
+frozen V1 snapshot against canonical rehearsal. Source and target owners:
+
+| Source V1 | Canonical owner | Comparison |
+| --- | --- | --- |
+| `Ngày nộp` | `case_application.submitted_on` | Date as parsed by importer |
+| `Ngày thẩm định` | `case_assessment.assessed_on` | Date as parsed by importer |
+| `Kết quả` | `case_assessment.assessment_result` | Strict source text |
+| `Ngày K.tra` | `inspection_outcome.inspection_period_state`, `inspection_period_segment`, singleton scalar | Exact source-owned ordered visits |
+| `Q. định` | `inspection_outcome.decision_reference` | Legacy reference text, **not** `inspection_plan` issuance authority |
+| `Đ. giá` | `inspection_outcome.outcome_result` | Strict source text, not the assessment result |
+
+Every source record receives exactly one classification per field, including
+missing canonical child-owner and non-parseable source-date classes. A
+post-import canonical difference is marked `*_REVIEW`, not automatically
+classified as importer loss. No live VBA binding, signed primary document or
+post-import edit history has been independently adjudicated. The diagnostic
+uses an exact rehearsal URL/user, Alembic revision, read-only repeatable-read
+transaction, bounded scans and aggregate output only. No historical data
+writes or merges/deploys are authorized.

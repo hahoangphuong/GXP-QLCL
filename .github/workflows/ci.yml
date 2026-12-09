@@ -81,6 +81,24 @@ jobs:
           print("V118_DRAFT_DENY_ALL_CONTRACT=PASS")
           PY
 
+      - name: Validate V140 actual PostgreSQL transaction races (14 no-skip cases)
+        env:
+          GXP_V112_DISPOSABLE_POSTGRES: "1"
+        run: |
+          set -euo pipefail
+          test "${DATABASE_URL}" = "postgresql+psycopg://postgres:postgres@127.0.0.1:5432/gxp_qlcl_test"
+          python -m pytest -q -p no:cacheprovider \
+            tests/test_legacy_reconciliation_v140_transaction_races.py \
+            | tee "${RUNNER_TEMP}/v140-transaction-races.log"
+          python - <<'PY'
+          import os,re
+          from pathlib import Path
+          raw=(Path(os.environ["RUNNER_TEMP"])/"v140-transaction-races.log").read_text()
+          assert re.search(r"(?m)^14 passed in [0-9.]+s\s*$",raw)
+          assert not re.search(r"(?mi)^\d+ (skipped|failed|deselected|error)s?\b",raw)
+          print("V140_REAL_PG_TRANSACTION_RACES=PASS")
+          PY
+
       - name: Validate V139 Case-Site integrity (23 no-skip cases)
         run: |
           set -euo pipefail

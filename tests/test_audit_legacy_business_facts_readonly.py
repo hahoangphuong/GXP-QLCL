@@ -1617,3 +1617,68 @@ def test_v89_source_grade_equality_does_not_grant_recovery():
         "NO_ASSESSMENT_ALTERNATE_SIGNAL__NO_GRADE_ALTERNATE_SIGNAL": 1
     }
     assert result["historical_recovery_gate"].startswith("CLOSED_")
+
+
+@pytest.mark.parametrize("case_events,child_events", [
+    (0, 0), (2, 0), (0, 3), (1, 4),
+])
+def test_v90_case_and_child_audit_scopes_independent(case_events, child_events):
+    source = source_row()
+    owner = canonical_row()
+    owner["case_id"] = "case-001"
+    owner["assessment_result"] = None
+    owner["outcome_result"] = source["assessment_result"]
+    footprints = {"aa1": child_events, "o1": 0}
+    case_footprints = {"case-001": case_events}
+    out = audit_fields(
+        {1: source}, [owner], segments_single(),
+        audit_footprints=footprints, case_audit_footprints=case_footprints,
+        workbook_marker_count=1,
+    )
+    cohort = "ASSESSMENT_IN_OUTCOME__GRADE_NOT_IN_FINAL"
+    case_state = "CASE_EVENT_PRESENT" if case_events else "NO_CASE_EVENT_OBSERVED"
+    child_state = "CHILD_EVENT_PRESENT" if child_events else "NO_CHILD_EVENT_OBSERVED"
+    assert out["audit_scope_reconciliation_disjoint"] == {
+        cohort + "__" + case_state + "__" + child_state: 1
+    }
+    assert out["workbook_import_marker_events"] == 1
+    assert out["workbook_marker_proves_field_level_provenance"] is False
+    assert out["historical_auto_recovery_eligible"] == 0
+    assert out["database_writes"] == 0
+
+
+def test_v90_workbook_marker_does_not_prove_case_ownership():
+    owner = canonical_row()
+    owner["case_id"] = "case-001"
+    out = audit_fields(
+        {1: source_row()}, [owner], segments_single(),
+        audit_footprints={}, case_audit_footprints={},
+        workbook_marker_count=20,
+    )
+    assert out["workbook_import_marker_events"] == 20
+    assert out["audit_scope_reconciliation_disjoint"] == {
+        "ASSESSMENT_NOT_IN_OUTCOME__GRADE_NOT_IN_FINAL"
+        "__NO_CASE_EVENT_OBSERVED__NO_CHILD_EVENT_OBSERVED": 1
+    }
+    assert out["historical_auto_recovery_eligible"] == 0
+
+
+@pytest.mark.parametrize("bad", [-1, None, "1", True])
+def test_v90_invalid_case_event_count_fail_closed(bad):
+    with pytest.raises(ValueError, match="BLOCKED=V90_CASE_FOOTPRINT_SHAPE"):
+        audit_fields({1: source_row()}, [canonical_row()], segments_single(),
+                     case_audit_footprints={"case-001": bad})
+
+
+@pytest.mark.parametrize("bad", [-1, "1", True])
+def test_v90_invalid_workbook_marker_fail_closed(bad):
+    with pytest.raises(ValueError, match="BLOCKED=V90_WORKBOOK_MARKER_SHAPE"):
+        audit_fields({1: source_row()}, [canonical_row()], segments_single(),
+                     workbook_marker_count=bad)
+
+
+def test_v90_case_owner_missing_fail_closed_not_misclassified():
+    out = audit_fields({1: source_row()}, [], [], audit_footprints={},
+                       case_audit_footprints={}, workbook_marker_count=1)
+    assert out["audit_scope_reconciliation_disjoint"] == {"CASE_OWNER_NOT_UNIQUE": 1}
+    assert out["historical_auto_recovery_eligible"] == 0

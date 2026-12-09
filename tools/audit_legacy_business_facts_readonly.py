@@ -76,7 +76,7 @@ def classify_unparsed_minutes_shape(raw: Any) -> str:
     token = raw.strip()
     if token in {"-", "???", "\\"}:
         return "SENTINEL"
-    if re.search(r"\\d{1,4}[/.-]\\d{1,2}[/.-]\\d{1,4}", token):
+    if re.search(r"\d{1,4}[/.-]\d{1,2}[/.-]\d{1,4}", token):
         return "DATE_LIKE_SYNTAX_UNRESOLVED"
     if any(char.isdigit() for char in token):
         return "OTHER_DIGIT_BEARING_TEXT"

@@ -587,6 +587,43 @@ def classify_v99_review_priority(mismatch_cause: str, owner: dict) -> str:
     raise ValueError("BLOCKED=V99_UNKNOWN_MISMATCH")
 
 
+def classify_v100_document_traceability(
+    owner: dict, minutes_children: list[dict] | None,
+) -> str:
+    """Metadata-only traceability: no binary, signature or visit authentication."""
+    decision_count = owner.get("recorded_decision_count")
+    binding_count = owner.get("recorded_decision_document_binding_count")
+    minutes_count = owner.get("minutes_child_count")
+    if any(type(n) is not int or n < 0 for n in
+           (decision_count, binding_count, minutes_count)):
+        raise ValueError("BLOCKED=V100_DOCUMENT_COUNT")
+    if binding_count > decision_count:
+        raise ValueError("BLOCKED=V100_BINDING_DECISION_COUNT")
+    if binding_count:
+        decision_class = ("ALL_RECORDED_DECISIONS_HAVE_VERSION_BINDINGS_METADATA_ONLY"
+                          if binding_count == decision_count
+                          else "SOME_RECORDED_DECISIONS_HAVE_VERSION_BINDINGS_METADATA_ONLY")
+    elif decision_count:
+        decision_class = "RECORDED_DECISION_NO_ISSUED_VERSION_BINDING"
+    else:
+        decision_class = "NO_RECORDED_DECISION"
+    if minutes_children is None:
+        minutes_class = "MINUTES_CHILDREN_NOT_LOADED"
+    elif len(minutes_children) != minutes_count:
+        raise ValueError("BLOCKED=V100_MINUTES_COUNT_DRIFT")
+    elif not minutes_children:
+        minutes_class = "NO_MINUTES_CHILD"
+    else:
+        for child in minutes_children:
+            if (not isinstance(child.get("precision"), str)
+                    or not child["precision"].strip()
+                    or not isinstance(child.get("source_format"), str)
+                    or not child["source_format"].strip()):
+                raise ValueError("BLOCKED=V100_MINUTES_SOURCE_METADATA")
+        minutes_class = "MINUTES_SOURCE_METADATA_ONLY_NOT_ORIGINAL_DOCUMENT"
+    return decision_class + "__" + minutes_class
+
+
 def source_cases(snapshot: dict) -> dict[int, dict]:
     """Reuse V63 FK proof to scope the 1,496 Case cohort."""
     sheets = snapshot.get("sheets", snapshot)
@@ -686,6 +723,8 @@ def audit_fields(source: dict[int, dict], rows: list[dict], segments: list[dict]
     v99_minutes_coverage = Counter()
     v99_priority = Counter()
     v99_priority_minutes_cross = Counter()
+    v100_document_traceability = Counter()
+    v100_priority_traceability = Counter()
     v96_unloaded_windows = Counter()
     decision_reference_plan_scope = Counter()
     decision_plan_reference_profile = Counter()
@@ -1142,6 +1181,9 @@ def audit_fields(source: dict[int, dict], rows: list[dict], segments: list[dict]
             v99_minutes_coverage[minutes_class] += 1
             v99_priority[priority] += 1
             v99_priority_minutes_cross[priority + "__" + minutes_class] += 1
+            traceability = classify_v100_document_traceability(canonical, child_records)
+            v100_document_traceability[traceability] += 1
+            v100_priority_traceability[priority + "__" + traceability] += 1
             if mismatch == "START_EQUALS_SOURCE_END_REVIEW":
                 v97_bbkt_source_end[bbkt_relation] += 1
         if mismatch is not None and mismatch.startswith("START_ONLY_OFFSET_"):
@@ -1378,6 +1420,18 @@ def audit_fields(source: dict[int, dict], rows: list[dict], segments: list[dict]
         raise ValueError("BLOCKED=V94_END_COINCIDENCE_SCOPE")
     if sum(v95_write_footprint.values()) != sum(v94_end_coincidence.values()):
         raise ValueError("BLOCKED=V95_FOOTPRINT_SCOPE")
+    if sum(v100_document_traceability.values()) != sum(v93_scalar_mismatch.values()):
+        raise ValueError("BLOCKED=V100_TRACEABILITY_SCOPE")
+    if sum(v100_priority_traceability.values()) != sum(v93_scalar_mismatch.values()):
+        raise ValueError("BLOCKED=V100_PRIORITY_TRACEABILITY_SCOPE")
+    for trace, n in v100_document_traceability.items():
+        if sum(v for k, v in v100_priority_traceability.items()
+               if k.endswith("__" + trace)) != n:
+            raise ValueError("BLOCKED=V100_TRACEABILITY_MARGINAL")
+    for priority, n in v99_priority.items():
+        if sum(v for k, v in v100_priority_traceability.items()
+               if k.startswith(priority + "__")) != n:
+            raise ValueError("BLOCKED=V100_PRIORITY_MARGINAL")
     if sum(v99_minutes_coverage.values()) != sum(v93_scalar_mismatch.values()):
         raise ValueError("BLOCKED=V99_MINUTES_SCOPE")
     if sum(v99_priority.values()) != sum(v93_scalar_mismatch.values()):
@@ -1629,6 +1683,13 @@ def audit_fields(source: dict[int, dict], rows: list[dict], segments: list[dict]
         "v97_bbkt_source_end_relation_disjoint": dict(sorted(v97_bbkt_source_end.items())),
         "v98_document_pointer_presence_disjoint": dict(sorted(v98_review_pointers.items())),
         "v99_minutes_source_end_alignment_disjoint": dict(sorted(v99_minutes_coverage.items())),
+        "v100_document_traceability_disjoint": dict(sorted(v100_document_traceability.items())),
+        "v100_priority_document_traceability_cross_disjoint": dict(sorted(v100_priority_traceability.items())),
+        "v100_document_version_bytes_verified": False,
+        "v100_document_signatures_verified": False,
+        "v100_minute_visits_authenticated": False,
+        "v100_legal_decision_issuance_verified": False,
+        "v100_reviewer_adjudication_present": False,
         "v99_review_priority_disjoint": dict(sorted(v99_priority.items())),
         "v99_priority_minutes_cross_disjoint": dict(sorted(v99_priority_minutes_cross.items())),
         "v99_minutes_dates_prove_visit_dates": False,

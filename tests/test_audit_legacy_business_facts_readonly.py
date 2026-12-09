@@ -1570,3 +1570,50 @@ def test_v88_invalid_audit_footprint_count_fails_closed(bad):
     with pytest.raises(ValueError, match="BLOCKED=V88_FOOTPRINT_SHAPE"):
         audit_fields({1: source_row()}, [canonical_row()], segments_single(),
                      audit_footprints={"aa1": bad})
+
+
+@pytest.mark.parametrize("assessment_alt,grade_kind,expected_assessment,expected_grade", [
+    (False, "none", "NO_ASSESSMENT_ALTERNATE_SIGNAL", "NO_GRADE_ALTERNATE_SIGNAL"),
+    (True, "none", "ASSESSMENT_EMPTY_REVIEW_PROVENANCE", "NO_GRADE_ALTERNATE_SIGNAL"),
+    (False, "empty", "NO_ASSESSMENT_ALTERNATE_SIGNAL", "GRADE_EMPTY_REVIEW_PROVENANCE"),
+    (False, "different", "NO_ASSESSMENT_ALTERNATE_SIGNAL", "GRADE_POPULATED_PROTECT_CURRENT"),
+    (True, "different", "ASSESSMENT_EMPTY_REVIEW_PROVENANCE", "GRADE_POPULATED_PROTECT_CURRENT"),
+])
+def test_v89_disjoint_recovery_barrier_protects_current_owner(
+    assessment_alt, grade_kind, expected_assessment, expected_grade
+):
+    source = source_row()
+    owner = canonical_row()
+    if assessment_alt:
+        owner["assessment_result"] = None
+        owner["outcome_result"] = source["assessment_result"]
+    elif grade_kind == "empty":
+        owner["outcome_result"] = None
+    elif grade_kind == "different":
+        owner["outcome_result"] = "independent current grade"
+    if grade_kind != "none":
+        owner["final_evaluation"] = source["outcome_result"]
+    result = audit_fields({1: source}, [owner], segments_single(), audit_footprints={})
+    assert result["historical_recovery_review_barriers_disjoint"] == {
+        expected_assessment + "__" + expected_grade: 1
+    }
+    assert result["historical_auto_recovery_eligible"] == 0
+    assert result["historical_writes_authorized"] == 0
+
+
+def test_v89_unknown_case_cannot_be_labelled_review_ready():
+    result = audit_fields({1: source_row()}, [], [], audit_footprints={})
+    assert result["historical_recovery_review_barriers_disjoint"] == {
+        "BLOCKED_CASE_OWNER_NOT_UNIQUE": 1
+    }
+    assert result["historical_auto_recovery_eligible"] == 0
+
+
+def test_v89_source_grade_equality_does_not_grant_recovery():
+    owner = canonical_row()
+    owner["final_evaluation"] = source_row()["outcome_result"]
+    result = audit_fields({1: source_row()}, [owner], segments_single(), audit_footprints={})
+    assert result["historical_recovery_review_barriers_disjoint"] == {
+        "NO_ASSESSMENT_ALTERNATE_SIGNAL__NO_GRADE_ALTERNATE_SIGNAL": 1
+    }
+    assert result["historical_recovery_gate"].startswith("CLOSED_")

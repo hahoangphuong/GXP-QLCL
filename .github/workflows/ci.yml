@@ -156,6 +156,26 @@ jobs:
           print("V119_DISPOSABLE_IDEMPOTENCY=PASS")
           PY
 
+      - name: Validate V122 PostgreSQL role/grant locks on disposable schema
+        env:
+          GXP_V122_DISPOSABLE_POSTGRES: "1"
+        run: |
+          set -euo pipefail
+          test "${DATABASE_URL}" = "postgresql+psycopg://postgres:postgres@127.0.0.1:5432/gxp_qlcl_test"
+          python -m pytest -q -p no:cacheprovider \
+            tests/test_legacy_reconciliation_v122_disposable_grant_lock_postgres.py \
+            | tee "${RUNNER_TEMP}/v122-disposable-grant-lock.log"
+          python - <<'PY'
+          import os,re
+          from pathlib import Path
+          raw=(Path(os.environ["RUNNER_TEMP"])/"v122-disposable-grant-lock.log").read_text()
+          assert re.search(r"(?m)^3 passed in [0-9.]+s\s*$",raw),(
+              "V122 requires exactly 3 real PostgreSQL read/lock scenarios with no skip"
+          )
+          assert not re.search(r"(?mi)^\d+ (skipped|failed|deselected|error)s?\b",raw)
+          print("V122_DISPOSABLE_GRANT_LOCK=PASS")
+          PY
+
       - name: Validate PostgreSQL migration downgrade and re-upgrade
         env:
           A3_POSTGRES_MIGRATION_INTEGRATION: "1"

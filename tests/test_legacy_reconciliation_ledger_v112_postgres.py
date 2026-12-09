@@ -539,7 +539,7 @@ def test_v117_separate_no_login_owner_reader_writer_and_migrator(pg):
                         'ALTER FUNCTION "' + schema + '"."' + function +
                         '"() OWNER TO postgres'
                     )
-            for kind in ("reader", "writer"):
+            for kind in ("reader", "writer", "migrator"):
                 if roles[kind] in created:
                     for table in tables:
                         conn.exec_driver_sql(

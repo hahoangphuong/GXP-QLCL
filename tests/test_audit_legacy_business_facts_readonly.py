@@ -442,3 +442,67 @@ def test_v70_assessment_wrong_owner_cohort_cross_tab_without_auto_accept(
 def test_v70_no_misplacement_overlap_when_correct_owner_populated():
     result = audit_fields({1: source_row()}, [canonical_row()], segments_single())
     assert result["assessment_misplacement_outcome_overlap"] == {}
+
+
+def test_v71_end_date_and_wrong_owner_cohort_intersection_is_not_double_counted():
+    source = source_row()
+    canonical = canonical_row()
+    canonical.update(
+        inspected_on=date(2025, 10, 17), inspected_to_on=None,
+        inspection_period_state=None, assessment_result=None,
+        outcome_result="Đạt",
+    )
+    report = audit_fields({1: source}, [canonical], [])
+    assert report["visit_assessment_provenance_matrix"] == {
+        "SCALAR_EQUALS_SOURCE_END__ASSESSMENT_ALTERNATE_OWNER": 1,
+    }
+    assert report["visit_start_discrepancy_bands"] == {
+        "SINGLE_RANGE_EQUALS_SOURCE_END": 1,
+    }
+    assert report["assessment_misplacement_outcome_overlap"] == {
+        "TEXT_DIFFERENT_REVIEW": 1,
+    }
+    assert report["field_classes"]["assessment_result"] == {
+        "SOURCE_PRESENT_TARGET_EMPTY": 1,
+    }
+    assert report["database_writes"] == 0
+    assert report["historical_writes_authorized"] == 0
+
+
+def test_v71_independent_owner_change_does_not_mask_end_date_pattern():
+    source = source_row()
+    canonical = canonical_row()
+    canonical.update(
+        inspected_on=date(2025, 10, 17), inspected_to_on=None,
+        inspection_period_state=None,
+    )
+    report = audit_fields({1: source}, [canonical], [])
+    assert report["visit_assessment_provenance_matrix"] == {
+        "SCALAR_EQUALS_SOURCE_END__NO_ASSESSMENT_ALTERNATE_OWNER": 1,
+    }
+    assert report["assessment_misplacement_outcome_overlap"] == {}
+
+
+def test_v71_wrong_owner_does_not_imply_end_date_projection():
+    canonical = canonical_row()
+    canonical.update(
+        inspected_on=date(2025, 10, 15), inspected_to_on=None,
+        inspection_period_state=None, assessment_result=None,
+        outcome_result="Đạt",
+    )
+    report = audit_fields({1: source_row()}, [canonical], [])
+    assert report["visit_assessment_provenance_matrix"] == {
+        "NO_START_MISMATCH__ASSESSMENT_ALTERNATE_OWNER": 1,
+    }
+
+
+def test_v71_nonknown_source_stays_outside_known_visit_cohort():
+    source = source_row()
+    source["inspected_at"] = "-"
+    canonical = canonical_row()
+    canonical.update(inspected_on=None, inspected_to_on=None, inspection_period_state=None)
+    report = audit_fields({1: source}, [canonical], [])
+    assert report["visit_assessment_provenance_matrix"] == {
+        "SOURCE_VISIT_NOT_KNOWN__NO_ASSESSMENT_ALTERNATE_OWNER": 1
+    }
+    assert report["visit_start_discrepancy_bands"] == {}

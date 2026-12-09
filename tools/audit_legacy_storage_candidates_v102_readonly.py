@@ -267,9 +267,11 @@ def _runtime_storage_env(path: str) -> dict[str, str]:
         require(False, "RUNTIME_ENV_ENCODING")
     except OSError:
         require(False, "RUNTIME_ENV_UNAVAILABLE")
-    except ValueError:
-        # Canonical parser exception messages may contain credentials.
-        # Never interpolate an exception, line, key, or value into output.
+    except ValueError as exc:
+        # Keep only our own vetted diagnostic codes. The canonical parser's
+        # exception text can contain credentials and must never be surfaced.
+        if str(exc).startswith("BLOCKED=V102_RUNTIME_ENV_QUOTING"):
+            raise
         require(False, "RUNTIME_ENV_QUOTING_OR_SHAPE")
     config = {key: value for key, value in source.items() if key in allowed}
     for value in config.values():

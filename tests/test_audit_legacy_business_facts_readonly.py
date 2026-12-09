@@ -1168,3 +1168,83 @@ def test_v81_minutes_child_does_not_imply_decision_or_issued_minutes():
     assert result["decision_all_case_source_record_profile"] == {
         "EXACT_TEXT__NONE": 1
     }
+
+
+def test_v82_source_minutes_child_full_provenance_without_bbkt_scalar():
+    src = source_row()
+    src.update(decision_reference="QĐ-001", bbkt_reference="15/10/2025")
+    owner = canonical_row()
+    owner.update(
+        decision_reference="QĐ-001",
+        bbkt_reference=None,
+        minutes_legacy_raw="15/10/2025",
+        minutes_recorded_on=date(2025, 10, 15),
+        minutes_child_count=1,
+        recorded_decision_count=0,
+    )
+    children = [{
+        "outcome_id": "o1", "ordinal": 1,
+        "recorded_on": date(2025, 10, 15), "recorded_time": None,
+        "legacy_raw": "15/10/2025", "precision": "DATE_ONLY",
+        "source_format": "DMY_DATE",
+    }]
+    report = audit_fields({1: src}, [owner], segments_single(), children)
+    assert report["decision_missing_minutes_child_integrity"] == {
+        "EXACT_TEXT__EXACT_SOURCE_PRESERVED": 1
+    }
+    assert report["decision_no_record_missing_minutes_source"] == {
+        "EXACT_TEXT__ALTERNATE_RAW_EXACT__ONE_CHILD": 1
+    }
+    assert report["database_writes"] == 0
+    assert report["historical_writes_authorized"] == 0
+
+
+def test_v82_minutes_child_wrong_source_content_never_claims_exact():
+    src = source_row()
+    src.update(decision_reference="", bbkt_reference="15/10/2025")
+    owner = canonical_row()
+    owner.update(
+        decision_reference=None, bbkt_reference=None,
+        minutes_legacy_raw="15/10/2025",
+        minutes_recorded_on=date(2025, 10, 15),
+        minutes_child_count=1,
+        recorded_decision_count=0,
+    )
+    children = [{
+        "outcome_id": "o1", "ordinal": 1,
+        "recorded_on": date(2025, 10, 16), "recorded_time": None,
+        "legacy_raw": "16/10/2025", "precision": "DATE_ONLY",
+        "source_format": "DMY_DATE",
+    }]
+    report = audit_fields({1: src}, [owner], segments_single(), children)
+    assert report["decision_missing_minutes_child_integrity"] == {
+        "EMPTY_BOTH__CHILD_CONTENT_OR_ORDER_MISMATCH": 1
+    }
+    assert report["historical_writes_authorized"] == 0
+
+
+def test_v82_minutes_child_count_disagreement_fails_closed():
+    src = source_row()
+    src.update(bbkt_reference="15/10/2025")
+    owner = canonical_row()
+    owner.update(
+        bbkt_reference=None, minutes_legacy_raw="15/10/2025",
+        recorded_decision_count=0, minutes_child_count=1,
+    )
+    with pytest.raises(ValueError, match="BLOCKED=V82_CHILD_COUNT_DISAGREEMENT"):
+        audit_fields({1: src}, [owner], segments_single(), [])
+
+
+def test_v82_missing_child_source_is_not_used_to_mint_qdkt():
+    src = source_row()
+    src["bbkt_reference"] = "15/10/2025"
+    owner = canonical_row()
+    owner.update(
+        bbkt_reference=None, minutes_legacy_raw="15/10/2025",
+        minutes_child_count=1, recorded_decision_count=0,
+    )
+    no_child_proof = audit_fields({1: src}, [owner], segments_single())
+    assert no_child_proof["decision_missing_minutes_child_integrity"] == {
+        "EXACT_TEXT__CHILD_PROOF_NOT_LOADED": 1
+    }
+    assert no_child_proof["decision_recorded_source_profile"] == {}

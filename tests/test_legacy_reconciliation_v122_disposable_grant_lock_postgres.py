@@ -360,3 +360,72 @@ def test_v123_permission_code_rebinding_cannot_cross_locked_grant(pg):
                 UPDATE rbac_role_permission SET rbac_permission_id=:unrelated
                 WHERE id=:grant
             """), {"unrelated": ids["other_permission"], "grant": ids["grant"]})
+
+
+
+def test_v124_new_grant_insert_waits_for_locked_permission_catalog(pg):
+    """A missing grant is not a locked row, but its existing FK target is."""
+    engine, ids, _schema = pg
+    from backend.app.services.legacy_reconciliation_review_lock_v122_offline import (
+        REVIEW_PERMISSION,
+    )
+    new_grant = str(uuid4())
+    # The fixture grants were reassigned to an unrelated permission in V122;
+    # ensure a deterministic no-review-grant precondition regardless of order.
+    with engine.connect() as conn:
+        assert conn.scalar(sa.text("""
+            SELECT count(*) FROM rbac_role_permission rp
+            JOIN rbac_permission p ON p.id=rp.rbac_permission_id
+            WHERE rp.rbac_role_id=:role AND p.permission_code=:code
+        """), {"role": ids["role"], "code": REVIEW_PERMISSION}) == 0
+
+    with Session(engine) as assessing:
+        with assessing.begin():
+            result = inspect_locked_review_candidate(
+                assessing, candidate=_identity(), command=_command()
+            )
+            assert result["explicit_review_grant_observed"] is False
+            assert result["permission_rows_locked_in_caller_transaction"] is False
+            assert result["known_permission_catalog_rows_locked"] == 1
+            assert result["catalog_insertion_gap_still_possible"] is True
+            assert result["allow_write"] is False
+            with engine.connect() as competitor:
+                tx = competitor.begin()
+                try:
+                    competitor.exec_driver_sql("SET LOCAL lock_timeout = '250ms'")
+                    with pytest.raises(sa.exc.DBAPIError) as exc:
+                        competitor.execute(sa.text("""
+                            INSERT INTO rbac_role_permission
+                                (id,rbac_role_id,rbac_permission_id)
+                            VALUES (:id,:role,:permission)
+                        """), {
+                            "id": new_grant, "role": ids["role"],
+                            "permission": ids["permission"],
+                        })
+                    assert getattr(exc.value.orig, "sqlstate", None) == "55P03"
+                finally:
+                    tx.rollback()
+
+    try:
+        with engine.begin() as conn:
+            conn.execute(sa.text("""
+                INSERT INTO rbac_role_permission
+                    (id,rbac_role_id,rbac_permission_id)
+                VALUES (:id,:role,:permission)
+            """), {
+                "id": new_grant, "role": ids["role"],
+                "permission": ids["permission"],
+            })
+        with Session(engine) as assessing:
+            with assessing.begin():
+                result = inspect_locked_review_candidate(
+                    assessing, candidate=_identity(), command=_command()
+                )
+                assert result["explicit_review_grant_observed"] is True
+                assert result["permission_rows_locked_in_caller_transaction"] is True
+                assert result["allow_write"] is False
+    finally:
+        with engine.begin() as conn:
+            conn.execute(sa.text(
+                "DELETE FROM rbac_role_permission WHERE id=:id"
+            ), {"id": new_grant})

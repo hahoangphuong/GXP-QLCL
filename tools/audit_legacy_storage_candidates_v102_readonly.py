@@ -316,7 +316,7 @@ def _runtime_storage_env(path: str) -> dict[str, str]:
     return config
 
 
-def main() -> int:
+def main(*, probe_cls=BoundedProbe) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--snapshot", type=Path, required=True)
     parser.add_argument("--snapshot-sha256", required=True)
@@ -385,7 +385,7 @@ def main() -> int:
         for entry in smbclient.scandir(target):
             yield entry.name, bool(entry.is_dir())
 
-    report = BoundedProbe(list_year, list_children).probe(selected)
+    report = probe_cls(list_year, list_children).probe(selected)
     print(json.dumps(report, sort_keys=True))
     return 0
 

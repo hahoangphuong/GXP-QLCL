@@ -161,6 +161,13 @@ def upgrade():
                 "BEFORE UPDATE OR DELETE ON " + table +
                 " FOR EACH ROW EXECUTE FUNCTION legacy_reconciliation_reject_mutation()"
             ))
+        # TRUNCATE never fires row-level DELETE triggers. Block it explicitly.
+        for table in TABLES:
+            op.execute(sa.text(
+                "CREATE TRIGGER trg_" + table + "_truncate_block "
+                "BEFORE TRUNCATE ON " + table +
+                " FOR EACH STATEMENT EXECUTE FUNCTION legacy_reconciliation_reject_mutation()"
+            ))
         op.execute(sa.text("""
             CREATE FUNCTION legacy_reconciliation_check_chain()
             RETURNS trigger LANGUAGE plpgsql AS $
@@ -216,6 +223,8 @@ def downgrade():
         ))
         op.execute(sa.text("DROP FUNCTION legacy_reconciliation_check_chain()"))
         for table in reversed(TABLES):
+            op.execute(sa.text("DROP TRIGGER trg_" + table +
+                               "_truncate_block ON " + table))
             op.execute(sa.text("DROP TRIGGER trg_" + table +
                                "_append_only ON " + table))
         op.execute(sa.text("DROP FUNCTION legacy_reconciliation_reject_mutation()"))

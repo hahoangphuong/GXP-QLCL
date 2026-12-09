@@ -362,6 +362,26 @@ def main(*, probe_cls=BoundedProbe) -> int:
                 ORDER BY c.legacy_inspection_id LIMIT 20001
             """)).mappings()]
             selected = select_probe_cohort(source, owners)
+            # Only V107 opts into one additional *read-only*, bounded
+            # decision-relation metadata projection inside this same
+            # verified repeatable-read rehearsal transaction. Never
+            # retrieve document content, filenames or storage bindings.
+            decision_rows = None
+            if callable(getattr(probe_cls, "set_readonly_decisions", None)):
+                decision_rows = [dict(row) for row in conn.execute(text("""
+                    SELECT c.legacy_inspection_id AS legacy_id,
+                           d.id AS decision_id,
+                           d.related_decision_id,
+                           d.relation_type,
+                           d.reference
+                    FROM inspection_decision d
+                    JOIN inspection_plan p ON p.id=d.inspection_plan_id
+                    JOIN "case" c ON c.id=p.case_id
+                    WHERE c.legacy_inspection_id IS NOT NULL
+                    ORDER BY c.legacy_inspection_id, d.ordinal, d.id
+                    LIMIT 20001
+                """)).mappings()]
+                require(len(decision_rows) < 20001, "DECISION_QUERY_LIMIT")
             conn.rollback()
     finally:
         engine.dispose()
@@ -398,6 +418,11 @@ def main(*, probe_cls=BoundedProbe) -> int:
         require(callable(source_hook), "SOURCE_HOOK_SHAPE")
         # The exact same pinned db.ktra snapshot already loaded for V93.
         source_hook(source)
+    decision_hook = getattr(probe, "set_readonly_decisions", None)
+    if decision_hook is not None:
+        require(callable(decision_hook) and decision_rows is not None,
+                "DECISION_HOOK_SHAPE")
+        decision_hook(decision_rows)
     report = probe.probe(selected)
     print(json.dumps(report, sort_keys=True))
     return 0

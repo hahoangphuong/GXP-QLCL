@@ -138,6 +138,13 @@ def test_v112_postgres_constraints_triggers_concurrency_and_downgrade(pg):
             WHERE n.nspname=:schema AND NOT t.tgisinternal
               AND t.tgname LIKE 'trg_legacy_reconciliation_%_append_only'
         """), {"schema": schema}) == 3
+        assert conn.scalar(sa.text("""
+            SELECT count(*) FROM pg_trigger t
+            JOIN pg_class c ON c.oid=t.tgrelid
+            JOIN pg_namespace n ON n.oid=c.relnamespace
+            WHERE n.nspname=:schema AND NOT t.tgisinternal
+              AND t.tgname LIKE 'trg_legacy_reconciliation_%_truncate_block'
+        """), {"schema": schema}) == 3
         for table in revision.TABLES:
             assert conn.scalar(sa.text("SELECT count(*) FROM " + table)) == 0
 
@@ -153,6 +160,9 @@ def test_v112_postgres_constraints_triggers_concurrency_and_downgrade(pg):
         ("DELETE FROM legacy_reconciliation_review WHERE id=:review", "LEGACY_RECONCILIATION_APPEND_ONLY"),
         ("UPDATE legacy_reconciliation_review_event SET event_type='REVIEW_NOTE'", "LEGACY_RECONCILIATION_APPEND_ONLY"),
         ("DELETE FROM legacy_reconciliation_review_event WHERE id=:event", "LEGACY_RECONCILIATION_APPEND_ONLY"),
+        ("TRUNCATE TABLE legacy_reconciliation_review CASCADE", "LEGACY_RECONCILIATION_APPEND_ONLY"),
+        ("TRUNCATE TABLE legacy_reconciliation_evidence CASCADE", "LEGACY_RECONCILIATION_APPEND_ONLY"),
+        ("TRUNCATE TABLE legacy_reconciliation_review_event CASCADE", "LEGACY_RECONCILIATION_APPEND_ONLY"),
         ("""INSERT INTO legacy_reconciliation_review_event
           (id,review_id,sequence_no,previous_event_id,event_type,actor_user_id,rationale)
           VALUES (:newid,:review2,2,:event,'REVIEW_NOTE',:user,'cross review')""",
@@ -260,24 +270,53 @@ def test_v112_postgres_constraints_triggers_concurrency_and_downgrade(pg):
 
 
 def test_v112_empty_ledger_downgrade_reupgrade(pg):
-    engine, schema, ids = pg
-    revision = _revision()
-    # Do not downgrade the populated main test schema. Use savepoint-safe
-    # transactional TRUNCATE in a rollback-only transaction: upgrade/downgrade
-    # is never executed on the real nonempty tables.
-    with engine.connect() as conn:
-        transaction = conn.begin()
-        try:
-            conn.exec_driver_sql(
-                "TRUNCATE TABLE legacy_reconciliation_review_event, "
-                "legacy_reconciliation_evidence, legacy_reconciliation_review CASCADE"
-            )
+    """Prove reversible schema on a DIFFERENT, always-empty isolated schema.
+
+    TRUNCATE on a populated ledger is deliberately prohibited. Never disable
+    triggers, bypass them, or destroy the populated concurrency-test schema.
+    """
+    _engine, _schema, _ids = pg
+    url = _guard()
+    schema = "v112_empty_" + uuid4().hex[:16]
+    admin = sa.create_engine(url, isolation_level="AUTOCOMMIT", future=True)
+    empty = None
+    created = False
+    try:
+        with admin.connect() as conn:
+            conn.exec_driver_sql('CREATE SCHEMA "' + schema + '"')
+            created = True
+        empty = sa.create_engine(
+            url, future=True, connect_args={"options": "-csearch_path=" + schema},
+        )
+        with empty.begin() as conn:
+            assert conn.scalar(sa.text("SELECT current_schema()")) == schema
+            for parent in ("case", "site", "app_user"):
+                conn.exec_driver_sql(
+                    'CREATE TABLE "' + parent + '" (id UUID PRIMARY KEY)'
+                )
+            revision = _revision()
             with Operations.context(MigrationContext.configure(conn)):
-                revision.downgrade()
-                assert not set(revision.TABLES).intersection(sa.inspect(conn).get_table_names())
                 revision.upgrade()
-                assert set(revision.TABLES).issubset(sa.inspect(conn).get_table_names())
-        finally:
-            transaction.rollback()
-    with engine.connect() as conn:
-        assert set(revision.TABLES).issubset(sa.inspect(conn).get_table_names())
+                assert set(revision.TABLES).issubset(
+                    sa.inspect(conn).get_table_names()
+                )
+                assert all(conn.scalar(sa.text(
+                    "SELECT count(*) FROM " + table
+                )) == 0 for table in revision.TABLES)
+                revision.downgrade()
+                assert not set(revision.TABLES).intersection(
+                    sa.inspect(conn).get_table_names()
+                )
+                revision.upgrade()
+                assert set(revision.TABLES).issubset(
+                    sa.inspect(conn).get_table_names()
+                )
+    finally:
+        if empty is not None:
+            empty.dispose()
+        if created:
+            with admin.connect() as conn:
+                conn.exec_driver_sql(
+                    'DROP SCHEMA "' + schema + '" CASCADE'
+                )
+        admin.dispose()

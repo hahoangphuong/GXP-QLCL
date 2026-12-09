@@ -42,6 +42,39 @@ def source_minutes(snapshot: dict) -> dict[int, str | None]:
     return result
 
 
+
+def site_fk_provenance(snapshot: dict) -> dict[int, str]:
+    """Classify source-site FK evidence without assigning missing sites."""
+    sheets = snapshot.get("sheets", snapshot)
+    sites = sheets.get("db.cso")
+    if not isinstance(sites, list):
+        raise ValueError("BLOCKED=V63_SITE_SOURCE_MISSING")
+    valid_sites = set()
+    for row in sites:
+        raw = str(row.get("ID") or "").strip()
+        if raw:
+            if not raw.isdecimal() or int(raw) in valid_sites:
+                raise ValueError("BLOCKED=V63_SITE_ID_INVALID")
+            valid_sites.add(int(raw))
+    result = {}
+    for row in sheets["db.ktra"]:
+        raw_id = str(row.get("ID") or "").strip()
+        if not raw_id:
+            continue
+        if not raw_id.isdecimal() or int(raw_id) in result:
+            raise ValueError("BLOCKED=V63_CASE_ID_INVALID")
+        site_ref = str(row.get("ID CƠ SỞ") or "").strip()
+        if not site_ref:
+            state = "SOURCE_SITE_FK_EMPTY"
+        elif not site_ref.isdecimal():
+            state = "SOURCE_SITE_FK_INVALID"
+        elif int(site_ref) not in valid_sites:
+            state = "SOURCE_SITE_FK_NOT_IN_V1"
+        else:
+            state = "SOURCE_SITE_FK_PRESENT_IN_V1"
+        result[int(raw_id)] = state
+    return result
+
 def classify_source_value(raw: str | None) -> str:
     """Classify missing sentinels distinctly from actual unresolved text."""
     if not _present(raw):
@@ -105,7 +138,7 @@ def classify_owner(raw: str | None, owner: dict, children: list[dict]) -> str:
 
 
 def audit_cohort(source: dict[int, str | None], owners: list[dict],
-                 children: list[dict]) -> dict:
+                 children: list[dict], *, source_site_fks: dict[int, str] | None = None) -> dict:
     """Whole source cohort; absent canonical owners are inventoried, not hidden."""
     grouped: dict[int, list[dict]] = defaultdict(list)
     owner_ids: set[Any] = set()
@@ -126,6 +159,7 @@ def audit_cohort(source: dict[int, str | None], owners: list[dict],
     classes: Counter[str] = Counter()
     parse_classes: Counter[str] = Counter()
     missing_by_source_class: Counter[str] = Counter()
+    missing_by_site_fk: Counter[str] = Counter()
     total_children = 0
     for ident, raw in source.items():
         parsed = parse_source_minutes(raw)
@@ -135,6 +169,8 @@ def audit_cohort(source: dict[int, str | None], owners: list[dict],
         if not matches:
             classes["CANONICAL_CASE_MISSING"] += 1
             missing_by_source_class[parse_class] += 1
+            if source_site_fks is not None:
+                missing_by_site_fk[source_site_fks[ident]] += 1
         elif len(matches) != 1:
             classes["CANONICAL_CASE_DUPLICATE"] += 1
         elif matches[0].get("outcome_id") is None:
@@ -150,6 +186,7 @@ def audit_cohort(source: dict[int, str | None], owners: list[dict],
         "source_identified_cases": len(source),
         "parse_classes": dict(sorted(parse_classes.items())),
         "canonical_missing_by_source_class": dict(sorted(missing_by_source_class.items())),
+        "canonical_missing_by_source_site_fk": dict(sorted(missing_by_site_fk.items())),
         "canonical_classes": dict(sorted(classes.items())),
         "observed_child_rows": total_children,
         "case_ids_exported": 0,
@@ -172,7 +209,11 @@ def main() -> int:
     raw = path.read_bytes()
     if hashlib.sha256(raw).hexdigest() != args.snapshot_sha256:
         raise ValueError("BLOCKED=V61_SNAPSHOT_SHA")
-    source = source_minutes(json.loads(raw))
+    snapshot = json.loads(raw)
+    source = source_minutes(snapshot)
+    site_fks = site_fk_provenance(snapshot)
+    if set(site_fks) != set(source):
+        raise ValueError("BLOCKED=V63_SOURCE_FK_ID_COHORT")
     from sqlalchemy import create_engine, text
     from sqlalchemy.pool import NullPool
     url = database_url_from_runtime_file("/etc/gxp/runtime.env")
@@ -211,7 +252,8 @@ def main() -> int:
             """)).mappings()]
             if len(children) >= 20001:
                 raise ValueError("BLOCKED=V61_CHILD_LIMIT")
-            output = audit_cohort(source, owners, children)
+            output = audit_cohort(source, owners, children, source_site_fks=site_fks)
+            output["source_site_fk_classes"] = dict(sorted(Counter(site_fks.values()).items()))
             con.rollback()
     finally:
         engine.dispose()

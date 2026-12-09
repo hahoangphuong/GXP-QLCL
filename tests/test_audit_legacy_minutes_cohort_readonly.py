@@ -2,7 +2,7 @@
 from datetime import date
 import pytest
 from tools.audit_legacy_minutes_cohort_readonly import (
-    classify_owner, audit_cohort, source_minutes, classify_source_value,
+    classify_owner, audit_cohort, source_minutes, classify_source_value, site_fk_provenance,
 )
 from backend.app.domain.inspection_minutes_source import parse_source_minutes
 
@@ -113,3 +113,29 @@ def test_v62_missing_canonical_breakdown_does_not_invent_migration_decisions():
     }
     assert result["canonical_classes"] == {"CANONICAL_CASE_MISSING": 4}
     assert result["historical_writes_authorized"] == 0
+
+def test_v63_blank_site_fk_is_not_inferred_from_other_owners():
+    snap = {"db.cso": [{"ID": "10"}], "db.ktra": [
+        {"ID": "1", "ID CƠ SỞ": "", "B. bản": ""},
+        {"ID": "2", "ID CƠ SỞ": "10", "B. bản": ""},
+        {"ID": "3", "ID CƠ SỞ": "99", "B. bản": ""},
+        {"ID": "4", "ID CƠ SỞ": "no number", "B. bản": ""},
+        {"ID": "", "ID CƠ SỞ": "", "B. bản": ""},
+    ]}
+    statuses = site_fk_provenance(snap)
+    assert statuses == {
+        1: "SOURCE_SITE_FK_EMPTY", 2: "SOURCE_SITE_FK_PRESENT_IN_V1",
+        3: "SOURCE_SITE_FK_NOT_IN_V1", 4: "SOURCE_SITE_FK_INVALID",
+    }
+    result = audit_cohort({k: "" for k in statuses}, [], [], source_site_fks=statuses)
+    assert result["canonical_missing_by_source_site_fk"] == {
+        "SOURCE_SITE_FK_EMPTY": 1, "SOURCE_SITE_FK_INVALID": 1,
+        "SOURCE_SITE_FK_NOT_IN_V1": 1, "SOURCE_SITE_FK_PRESENT_IN_V1": 1,
+    }
+    assert result["historical_writes_authorized"] == 0
+
+
+def test_v63_rejects_duplicate_site_identity_and_does_not_guess_site():
+    with pytest.raises(ValueError, match="V63_SITE_ID_INVALID"):
+        site_fk_provenance({"db.cso": [{"ID": "1"}, {"ID": "1"}],
+                            "db.ktra": []})

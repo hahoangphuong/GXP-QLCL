@@ -14,6 +14,7 @@ from tools.audit_legacy_business_facts_readonly import (
     classify_v93_scalar_mismatch,
     classify_v94_source_end_coincidence,
     classify_v95_end_coincidence_write_footprint,
+    classify_v96_timestamp_window, summarize_v96_timestamp_windows,
 )
 
 
@@ -2081,3 +2082,85 @@ def test_v95_aggregate_zero_writes_even_with_timestamp_evidence():
     assert out["v95_qualified_importer_build_proven"] is False
     assert out["historical_auto_recovery_eligible"] == 0
     assert out["database_writes"] == 0
+
+
+def test_v96_utc_windows_do_not_expose_original_timestamps():
+    from datetime import timezone, timedelta
+    owner = {
+        "outcome_created_at": datetime(2026, 12, 1, 23, 45, tzinfo=timezone(timedelta(hours=7))),
+        "outcome_updated_at": datetime(2026, 12, 3, 0, 15, tzinfo=timezone(timedelta(hours=7))),
+    }
+    window = classify_v96_timestamp_window(owner)
+    assert window == ("2026-12-01-16", "2026-12-01", "2026-12-02-17", "2026-12-02")
+    summary = summarize_v96_timestamp_windows([window, window])
+    assert summary["cases"] == 2
+    assert summary["max_updated_same_hour"] == 2
+    assert summary["max_same_created_updated_hour_pairs"] == 2
+    assert not any("2026" in str(k) for k in summary)
+
+
+def test_v96_concentration_is_not_accidental_hourly_overlap():
+    a = ("2026-12-01-01", "2026-12-01", "2026-12-02-01", "2026-12-02")
+    b = ("2026-12-01-03", "2026-12-01", "2026-12-02-06", "2026-12-02")
+    c = ("2026-12-03-01", "2026-12-03", "2026-12-04-06", "2026-12-04")
+    counts = summarize_v96_timestamp_windows([a, a, b, c])
+    assert counts["cases"] == 4
+    assert counts["updated_days"] == 2
+    assert counts["max_updated_same_day"] == 3
+    assert counts["max_updated_same_hour"] == 2
+    assert counts["max_same_created_updated_hour_pairs"] == 2
+    assert counts["max_same_created_updated_day_pairs"] == 3
+
+
+@pytest.mark.parametrize("created,updated,reason", [
+    (datetime(2026, 1, 1), datetime(2026, 1, 2), "BLOCKED=V96_CREATED_TIMEZONE"),
+    (datetime(2026, 1, 1), None, "BLOCKED=V96_TIMESTAMP_PARTIAL_OR_INVALID"),
+    ("2026-01-01", datetime(2026, 1, 2), "BLOCKED=V96_TIMESTAMP_PARTIAL_OR_INVALID"),
+])
+def test_v96_invalid_time_inputs_fail_closed(created, updated, reason):
+    with pytest.raises(ValueError, match=reason):
+        classify_v96_timestamp_window({
+            "outcome_created_at": created,
+            "outcome_updated_at": updated,
+        })
+
+
+def test_v96_no_loaded_times_preserves_existing_v95_synthetic_regression():
+    owner = canonical_row()
+    owner["inspected_on"] = date(2025, 10, 17)
+    owner["inspected_to_on"] = None
+    owner["outcome_row_version"] = 2
+    out = audit_fields({1: source_row()}, [owner], [])
+    assert out["v96_timestamp_not_loaded"] == {"COINCIDENCE": 1}
+    assert out["v96_coincidence_window_concentration"]["cases"] == 0
+    assert out["v96_concentrated_windows_prove_common_writer"] is False
+    assert out["v96_historical_write_operation_proven"] is False
+    assert out["historical_auto_recovery_eligible"] == 0
+    assert out["database_writes"] == 0
+
+
+def test_v96_aggregate_coincidence_and_control_independence():
+    from datetime import timezone, timedelta
+    common = {
+        "outcome_created_at": datetime(2026, 11, 1, tzinfo=timezone.utc),
+        "outcome_updated_at": datetime(2026, 11, 3, tzinfo=timezone.utc),
+        "outcome_row_version": 2,
+    }
+    c1 = canonical_row()
+    c1.update(common)
+    c1["inspected_on"] = date(2025, 10, 17)
+    c1["inspected_to_on"] = None
+    s2 = source_row()
+    s2["inspected_at"] = "15-17/10/2025"
+    c2 = canonical_row()
+    c2.update(common)
+    c2["legacy_id"] = 2
+    c2["outcome_id"] = "o2"
+    c2["inspected_on"] = date(2025, 10, 14)
+    c2["inspected_to_on"] = None
+    out = audit_fields({1: source_row(), 2: s2}, [c1, c2], [])
+    assert out["v96_coincidence_window_concentration"]["cases"] == 1
+    assert out["v96_offset_control_window_concentration"]["cases"] == 1
+    assert out["v96_timestamp_not_loaded"] == {}
+    assert out["v96_concentrated_windows_prove_common_writer"] is False
+    assert out["v96_historical_write_operation_proven"] is False

@@ -81,6 +81,23 @@ jobs:
           print("V118_DRAFT_DENY_ALL_CONTRACT=PASS")
           PY
 
+      - name: Validate V120 OIDC claim denial boundary offline (no skips)
+        run: |
+          set -euo pipefail
+          python -m pytest -q -p no:cacheprovider \
+            tests/test_legacy_reconciliation_identity_v120_offline.py \
+            | tee "${RUNNER_TEMP}/v120-identity-claims.log"
+          python - <<'PY'
+          import os,re
+          from pathlib import Path
+          raw=(Path(os.environ["RUNNER_TEMP"])/"v120-identity-claims.log").read_text()
+          assert re.search(r"(?m)^38 passed in [0-9.]+s\s*$",raw), (
+              "V120 requires all 38 forged-OIDC no-write tests, zero skips"
+          )
+          assert not re.search(r"(?mi)^\d+ (skipped|failed|deselected|error)s?\b",raw)
+          print("V120_OIDC_CLAIM_DENIAL=PASS")
+          PY
+
       - name: Validate V111 ledger integrity on disposable PostgreSQL only
         env:
           GXP_V112_DISPOSABLE_POSTGRES: "1"

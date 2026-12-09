@@ -13,6 +13,7 @@ from tools.audit_legacy_business_facts_readonly import (
     source_cases, FACT_OWNERS, classify_v92_visit_recovery_barrier,
     classify_v93_scalar_mismatch,
     classify_v94_source_end_coincidence,
+    classify_v95_end_coincidence_write_footprint,
 )
 
 
@@ -1992,4 +1993,91 @@ def test_v94_aggregate_is_a_subset_of_v93_and_not_importer_proof():
     assert out["v94_end_coincidence_proves_importer_cause"] is False
     assert out["v94_row_version_proves_no_edits"] is False
     assert out["historical_writes_authorized"] == 0
+    assert out["database_writes"] == 0
+
+
+@pytest.mark.parametrize("version,lag,expected", [
+    (1, 0, "VERSION_1_NOT_PROVEN_UNCHANGED__SAME_TIMESTAMP_NOT_EDIT_PROOF"),
+    (2, 60, "VERSION_2_NOT_FIELD_PROOF__UPDATED_LATER_UNDER_1_DAY"),
+    (3, 60 * 60 * 48, "VERSION_3_TO_5_NOT_FIELD_PROOF__UPDATED_LATER_1_TO_7_DAYS"),
+    (5, 60 * 60 * 24 * 14, "VERSION_3_TO_5_NOT_FIELD_PROOF__UPDATED_LATER_8_TO_31_DAYS"),
+    (6, 60 * 60 * 24 * 60, "VERSION_GT5_NOT_FIELD_PROOF__UPDATED_LATER_OVER_31_DAYS"),
+    (2, -60, "VERSION_2_NOT_FIELD_PROOF__UPDATED_BEFORE_CREATED_REVIEW"),
+])
+def test_v95_timestamp_version_footprint_not_edit_proof(version, lag, expected):
+    from datetime import timedelta, timezone
+    owner = canonical_row()
+    owner["inspected_on"] = date(2025, 10, 17)
+    owner["inspected_to_on"] = None
+    owner["outcome_row_version"] = version
+    owner["outcome_created_at"] = datetime(2025, 1, 1, tzinfo=timezone.utc)
+    owner["outcome_updated_at"] = owner["outcome_created_at"] + timedelta(seconds=lag)
+    assert classify_v95_end_coincidence_write_footprint("15-17/10/2025", owner, []) == expected
+
+
+@pytest.mark.parametrize("bad", [True, 0, "3", -1])
+def test_v95_invalid_version_fails_closed(bad):
+    owner = canonical_row()
+    owner.update(
+        inspected_on=date(2025, 10, 17), inspected_to_on=None,
+        outcome_row_version=bad,
+        outcome_created_at=datetime(2025, 1, 1),
+        outcome_updated_at=datetime(2025, 1, 2),
+    )
+    with pytest.raises(ValueError, match="BLOCKED=V94_ROW_VERSION_SHAPE"):
+        classify_v95_end_coincidence_write_footprint("15-17/10/2025", owner, [])
+
+
+def test_v95_unsupported_timestamp_type_fails_closed():
+    owner = canonical_row()
+    owner.update(
+        inspected_on=date(2025, 10, 17), inspected_to_on=None,
+        outcome_row_version=2, outcome_created_at="2025-01-01",
+        outcome_updated_at=datetime(2025, 1, 2),
+    )
+    with pytest.raises(ValueError, match="BLOCKED=V95_TIMESTAMP_TYPE"):
+        classify_v95_end_coincidence_write_footprint("15-17/10/2025", owner, [])
+
+
+def test_v95_timestamp_mismatch_timezone_fails_closed():
+    from datetime import timezone
+    owner = canonical_row()
+    owner.update(
+        inspected_on=date(2025, 10, 17), inspected_to_on=None,
+        outcome_row_version=2,
+        outcome_created_at=datetime(2025, 1, 1),
+        outcome_updated_at=datetime(2025, 1, 2, tzinfo=timezone.utc),
+    )
+    with pytest.raises(ValueError, match="BLOCKED=V95_TIMESTAMP_TIMEZONE"):
+        classify_v95_end_coincidence_write_footprint("15-17/10/2025", owner, [])
+
+
+def test_v95_unrelated_cases_cannot_enter_772_partition():
+    owner = canonical_row()
+    assert classify_v95_end_coincidence_write_footprint(
+        "15-17/10/2025", owner, []
+    ) is None
+    owner["inspected_on"] = date(2025, 10, 17)
+    owner["inspected_to_on"] = None
+    assert classify_v95_end_coincidence_write_footprint(
+        "15-17/10/2025", owner, segments_single()
+    ) is None
+
+
+def test_v95_aggregate_zero_writes_even_with_timestamp_evidence():
+    from datetime import timezone
+    owner = canonical_row()
+    owner.update(
+        inspected_on=date(2025, 10, 17), inspected_to_on=None,
+        outcome_row_version=2,
+        outcome_created_at=datetime(2025, 1, 1, tzinfo=timezone.utc),
+        outcome_updated_at=datetime(2025, 1, 2, tzinfo=timezone.utc),
+    )
+    out = audit_fields({1: source_row()}, [owner], [])
+    assert out["v95_write_footprint_disjoint"] == {
+        "VERSION_2_NOT_FIELD_PROOF__UPDATED_LATER_1_TO_7_DAYS": 1
+    }
+    assert out["v95_timestamps_prove_field_edit"] is False
+    assert out["v95_qualified_importer_build_proven"] is False
+    assert out["historical_auto_recovery_eligible"] == 0
     assert out["database_writes"] == 0

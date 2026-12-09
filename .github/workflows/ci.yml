@@ -63,6 +63,24 @@ jobs:
       - name: Validate Alembic upgrade
         run: python -m alembic upgrade head
 
+      - name: Validate V118 draft intake deny-all contract (no skips)
+        run: |
+          set -euo pipefail
+          python -m pytest -q -p no:cacheprovider -rA \
+            tests/test_legacy_reconciliation_intake_v118_offline.py \
+            | tee "${RUNNER_TEMP}/v118-draft-contract.log"
+          python - <<'PY'
+          import os
+          import re
+          from pathlib import Path
+          raw=(Path(os.environ["RUNNER_TEMP"]) / "v118-draft-contract.log").read_text()
+          assert re.search(r"(?m)^70 passed in [0-9.]+s\s*$", raw), (
+              "V118 requires all 70 synthetic cases, no skips or failures"
+          )
+          assert not re.search(r"(?mi)^\d+ (skipped|failed|deselected|error)s?\b", raw)
+          print("V118_DRAFT_DENY_ALL_CONTRACT=PASS")
+          PY
+
       - name: Validate V111 ledger integrity on disposable PostgreSQL only
         env:
           GXP_V112_DISPOSABLE_POSTGRES: "1"

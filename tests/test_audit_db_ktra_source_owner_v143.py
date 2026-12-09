@@ -132,3 +132,31 @@ def test_multivisit_child_order():
 def test_invalid_child_ordinals_rejected(children):
     with pytest.raises(ValueError,match="BLOCKED=V143_CHILD_ORDER_INVALID"):
         compare_source_owner(_source(),[_owner()],segment_rows=children)
+
+def test_multivisit_with_empty_scalars_can_be_full_source_parity():
+    from tools.audit_db_ktra_source_owner_v143 import segment_category
+    raw="15-16/10/2025; 20-21/10/2025"
+    row=_owner()
+    row["inspected_on"]=None
+    row["inspected_to_on"]=None
+    assert inspection_category(raw,row)=="MULTIVISIT_SCALARS_EMPTY"
+    assert inspection_category(raw,{"inspected_on":date(2025,10,15),"inspected_to_on":None})=="MULTIVISIT_SCALARS_PRESENT_REVIEW"
+    visits=[{"ordinal":1,"started_on":date(2025,10,15),"ended_on":date(2025,10,16)},
+            {"ordinal":2,"started_on":date(2025,10,20),"ended_on":date(2025,10,21)}]
+    assert segment_category(raw,visits)=="ORDERED_CHILDREN_EXACT"
+
+
+def test_full_multivisit_case_with_ordered_children():
+    src=_source()
+    src[1454]["source_inspection_period"]="15-16/10/2025; 20-21/10/2025"
+    row=_owner()
+    row["inspected_on"]=None
+    row["inspected_to_on"]=None
+    visits=[{"inspection_outcome_id":"outcome","ordinal":1,
+             "started_on":date(2025,10,15),"ended_on":date(2025,10,16)},
+            {"inspection_outcome_id":"outcome","ordinal":2,
+             "started_on":date(2025,10,20),"ended_on":date(2025,10,21)}]
+    summary,detail=compare_source_owner(src,[row],segment_rows=visits)
+    assert summary["classifications"]["inspection_period:MULTIVISIT_SCALARS_EMPTY"]==1
+    assert summary["classifications"]["inspection_children:ORDERED_CHILDREN_EXACT"]==1
+    assert detail[1454]["visit_parity_confirmed"] is True

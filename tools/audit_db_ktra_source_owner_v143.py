@@ -65,7 +65,10 @@ def inspection_category(raw, owner):
     if parsed.state != InspectionPeriodSourceState.KNOWN:
         return "SOURCE_UNRESOLVED"
     if len(parsed.segments) != 1:
-        return "MULTIVISIT_REVIEW"
+        if (stamp(owner.get("inspected_on")) is None
+                and stamp(owner.get("inspected_to_on")) is None):
+            return "MULTIVISIT_SCALARS_EMPTY"
+        return "MULTIVISIT_SCALARS_PRESENT_REVIEW"
     visit = parsed.segments[0]
     observed_start = stamp(owner.get("inspected_on"))
     observed_end = stamp(owner.get("inspected_to_on"))
@@ -173,7 +176,8 @@ def compare_source_owner(source_records, db_rows, *, segment_rows=None):
         counts["inspection_children:"+child_result]+=1
         row_detail["comparisons"]["inspection_children"]=child_result
         row_detail["visit_parity_confirmed"]=(
-            period=="EXACT_SINGLE_PERIOD" and child_result=="ORDERED_CHILDREN_EXACT")
+            period in {"EXACT_SINGLE_PERIOD", "MULTIVISIT_SCALARS_EMPTY"}
+            and child_result=="ORDERED_CHILDREN_EXACT")
         details.append(row_detail)
     require(sum(n for k,n in counts.items() if k.startswith("OWNER:"))
             == EXPECTED_SOURCE_IDS,"OWNER_ACCOUNTING")

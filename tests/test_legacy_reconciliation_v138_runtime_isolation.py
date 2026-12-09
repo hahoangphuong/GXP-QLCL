@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import ast
 import importlib.util
+import re
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -52,7 +53,7 @@ def forbidden_modules(source, owner=""):
                 names = [node.value]
         for name in names:
             for part in name.split("."):
-                if part.startswith("legacy_reconciliation_") and part.isidentifier():
+                if re.fullmatch(r"legacy_reconciliation_(?:[a-z0-9_]+_)?v[0-9]+_[a-z0-9_]+", part):
                     if part not in OWNER_IMPORTS.get(owner, set()):
                         found.add(part)
     return found
@@ -147,6 +148,11 @@ def test_architecture_detector_allows_only_specific_owner_dependency():
     assert forbidden_modules(source, "legacy_reconciliation_review_auth_v121_readonly")
     assert not forbidden_modules('table = "legacy_reconciliation_review"')
     assert not forbidden_modules('table = "legacy_reconciliation_evidence"')
+    assert not forbidden_modules('ForeignKey("legacy_reconciliation_review.id")')
+    assert not forbidden_modules('ForeignKey("legacy_reconciliation_review_event.id")')
+    assert not forbidden_modules('ForeignKey("legacy_reconciliation_evidence.id")')
+    assert forbidden_modules('from tools import legacy_reconciliation_intake_v118_offline')
+    assert forbidden_modules('importlib.import_module("backend.app.services.legacy_reconciliation_review_auth_v121_readonly")')
 
 
 def test_backend_runtime_has_no_experimental_identity_import_edges():

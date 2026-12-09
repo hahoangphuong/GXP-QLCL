@@ -442,7 +442,16 @@ def audit_fields(source: dict[int, dict], rows: list[dict], segments: list[dict]
                 if type(actual_count) is not int or actual_count < 0:
                     raise ValueError("BLOCKED=V83_MINUTES_CHILD_COUNT")
                 if len(children) != actual_count:
-                    raise ValueError("BLOCKED=V83_CHILD_COUNT_DISAGREEMENT")
+                    # Preserve the V82 fail-closed contract for rows already
+                    # classified as source-present/primary-BBKT-absent.
+                    missing_scalar = (
+                        _present(row.get("bbkt_reference"))
+                        and not _present(canonical.get("bbkt_reference"))
+                    )
+                    raise ValueError(
+                        "BLOCKED=V82_CHILD_COUNT_DISAGREEMENT" if missing_scalar
+                        else "BLOCKED=V83_CHILD_COUNT_DISAGREEMENT"
+                    )
                 minute_status = classify_minutes_owner(
                     row.get("bbkt_reference"), canonical, children
                 )

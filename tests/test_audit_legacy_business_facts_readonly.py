@@ -1746,3 +1746,33 @@ def test_v91_missing_case_owner_cannot_be_evidence():
     )
     assert out["case_event_metadata_disjoint"] == {"CASE_OWNER_NOT_UNIQUE": 1}
     assert out["case_event_metadata_proves_field_history"] is False
+
+
+@pytest.mark.parametrize("business_events", [0, 1, 4])
+def test_v91_business_timeline_is_not_edit_history(business_events):
+    owner = canonical_row()
+    owner["case_id"] = "case-001"
+    out = audit_fields(
+        {1: source_row()}, [owner], segments_single(),
+        case_audit_footprints={}, case_event_metadata={},
+        inspection_event_counts={"case-001": business_events},
+    )
+    suffix = ("BUSINESS_EVENT_PRESENT" if business_events else
+              "NO_BUSINESS_EVENT_OBSERVED")
+    assert out["inspection_business_event_disjoint"] == {
+        "ASSESSMENT_NOT_IN_OUTCOME__GRADE_NOT_IN_FINAL__" + suffix: 1
+    }
+    assert out["inspection_business_event_proves_edit_history"] is False
+    assert out["historical_auto_recovery_eligible"] == 0
+
+
+@pytest.mark.parametrize("invalid", [None, -2, "2", True])
+def test_v91_invalid_business_event_count_blocks(invalid):
+    with pytest.raises(ValueError, match="BLOCKED=V91_INSPECTION_EVENT_SHAPE"):
+        audit_fields({1: source_row()}, [canonical_row()], segments_single(),
+                     inspection_event_counts={"case-001": invalid})
+
+
+def test_v91_missing_owner_business_event_is_not_mapped_to_case():
+    out = audit_fields({1: source_row()}, [], [], inspection_event_counts={})
+    assert out["inspection_business_event_disjoint"] == {"CASE_OWNER_NOT_UNIQUE": 1}

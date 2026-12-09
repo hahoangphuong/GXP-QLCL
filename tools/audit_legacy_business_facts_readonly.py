@@ -106,9 +106,17 @@ def classify_visits(source: str | None, owner: dict, segments: list[dict]) -> st
             return "VISIT_UNPARSED_TARGET_DATES_REVIEW"
         return ("VISIT_CANONICAL_STATE_MISSING_NO_DATES" if state_missing
                 else "VISIT_SOURCE_NONKNOWN_STATE_PRESERVED")
-    if not segments and state_missing and not _present(owner.get("inspected_on")) and not _present(owner.get("inspected_to_on")):
-        # Source parsing alone is not human validation or proof of importer data loss.
-        return "VISIT_CANONICAL_UNMATERIALIZED_REVIEW"
+    if not segments:
+        # Distinguish absent child records from disagreeing child records.
+        # Legacy scalar dates may still exist in inspection_outcome; their
+        # presence is not evidence of materialized or human-approved segments.
+        has_scalar = (_present(owner.get("inspected_on"))
+                      or _present(owner.get("inspected_to_on")))
+        if state_missing:
+            return ("VISIT_LEGACY_SCALAR_ONLY_REVIEW" if has_scalar
+                    else "VISIT_CANONICAL_UNMATERIALIZED_REVIEW")
+        return ("VISIT_SEGMENTS_MISSING_WITH_SCALAR_REVIEW" if has_scalar
+                else "VISIT_SEGMENTS_MISSING_REVIEW")
     if len(segments) != len(parsed.segments):
         return "VISIT_SEGMENT_COUNT_DIFFERENT"
     for real, expected in zip(segments, parsed.segments):
@@ -166,6 +174,7 @@ def audit_fields(source: dict[int, dict], rows: list[dict], segments: list[dict]
     counts: dict[str, Counter[str]] = {field: Counter() for field in FACT_OWNERS}
     visit_state_source = Counter()
     visit_state_canonical = Counter()
+    visit_storage_shapes = Counter()
     text_source_kind_by_field = {name: Counter() for name in
         ("assessment_result", "decision_reference", "outcome_result")}
     alternate_owner_matches = {name: Counter() for name in text_source_kind_by_field}
@@ -195,6 +204,19 @@ def audit_fields(source: dict[int, dict], rows: list[dict], segments: list[dict]
             else "UNKNOWN_STATE"
         )
         visit_state_canonical[canonical_bucket] += 1
+        # Aggregate-only storage diagnostics: never export Case IDs or dates.
+        if source_visit_state == InspectionPeriodSourceState.KNOWN.value:
+            child_segments = child_map[canonical["outcome_id"]] if canonical.get("outcome_id") is not None else []
+            has_start = _present(canonical.get("inspected_on"))
+            has_end = _present(canonical.get("inspected_to_on"))
+            if child_segments:
+                visit_storage_shapes["SEGMENTS_PRESENT"] += 1
+            elif has_start and has_end:
+                visit_storage_shapes["NO_SEGMENTS_BOTH_SCALARS"] += 1
+            elif has_start or has_end:
+                visit_storage_shapes["NO_SEGMENTS_PARTIAL_SCALAR"] += 1
+            else:
+                visit_storage_shapes["NO_SEGMENTS_NO_SCALARS"] += 1
         for field, counter in counts.items():
             owner_key = ROW_OWNER[field]
             if canonical.get(owner_key) is None:
@@ -234,9 +256,12 @@ def audit_fields(source: dict[int, dict], rows: list[dict], segments: list[dict]
         "field_classes": {f: dict(sorted(c.items())) for f, c in counts.items()},
         "visit_source_state_counts": dict(sorted(visit_state_source.items())),
         "visit_canonical_state_counts": dict(sorted(visit_state_canonical.items())),
+        "visit_storage_shape_counts": dict(sorted(visit_storage_shapes.items())),
         "visit_materialization_class_counts": {
             "source_known_target_unmaterialized_review": counts["inspection_visits"].get(
                 "VISIT_CANONICAL_UNMATERIALIZED_REVIEW", 0),
+            "source_known_legacy_scalar_only_review": counts["inspection_visits"].get(
+                "VISIT_LEGACY_SCALAR_ONLY_REVIEW", 0),
             "source_known_segments_different_review": (
                 counts["inspection_visits"].get("VISIT_SEGMENT_COUNT_DIFFERENT", 0)
                 + counts["inspection_visits"].get("VISIT_SEGMENT_CONTENT_DIFFERENT", 0)

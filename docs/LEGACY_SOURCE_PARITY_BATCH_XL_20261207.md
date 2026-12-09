@@ -1819,3 +1819,19 @@ Important qualification distinction: V74 VM read-only audit passed, but the matc
 V75 then checks the exact persisted QĐKT `inspection_decision.legacy_raw` and scalar plan projection `inspection_plan.decision_legacy_raw` against the source `db.ktra.Q. định` for single-recorded-decision cases only. Separate diagnostics identify exact source-to-recorded raw equality, exact source-to-plan-only equality, or neither; no fuzzy extraction/normalization can establish a QĐKT source. Independently, `decision_projection_integrity` checks that the plan reference, date, **and** raw source all equal the single persisted decision's corresponding values. This is stronger than the V74 reference-string-only match and still does not imply legal signature or issued status. Neither values nor case identifiers are printed; totals must exactly cover the same 1,220 cohort.
 
 The read-only transaction, rehearsal database and Alembic revision fences are unchanged. No historical writes, reviewer completion, altered QĐKT or migration, PR merge or deploy.
+
+
+## V76 — V75 VM PASS; isolate single raw-source/projection outlier without mutating history
+
+V75 read-only VM qualification on the pinned candidate `9e32004512ee1cfebddf4e6d3052762b937a33a8` passed all 1,496 Case, with zero database writes and no active-release or frozen-snapshot changes. Of the 1,220 Case where the source `db.ktra.Q. định` is present and the canonical outcome decision field is empty:
+- 1,219 source strings equal persisted `inspection_decision.legacy_raw`; 1 source string equals only `inspection_plan.decision_legacy_raw`;
+- 1,219 plan projections have exact reference, decision date, and raw source identity with the recorded decision; 1 projection is incomplete/different;
+- all 1,220 have exactly one persisted `inspection_decision`, the plan scalar reference equals recorded reference, and none has `qdkt_issued_document_binding`.
+
+These are source-string and projection comparisons, **not evidence of a verified signed, legally issued QĐKT**. The single raw-source outlier likely overlaps the projection outlier, but the two V75 aggregate counts alone cannot prove it. V76 introduces independent aggregate-only diagnostics:
+1. `decision_raw_source_projection_cross` explicitly intersects the source/raw-coincidence category with full-vs-review projection, preserving exact marginals;
+2. `decision_projection_difference_dimensions` isolates whether reference, raw text or decision date are different or incomplete in projection-review rows.
+
+Positive/negative tests protect independent reference, date, raw differences and a plan-only raw coincidence. The auditor exports only category counts, never Case IDs, decision strings, dates, personal metadata or legal claims. A human source/version/provenance review is still required before any edit.
+
+CI for V75 was still running during V76 development; therefore its VM PASS must not be presented as CI PASS. V76 requires qualification of the exact final candidate and no historical writes, merges or deploys.

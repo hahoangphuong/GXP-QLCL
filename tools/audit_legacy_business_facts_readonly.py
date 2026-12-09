@@ -385,6 +385,54 @@ def classify_v94_source_end_coincidence(source: str | None, owner: dict, segment
     return band + "__" + end_scalar + "__" + version_band
 
 
+def classify_v95_end_coincidence_write_footprint(
+    source: str | None, owner: dict, segments: list[dict],
+) -> str | None:
+    """Only structural row-version/timestamp footprint, never an edit record.
+
+    Timestamp equality does not prove lack of edits and a later timestamp
+    cannot identify the field, actor, operation or actual deployed importer.
+    """
+    if classify_v94_source_end_coincidence(source, owner, segments) is None:
+        return None
+    created = owner.get("outcome_created_at")
+    updated = owner.get("outcome_updated_at")
+    version = owner.get("outcome_row_version")
+    if created is None or updated is None:
+        time_band = "TIMESTAMP_NOT_LOADED"
+    elif not isinstance(created, datetime) or not isinstance(updated, datetime):
+        raise ValueError("BLOCKED=V95_TIMESTAMP_TYPE")
+    elif (created.tzinfo is None) != (updated.tzinfo is None):
+        raise ValueError("BLOCKED=V95_TIMESTAMP_TIMEZONE")
+    elif updated < created:
+        time_band = "UPDATED_BEFORE_CREATED_REVIEW"
+    elif updated == created:
+        time_band = "SAME_TIMESTAMP_NOT_EDIT_PROOF"
+    else:
+        elapsed = updated - created
+        if elapsed.days == 0:
+            time_band = "UPDATED_LATER_UNDER_1_DAY"
+        elif elapsed.days <= 7:
+            time_band = "UPDATED_LATER_1_TO_7_DAYS"
+        elif elapsed.days <= 31:
+            time_band = "UPDATED_LATER_8_TO_31_DAYS"
+        else:
+            time_band = "UPDATED_LATER_OVER_31_DAYS"
+    if version is None:
+        version_band = "VERSION_NOT_LOADED"
+    elif type(version) is not int or version < 1:
+        raise ValueError("BLOCKED=V95_VERSION_SHAPE")
+    elif version == 1:
+        version_band = "VERSION_1_NOT_PROVEN_UNCHANGED"
+    elif version == 2:
+        version_band = "VERSION_2_NOT_FIELD_PROOF"
+    elif version <= 5:
+        version_band = "VERSION_3_TO_5_NOT_FIELD_PROOF"
+    else:
+        version_band = "VERSION_GT5_NOT_FIELD_PROOF"
+    return version_band + "__" + time_band
+
+
 def source_cases(snapshot: dict) -> dict[int, dict]:
     """Reuse V63 FK proof to scope the 1,496 Case cohort."""
     sheets = snapshot.get("sheets", snapshot)
@@ -474,6 +522,7 @@ def audit_fields(source: dict[int, dict], rows: list[dict], segments: list[dict]
     v93_scalar_mismatch = Counter()  # disjoint exact V92 mismatch partition
     v93_mismatch_owner_cross = Counter()  # relate V93 causes to text owner gates
     v94_end_coincidence = Counter()  # only V93 source-end matches, not proof
+    v95_write_footprint = Counter()  # structural timestamps/row versions, NOT edits
     decision_reference_plan_scope = Counter()
     decision_plan_reference_profile = Counter()
     decision_recorded_source_profile = Counter()
@@ -901,6 +950,13 @@ def audit_fields(source: dict[int, dict], rows: list[dict], segments: list[dict]
             if end_coincidence is None:
                 raise ValueError("BLOCKED=V94_END_COINCIDENCE_MISSING")
             v94_end_coincidence[end_coincidence] += 1
+            write_footprint = classify_v95_end_coincidence_write_footprint(
+                row.get("inspected_at"), canonical,
+                child_map[canonical["outcome_id"]] if canonical.get("outcome_id") is not None else [],
+            )
+            if write_footprint is None:
+                raise ValueError("BLOCKED=V95_FOOTPRINT_MISSING")
+            v95_write_footprint[write_footprint] += 1
         elif end_coincidence is not None:
             raise ValueError("BLOCKED=V94_OUT_OF_SCOPE")
         # No claim of issued status from the presence of a plan reference.
@@ -1129,6 +1185,8 @@ def audit_fields(source: dict[int, dict], rows: list[dict], segments: list[dict]
         "START_EQUALS_SOURCE_END_REVIEW", 0
     ):
         raise ValueError("BLOCKED=V94_END_COINCIDENCE_SCOPE")
+    if sum(v95_write_footprint.values()) != sum(v94_end_coincidence.values()):
+        raise ValueError("BLOCKED=V95_FOOTPRINT_SCOPE")
     for cause, count in v93_scalar_mismatch.items():
         if sum(value for key, value in v93_mismatch_owner_cross.items()
                if key.endswith("__" + cause)) != count:
@@ -1330,6 +1388,9 @@ def audit_fields(source: dict[int, dict], rows: list[dict], segments: list[dict]
         "v93_scalar_mismatch_disjoint": dict(sorted(v93_scalar_mismatch.items())),
         "v93_mismatch_owner_cross_disjoint": dict(sorted(v93_mismatch_owner_cross.items())),
         "v94_source_end_coincidence_disjoint": dict(sorted(v94_end_coincidence.items())),
+        "v95_write_footprint_disjoint": dict(sorted(v95_write_footprint.items())),
+        "v95_timestamps_prove_field_edit": False,
+        "v95_qualified_importer_build_proven": False,
         "v94_end_coincidence_proves_importer_cause": False,
         "v94_row_version_proves_no_edits": False,
         "v93_mismatch_is_importer_proof": False,
@@ -1420,6 +1481,8 @@ def main() -> int:
                        aa.id AS assessment_id, aa.assessed_on AS assessed_on,
                        aa.assessment_result AS assessment_result,
                        o.id AS outcome_id, o.row_version AS outcome_row_version,
+                       o.created_at AS outcome_created_at,
+                       o.updated_at AS outcome_updated_at,
                        o.inspected_on AS inspected_on,
                        o.inspected_to_on AS inspected_to_on,
                        o.inspection_period_state AS inspection_period_state,

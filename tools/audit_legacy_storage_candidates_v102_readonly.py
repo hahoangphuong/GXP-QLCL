@@ -283,6 +283,8 @@ def _runtime_storage_env(path: str) -> dict[str, str]:
     require(root.startswith("\\\\") and len(root.split("\\")) >= 4
             and all(root.split("\\")[i] for i in (2, 3))
             and "/" not in root, "INSPECTION_ROOT_NOT_UNC")
+    # Never inherit the storage factory's 60-second default in this audit.
+    config.setdefault("SMB_CONNECTION_TIMEOUT_SECONDS", "8")
     for key in ("SMB_PORT", "SMB_CONNECTION_TIMEOUT_SECONDS"):
         if key in config:
             value = config[key]

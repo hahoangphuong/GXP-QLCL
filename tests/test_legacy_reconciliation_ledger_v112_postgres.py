@@ -470,7 +470,7 @@ def test_v117_separate_no_login_owner_reader_writer_and_migrator(pg):
                     'ALTER FUNCTION "' + schema + '"."' + function +
                     '"() OWNER TO "' + roles["owner"] + '"'
                 )
-            for kind in ("reader", "writer"):
+            for kind in ("reader", "writer", "migrator"):
                 conn.exec_driver_sql(
                     'GRANT USAGE ON SCHEMA "' + schema +
                     '" TO "' + roles[kind] + '"'
@@ -528,7 +528,7 @@ def test_v117_separate_no_login_owner_reader_writer_and_migrator(pg):
         with admin.connect() as conn:
             # Reverse only changes to this disposable CI schema/roles.
             # The owner role must not hold objects when DROP ROLE is attempted.
-            if "owner" in created:
+            if roles["owner"] in created:
                 for table in tables:
                     conn.exec_driver_sql(
                         'ALTER TABLE "' + schema + '"."' + table +

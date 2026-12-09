@@ -308,6 +308,7 @@ def audit_fields(source: dict[int, dict], rows: list[dict], segments: list[dict]
     # Cross-tab the two suspected historical importer patterns; only counts.
     visit_assessment_provenance = Counter()
     final_evaluation_overlap = Counter()
+    cross_owner_joint_evidence = Counter()  # disjoint 2x2; never authorizes migration
     decision_reference_plan_scope = Counter()
     decision_plan_reference_profile = Counter()
     decision_recorded_source_profile = Counter()
@@ -348,6 +349,7 @@ def audit_fields(source: dict[int, dict], rows: list[dict], segments: list[dict]
             # Preserve the source cohort count even when a canonical owner is
             # missing/duplicated. Do not infer any source-field cross match.
             visit_assessment_provenance["CASE_OWNER_NOT_UNIQUE"] += 1
+            cross_owner_joint_evidence["CASE_OWNER_NOT_UNIQUE"] += 1
             decision_all_case_source_record_profile["CASE_OWNER_NOT_UNIQUE"] += 1
             for field in counts:
                 counts[field]["CASE_OWNER_NOT_UNIQUE"] += 1
@@ -548,14 +550,23 @@ def audit_fields(source: dict[int, dict], rows: list[dict], segments: list[dict]
         # Keep final evaluation as an alternate-owner coincidence only.
         # Never interpret it as an issued/accepted outcome.
         legacy_outcome = row.get("outcome_result")
-        if (canonical.get("outcome_id") is not None
-                and _present(legacy_outcome)
-                and classify_text(legacy_outcome, canonical.get("outcome_result"))
-                    not in {"EXACT_TEXT", "EMPTY_BOTH"}
-                and canonical.get("final_evaluation") == legacy_outcome):
+        final_evaluation_candidate = (
+            canonical.get("outcome_id") is not None
+            and _present(legacy_outcome)
+            and classify_text(legacy_outcome, canonical.get("outcome_result"))
+                not in {"EXACT_TEXT", "EMPTY_BOTH"}
+            and canonical.get("final_evaluation") == legacy_outcome
+        )
+        if final_evaluation_candidate:
             final_evaluation_overlap[
                 classify_text(legacy_outcome, canonical.get("outcome_result"))
             ] += 1
+        # These independent source fields can overlap within one Case.
+        # Equality is evidence for review, not proof of importer provenance.
+        cross_owner_joint_evidence[
+            ("ASSESSMENT_IN_OUTCOME" if assessment_candidate else "ASSESSMENT_NOT_IN_OUTCOME")
+            + "__" + ("GRADE_IN_FINAL" if final_evaluation_candidate else "GRADE_NOT_IN_FINAL")
+        ] += 1
         # No claim of issued status from the presence of a plan reference.
         if (canonical.get("outcome_id") is not None
                 and _present(row.get("decision_reference"))
@@ -752,6 +763,14 @@ def audit_fields(source: dict[int, dict], rows: list[dict], segments: list[dict]
         "outcome_result"
     ].get("final_evaluation", 0):
         raise ValueError("BLOCKED=V71_FINAL_EVALUATION_SCOPE")
+    if sum(cross_owner_joint_evidence.values()) != len(source):
+        raise ValueError("BLOCKED=V86_JOINT_SCOPE")
+    if sum(v for k, v in cross_owner_joint_evidence.items()
+           if k.startswith("ASSESSMENT_IN_OUTCOME__")) != sum(misplaced_assessment_overlap.values()):
+        raise ValueError("BLOCKED=V86_ASSESSMENT_JOINT_MARGINAL")
+    if sum(v for k, v in cross_owner_joint_evidence.items()
+           if k.endswith("__GRADE_IN_FINAL")) != sum(final_evaluation_overlap.values()):
+        raise ValueError("BLOCKED=V86_GRADE_JOINT_MARGINAL")
     if sum(decision_reference_plan_scope.values()) != counts[
         "decision_reference"
     ].get("SOURCE_PRESENT_TARGET_EMPTY", 0):
@@ -871,6 +890,7 @@ def audit_fields(source: dict[int, dict], rows: list[dict], segments: list[dict]
         "assessment_misplacement_outcome_overlap": dict(sorted(misplaced_assessment_overlap.items())),
         "visit_assessment_provenance_matrix": dict(sorted(visit_assessment_provenance.items())),
         "final_evaluation_alternate_owner_classes": dict(sorted(final_evaluation_overlap.items())),
+        "cross_owner_joint_evidence_disjoint": dict(sorted(cross_owner_joint_evidence.items())),
         "decision_reference_plan_scope": dict(sorted(decision_reference_plan_scope.items())),
         "decision_plan_reference_profile": dict(sorted(decision_plan_reference_profile.items())),
         "decision_recorded_source_profile": dict(sorted(decision_recorded_source_profile.items())),

@@ -85,6 +85,17 @@ def classify_unparsed_minutes_shape(raw: Any) -> str:
     return "OTHER_SYMBOLIC_TEXT"
 
 
+def classify_minutes_sentinel(raw: Any) -> str:
+    """Closed vocabulary from the existing BBKT parser; no date inference."""
+    if type(raw) is not str:
+        raise ValueError("BLOCKED=V85_SENTINEL_TYPE")
+    token = raw.strip()
+    sentinel = {"-": "DASH", "???": "QUESTION_MARKS", "\\": "BACKSLASH"}
+    if token not in sentinel:
+        raise ValueError("BLOCKED=V85_NOT_SENTINEL")
+    return sentinel[token]
+
+
 def classify_date(source: str | None, canonical: Any) -> str:
     """Source date is parsed by the importer owner, never by an ad-hoc rule."""
     expected = parse_dt(source or "")
@@ -313,6 +324,7 @@ def audit_fields(source: dict[int, dict], rows: list[dict], segments: list[dict]
     decision_missing_minutes_child_integrity = Counter()
     decision_no_record_full_minutes_integrity = Counter()
     decision_unparsed_minutes_source_shapes = Counter()
+    decision_sentinel_minutes_integrity = Counter()
     minute_child_map: dict[Any, list[dict]] = defaultdict(list)
     if minutes_children is not None:
         for minute_child in minutes_children:
@@ -481,6 +493,18 @@ def audit_fields(source: dict[int, dict], rows: list[dict], segments: list[dict]
                     decision_unparsed_minutes_source_shapes[
                         owner_ref + "__" + shape
                     ] += 1
+                    if shape == "SENTINEL":
+                        sentinel = classify_minutes_sentinel(row.get("bbkt_reference"))
+                        # No synthetic minute timestamp. A raw-preserved source
+                        # sentinel must not acquire structured child/date state.
+                        sentinel_class = (
+                            "NO_MINUTES_DATE_OR_CHILD"
+                            if not children and not _present(canonical.get("minutes_recorded_on"))
+                            else "STRUCTURED_MINUTES_PRESENT_REVIEW"
+                        )
+                        decision_sentinel_minutes_integrity[
+                            owner_ref + "__" + sentinel + "__" + sentinel_class
+                        ] += 1
             decision_no_record_visit_assessment_matrix[
                 owner_ref + "__" + visit_cohort + "__"
                 + ("ASSESSMENT_ALTERNATE_OWNER" if assessment_candidate
@@ -771,6 +795,11 @@ def audit_fields(source: dict[int, dict], rows: list[dict], segments: list[dict]
             cohort + "__SOURCE_UNPARSED_RAW_PRESERVED", 0
         ):
             raise ValueError("BLOCKED=V84_UNPARSED_MINUTES_SCOPE")
+        if minutes_children is not None and sum(
+            value for key, value in decision_sentinel_minutes_integrity.items()
+            if key.startswith(cohort + "__")
+        ) != decision_unparsed_minutes_source_shapes.get(cohort + "__SENTINEL", 0):
+            raise ValueError("BLOCKED=V85_SENTINEL_SCOPE")
         expected_missing_minutes = decision_no_record_minutes_evidence.get(
             cohort + "__SOURCE_PRESENT_TARGET_EMPTY", 0
         )
@@ -877,6 +906,9 @@ def audit_fields(source: dict[int, dict], rows: list[dict], segments: list[dict]
         ),
         "decision_unparsed_minutes_source_shapes": dict(
             sorted(decision_unparsed_minutes_source_shapes.items())
+        ),
+        "decision_sentinel_minutes_integrity": dict(
+            sorted(decision_sentinel_minutes_integrity.items())
         ),
         "legacy_case_ids_exported": 0,
         "source_values_exported": False,

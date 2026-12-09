@@ -1716,3 +1716,19 @@ V68 introduces an independent, aggregate-only **source-versus-scalar** diagnosti
 The output `visit_scalar_source_comparison_counts` is **diagnostic evidence only**. It does not convert an unreviewed ledger item to human-approved state, authorize historical updates, or infer that missing scalar end dates must be filled with start dates. Any migration proposal must additionally establish source-version equivalence, actual post-import edit provenance, exact destination owner and a reviewed idempotent migration plan. Retain read-only transaction and active-release controls.
 
 **Qualification status:** V67 VM PASS; V68 pending exact-HEAD CI and a single source-pinned VM read-only replay. Do not report V68 category counts before executing that replay.
+
+
+## V69 — Source-versus-scalar discrepancy triage (2026-12-09)
+
+V68 pinned read-only replay of the 1,424 source-known cases passed with these mutually exclusive source/scalar outcomes:
+- 269 `SINGLE_BOTH_EXACT`
+- 250 `SINGLE_START_ONLY_EXACT`
+- 892 `SINGLE_START_ONLY_DIFFERENT_REVIEW`
+- 6 `MULTI_SOURCE_SCALAR_AMBIGUOUS_REVIEW`
+- 7 `NO_SCALARS`.
+
+The 892 mismatched source-singleton / target-start-only records are **not** interpreted as historical corruption until the edit provenance and import generation are demonstrated. V69 introduces an aggregate-only mismatch analysis classifying whether the target scalar equals the source end, appears day/month transposed, or falls before/after the source start in coarse day bands (1–7, 8–31, 32–366, greater than 366). It cross-tabs those categories with source single-day/single-range grammar and fails closed unless the diagnostics exactly cover all source-versus-scalar mismatch rows. No original dates, source strings, Case IDs, per-row deltas or private evidence are printed.
+
+The frozen `49f49d6416f58e0fad1142c26962368f5e1931de` importer already uses `parse_legacy_inspection_periods` and maps the first and last date of a single segment to scalar columns for prospective imports. This demonstrates **what that code would do**, not what the active rehearsal PostgreSQL's older historical migration actually executed or whether any operator changed those columns later. An older importer or manual edit remains possible; treat the 892 as a provenance investigation cohort.
+
+V69 changes only the read-only audit, synthetic positive/negative regressions and this documentation. It does not modify the importer, approval workflow, history, review register or PostgreSQL. V68 was PASS read-only; V69 classification counts remain **unverified pending exact-head CI and VM replay**.

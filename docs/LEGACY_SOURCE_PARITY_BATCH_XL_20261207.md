@@ -1701,3 +1701,18 @@ V66 read-only replay on `gxp-web-prod`, pinned at `f20be9ab265b2e2cd4eaa1a9ccdec
 V67 splits the absent-child case into `VISIT_LEGACY_SCALAR_ONLY_REVIEW` (at least one legacy scalar date retained, no child rows, canonical state NULL) and `VISIT_CANONICAL_UNMATERIALIZED_REVIEW` (neither scalar nor child rows; canonical state NULL). In the presence of a non-NULL state without child records, it reports `VISIT_SEGMENTS_MISSING_WITH_SCALAR_REVIEW` or `VISIT_SEGMENTS_MISSING_REVIEW` instead of accepting a scalar as proof of children. True count/content mismatches remain separate for **actual child rows**. V67 adds `visit_storage_shape_counts` (both scalars, partial scalar, no scalar, or segments present) and checks that this aggregate covers all source-known cases. No Case IDs, dates, reference strings or private source data are exported.
 
 **Not yet established:** the V67 rerun may show a scalar-only cohort of 1,417 but no specific V67 aggregate may be claimed until a fresh pinned read-only replay. Zero database writes and no historical migration remain mandatory. Do not treat the 1,424 registered human-review cases as completed reviews or materialize periods automatically.
+
+
+## V68 — Compare preserved scalar dates with source-proven visit periods (read-only)
+
+The V67 VM qualification on 2026-12-09 is **PASS** (candidate `355531974174429dc22b10e8e50674b948ece605`): 1,496 Case checked, 1,424 source-known visit periods and **zero canonical child segments** for these cases. Specifically, 269 have both `inspected_on` and `inspected_to_on`, 1,148 have one of those columns, and 7 have neither; all 1,496 have NULL `inspection_period_state`. These are observed *storage shapes*, not proof of visit loss or authorization to insert `inspection_period_segment` rows. 764 assessment-result wrong-owner candidates, 1,220 empty decision targets and 370 alternate final-evaluation coincidences remain unchanged.
+
+V68 introduces an independent, aggregate-only **source-versus-scalar** diagnostic for the 1,424 source-known visits:
+- For single-period sources, compare the existing start/end independently with the complete parsed source segment: `SINGLE_BOTH_EXACT`, `SINGLE_START_ONLY_EXACT`, `SINGLE_END_ONLY_EXACT`, or distinct mismatch-review classifications.
+- If the source has multiple noncontiguous periods, classify any surviving scalar as `MULTI_SOURCE_SCALAR_AMBIGUOUS_REVIEW`: matching one date does not reconstruct all visits.
+- No scalar becomes `NO_SCALARS`; malformed target date values remain an explicit review class; actual child-segment presence is recorded separately.
+- Ensure sum of source-versus-scalar categories equals the 1,424 known-source cohort; emit only aggregate counts, never raw source strings or Case IDs.
+
+The output `visit_scalar_source_comparison_counts` is **diagnostic evidence only**. It does not convert an unreviewed ledger item to human-approved state, authorize historical updates, or infer that missing scalar end dates must be filled with start dates. Any migration proposal must additionally establish source-version equivalence, actual post-import edit provenance, exact destination owner and a reviewed idempotent migration plan. Retain read-only transaction and active-release controls.
+
+**Qualification status:** V67 VM PASS; V68 pending exact-HEAD CI and a single source-pinned VM read-only replay. Do not report V68 category counts before executing that replay.

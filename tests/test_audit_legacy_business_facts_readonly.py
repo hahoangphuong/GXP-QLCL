@@ -876,3 +876,50 @@ def test_v76_plan_raw_only_exception_is_distinct_from_original_decision_source()
         "SOURCE_EQUALS_PLAN_RAW_ONLY__PROJECTION_REVIEW": 1
     }
     assert report["historical_writes_authorized"] == 0
+
+
+@pytest.mark.parametrize("legacy,canonical_reference,record_count,record_refs,expected", [
+    ("QĐ-001", "QĐ-001", 0, [], "EXACT_TEXT__NONE"),
+    ("QĐ-001", "QĐ-001", 1, ["QĐ-001"], "EXACT_TEXT__ONE"),
+    ("QĐ-001", None, 0, [], "SOURCE_PRESENT_TARGET_EMPTY__NONE"),
+    ("QĐ-001", None, 1, ["OTHER"], "SOURCE_PRESENT_TARGET_EMPTY__ONE"),
+    ("QĐ-001", "OTHER", 2, ["A", "B"], "TEXT_DIFFERENT_REVIEW__MULTIPLE"),
+    ("", None, 0, [], "EMPTY_BOTH__NONE"),
+    ("", "OTHER", 1, ["OTHER"], "SOURCE_EMPTY_TARGET_PRESENT_REVIEW__ONE"),
+])
+def test_v77_whole_cohort_decision_owner_and_record_count(
+    legacy, canonical_reference, record_count, record_refs, expected
+):
+    source = source_row()
+    source["decision_reference"] = legacy
+    canonical = canonical_row()
+    canonical.update(
+        decision_reference=canonical_reference,
+        recorded_decision_count=record_count,
+        recorded_decision_references=record_refs,
+        recorded_decision_document_binding_count=0,
+    )
+    report = audit_fields({1: source}, [canonical], segments_single())
+    assert report["decision_all_case_source_record_profile"] == {expected: 1}
+    assert report["database_writes"] == 0
+
+
+def test_v77_duplicate_case_owner_record_class_is_explicit_not_a_match():
+    source = source_row()
+    owner = canonical_row()
+    report = audit_fields({1: source}, [owner, deepcopy(owner)], [])
+    assert report["decision_all_case_source_record_profile"] == {
+        "CASE_OWNER_NOT_UNIQUE": 1
+    }
+    assert report["source_owner_cardinality"] == {
+        "CANONICAL_CASE_DUPLICATE": 1
+    }
+
+
+def test_v77_unknown_record_cardinality_fails_closed_even_without_source_decision():
+    source = source_row()
+    source["decision_reference"] = ""
+    canonical = canonical_row()
+    canonical["recorded_decision_count"] = None
+    with pytest.raises(ValueError, match="BLOCKED=V77_RECORDED_DECISION_COUNT"):
+        audit_fields({1: source}, [canonical], segments_single())

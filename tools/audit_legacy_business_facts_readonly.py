@@ -537,6 +537,56 @@ def classify_v98_documentary_review_context(source: dict, owner: dict) -> str:
     return decision + "__" + minutes
 
 
+def classify_v99_minutes_coverage(
+    source: dict, owner: dict, minutes_children: list[dict] | None,
+) -> str:
+    """Presence/date alignment only: child minutes dates are NOT visit proof."""
+    source_parse = parse_legacy_inspection_periods(source.get("inspected_at"))
+    if source_parse.state != InspectionPeriodSourceState.KNOWN or len(source_parse.segments) != 1:
+        raise ValueError("BLOCKED=V99_SOURCE_VISIT_SHAPE")
+    expected_end = source_parse.segments[0].ended_on
+    count = owner.get("minutes_child_count")
+    if type(count) is not int or count < 0:
+        raise ValueError("BLOCKED=V99_MINUTES_COUNT")
+    if minutes_children is None:
+        return "MINUTES_CHILDREN_NOT_LOADED"
+    if len(minutes_children) != count:
+        raise ValueError("BLOCKED=V99_MINUTES_CHILD_COUNT_DRIFT")
+    if not minutes_children:
+        return "NO_STORED_MINUTES_CHILDREN"
+    ordinals = [item.get("ordinal") for item in minutes_children]
+    if (any(type(x) is not int or x < 1 for x in ordinals)
+            or len(set(ordinals)) != len(ordinals)):
+        raise ValueError("BLOCKED=V99_MINUTES_ORDINAL")
+    dates = []
+    for child in minutes_children:
+        day = child.get("recorded_on")
+        if not isinstance(day, date) or isinstance(day, datetime):
+            raise ValueError("BLOCKED=V99_MINUTES_DATE")
+        dates.append(day)
+    if expected_end in dates:
+        return "SOURCE_END_EQUALS_STORED_MINUTES_DATE_NOT_VISIT_PROOF"
+    if all(day < expected_end for day in dates):
+        return "STORED_MINUTES_ALL_BEFORE_SOURCE_END_REVIEW"
+    if all(day > expected_end for day in dates):
+        return "STORED_MINUTES_ALL_AFTER_SOURCE_END_REVIEW"
+    return "STORED_MINUTES_BRACKET_SOURCE_END_REVIEW"
+
+
+def classify_v99_review_priority(mismatch_cause: str, owner: dict) -> str:
+    """A sorting aid only; no Case becomes authorized or validated."""
+    decisions = owner.get("recorded_decision_count")
+    if type(decisions) is not int or decisions < 0:
+        raise ValueError("BLOCKED=V99_DECISION_COUNT")
+    if not decisions:
+        return "P1_NO_RECORDED_DECISION"
+    if mismatch_cause == "START_EQUALS_SOURCE_END_REVIEW":
+        return "P3_END_AS_START_WITH_DECISION"
+    if mismatch_cause.startswith("START_ONLY_OFFSET_"):
+        return "P2_OTHER_SCALAR_OFFSET_WITH_DECISION"
+    raise ValueError("BLOCKED=V99_UNKNOWN_MISMATCH")
+
+
 def source_cases(snapshot: dict) -> dict[int, dict]:
     """Reuse V63 FK proof to scope the 1,496 Case cohort."""
     sheets = snapshot.get("sheets", snapshot)
@@ -633,6 +683,9 @@ def audit_fields(source: dict[int, dict], rows: list[dict], segments: list[dict]
     v97_bbkt_source_end = Counter()
     v98_review_pointers = Counter()  # document references, NOT verified originals
     v98_group_review_pointers = Counter()
+    v99_minutes_coverage = Counter()
+    v99_priority = Counter()
+    v99_priority_minutes_cross = Counter()
     v96_unloaded_windows = Counter()
     decision_reference_plan_scope = Counter()
     decision_plan_reference_profile = Counter()
@@ -1081,6 +1134,14 @@ def audit_fields(source: dict[int, dict], rows: list[dict], segments: list[dict]
             review_context = classify_v98_documentary_review_context(row, canonical)
             v98_review_pointers[review_context] += 1
             v98_group_review_pointers[mismatch + "__" + review_context] += 1
+            child_records = (minute_child_map[canonical["outcome_id"]]
+                             if minutes_children is not None and canonical.get("outcome_id") is not None
+                             else None)
+            minutes_class = classify_v99_minutes_coverage(row, canonical, child_records)
+            priority = classify_v99_review_priority(mismatch, canonical)
+            v99_minutes_coverage[minutes_class] += 1
+            v99_priority[priority] += 1
+            v99_priority_minutes_cross[priority + "__" + minutes_class] += 1
             if mismatch == "START_EQUALS_SOURCE_END_REVIEW":
                 v97_bbkt_source_end[bbkt_relation] += 1
         if mismatch is not None and mismatch.startswith("START_ONLY_OFFSET_"):
@@ -1317,6 +1378,20 @@ def audit_fields(source: dict[int, dict], rows: list[dict], segments: list[dict]
         raise ValueError("BLOCKED=V94_END_COINCIDENCE_SCOPE")
     if sum(v95_write_footprint.values()) != sum(v94_end_coincidence.values()):
         raise ValueError("BLOCKED=V95_FOOTPRINT_SCOPE")
+    if sum(v99_minutes_coverage.values()) != sum(v93_scalar_mismatch.values()):
+        raise ValueError("BLOCKED=V99_MINUTES_SCOPE")
+    if sum(v99_priority.values()) != sum(v93_scalar_mismatch.values()):
+        raise ValueError("BLOCKED=V99_PRIORITY_SCOPE")
+    if sum(v99_priority_minutes_cross.values()) != sum(v93_scalar_mismatch.values()):
+        raise ValueError("BLOCKED=V99_PRIORITY_MINUTES_SCOPE")
+    for priority, n in v99_priority.items():
+        if sum(v for k, v in v99_priority_minutes_cross.items()
+               if k.startswith(priority + "__")) != n:
+            raise ValueError("BLOCKED=V99_PRIORITY_MARGINAL")
+    for coverage, n in v99_minutes_coverage.items():
+        if sum(v for k, v in v99_priority_minutes_cross.items()
+               if k.endswith("__" + coverage)) != n:
+            raise ValueError("BLOCKED=V99_MINUTES_MARGINAL")
     if sum(v98_review_pointers.values()) != sum(v93_scalar_mismatch.values()):
         raise ValueError("BLOCKED=V98_REVIEW_SCOPE")
     if sum(v98_group_review_pointers.values()) != sum(v93_scalar_mismatch.values()):
@@ -1553,6 +1628,12 @@ def audit_fields(source: dict[int, dict], rows: list[dict], segments: list[dict]
         "v97_historic_import_expression_by_mismatch_disjoint": dict(sorted(v97_expression_cohorts.items())),
         "v97_bbkt_source_end_relation_disjoint": dict(sorted(v97_bbkt_source_end.items())),
         "v98_document_pointer_presence_disjoint": dict(sorted(v98_review_pointers.items())),
+        "v99_minutes_source_end_alignment_disjoint": dict(sorted(v99_minutes_coverage.items())),
+        "v99_review_priority_disjoint": dict(sorted(v99_priority.items())),
+        "v99_priority_minutes_cross_disjoint": dict(sorted(v99_priority_minutes_cross.items())),
+        "v99_minutes_dates_prove_visit_dates": False,
+        "v99_priority_is_business_approval": False,
+        "v99_original_documents_verified": False,
         "v98_mismatch_document_pointer_cross_disjoint": dict(sorted(v98_group_review_pointers.items())),
         "v98_primary_document_authenticity_verified": False,
         "v98_human_adjudications_verified": False,

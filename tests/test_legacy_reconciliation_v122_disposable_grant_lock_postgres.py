@@ -130,6 +130,8 @@ def test_v122_pg_grant_lock_blocks_concurrent_revocation_and_refreshes(pg):
             )
             assert output["schema"]==SCHEMA
             assert output["explicit_review_grant_observed"] is True
+            assert output["permission_rows_locked_in_caller_transaction"] is True
+            assert output["explicit_grant_rows_observed"] == 1
             assert output["explicit_supervisor_grant_observed"] is False
             assert output["allow_write"] is False
             assert output["trusted_request_dependency_verified"] is False
@@ -165,6 +167,8 @@ def test_v122_pg_grant_lock_blocks_concurrent_revocation_and_refreshes(pg):
                 reader,candidate=_identity(),command=_command()
             )
             assert again["explicit_review_grant_observed"] is False
+            assert again["permission_rows_locked_in_caller_transaction"] is False
+            assert again["explicit_grant_rows_observed"] == 0
             assert again["allow_write"] is False
 
 
@@ -285,6 +289,8 @@ def test_v123_membership_revocation_waits_for_locked_read_then_denies_grant(pg):
                     assessing, candidate=_identity(), command=_command()
                 )
                 assert output["current_rbac_membership_present"] is False
+                assert output["role_membership_rows_locked_in_caller_transaction"] is False
+                assert output["permission_rows_locked_in_caller_transaction"] is False
                 assert output["explicit_review_grant_observed"] is False
                 assert output["allow_write"] is False
     finally:

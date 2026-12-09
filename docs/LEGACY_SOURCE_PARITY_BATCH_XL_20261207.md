@@ -1756,3 +1756,12 @@ V71 adds `visit_assessment_provenance_matrix`, a bounded aggregate-only cross-ta
 Purpose: test whether the end-date and wrong-owner signals cluster in the same legacy Case cohort before examining the historically executed migration/import version. Such an association is *not* causal proof or authorization to populate `case_assessment.assessment_result`, rewrite dates, or insert `inspection_period_segment` rows. All human-review and signed-document checks remain pending. Neither `db.ktra.Q. định` nor an `inspection_plan` cross-owner coincidence constitutes issued-decision evidence.
 
 V71 only modifies the audit, synthetic regression tests and documentation. Candidate and replay metrics must be pinned and verified; no database writes or active release changes are permitted.
+
+
+### V71 extension — decision and final-evaluation evidence, same replay
+
+The V71 read-only audit also partitions two previously unresolved cohorts, without writing data or equating owners:
+- All `decision_reference.SOURCE_PRESENT_TARGET_EMPTY` rows are counted according to the independent `inspection_plan` reference collection: `NO_NONEMPTY_PLAN_REFERENCE`, `OTHER_PLAN_REFERENCES_ONLY`, or `REFERENCE_MATCH_ONLY`. The latter is **not** proof a decision was issued or that a historical reference can be split into a legal decision; only the exact string's presence is diagnosed. Cardinality must equal the source-present/target-empty count (V70 baseline 1,220).
+- All source `Đ. giá` coincidences in alternate `inspection_outcome.final_evaluation` are classified by the *primary outcome owner* comparison, preserving the distinction between narrative outcome, final evaluation and signed conclusion. The independent total must equal the alternate-owner coincidence count (V70 baseline 370). No alternative owner is used as an automatic Match.
+
+Together with the 1,496-case visit/assessment cross-tab, these aggregate partitions allow one V71 replay to investigate 772 date-end projections, 764 wrong-owner assessment candidates, 1,220 decision-reference gaps and 370 final-evaluation coincidences without additional VM passes for each anomaly. No Case-level data is exported.

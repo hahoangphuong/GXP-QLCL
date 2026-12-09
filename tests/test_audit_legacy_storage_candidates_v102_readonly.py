@@ -338,3 +338,40 @@ def test_v102_balanced_malformed_password_fails_without_leaking(tmp_path):
         assert parsed["SMB_PASSWORD"] == r"invalid\q"
     except ValueError as exc:
         assert str(exc) == "BLOCKED=V102_RUNTIME_ENV_QUOTING_OR_SHAPE"
+
+
+@pytest.mark.parametrize("relative_suffix", [
+    r"\\inspection",
+    r"\\inspection\legacy",
+    "/inspection/legacy",
+    r"\\inspection/mixed",
+])
+def test_v102_root_preflight_matches_smb_adapter_subfolder_contract(tmp_path, relative_suffix):
+    # Current SmbStorageService validates the UNC prefix and host/share,
+    # but permits forward slashes inside a subfolder. This is not a
+    # transport conversion and must not mutate the configured path.
+    root = "\\\\nas\\share" + relative_suffix
+    p = tmp_path / "runtime.env"
+    p.write_text(
+        "STORAGE_CLASS=synology_smb\n"
+        + f"STORAGE_INSPECTION_ROOT={root!r}\n",
+        encoding="utf-8",
+    )
+    assert _runtime_storage_env(str(p))["STORAGE_INSPECTION_ROOT"] == root
+
+
+@pytest.mark.parametrize("bad_root", [
+    "/srv/inspection",
+    "\\\\nas",
+    "\\\\",
+    "relative/path",
+])
+def test_v102_root_missing_smb_server_or_share_fails_closed(tmp_path, bad_root):
+    p = tmp_path / "runtime.env"
+    p.write_text(
+        "STORAGE_CLASS=synology_smb\n"
+        + f"STORAGE_INSPECTION_ROOT={bad_root!r}\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(ValueError, match="BLOCKED=V102_INSPECTION_ROOT_NOT_UNC"):
+        _runtime_storage_env(str(p))

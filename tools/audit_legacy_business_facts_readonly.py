@@ -282,6 +282,71 @@ def classify_v92_visit_recovery_barrier(source: str | None, owner: dict, segment
     return "SINGLE_SCALAR_DIFFERENT_PROTECT"
 
 
+def classify_v93_scalar_mismatch(source: str | None, owner: dict, segments: list[dict]) -> str | None:
+    """Disjoint causes for V92 SINGLE_SCALAR_DIFFERENT_PROTECT, not edit proof.
+
+    Compare both source boundaries independently. A day/month swap is only a
+    syntax-shaped coincidence; do not reinterpret or mutate historical dates.
+    """
+    if classify_v92_visit_recovery_barrier(source, owner, segments) != "SINGLE_SCALAR_DIFFERENT_PROTECT":
+        return None
+    parsed = parse_legacy_inspection_periods(source)
+    if parsed.state != InspectionPeriodSourceState.KNOWN or len(parsed.segments) != 1 or segments:
+        raise ValueError("BLOCKED=V93_SOURCE_SHAPE")
+    expected = parsed.segments[0]
+    start_raw, end_raw = owner.get("inspected_on"), owner.get("inspected_to_on")
+    has_start, has_end = _present(start_raw), _present(end_raw)
+    start_stamp = _date_stamp(start_raw) if has_start else None
+    end_stamp = _date_stamp(end_raw) if has_end else None
+    if (has_start and start_stamp is None) or (has_end and end_stamp is None):
+        return "INVALID_TARGET_SCALAR_REVIEW"
+    start = date.fromisoformat(start_stamp) if start_stamp else None
+    end = date.fromisoformat(end_stamp) if end_stamp else None
+    if start is None and end is None:
+        raise ValueError("BLOCKED=V93_NO_SCALAR_FOR_MISMATCH")
+    if start is not None and end is not None and start > end:
+        return "TARGET_SCALAR_REVERSED_PROTECT"
+    if (start == expected.ended_on and start != expected.started_on
+            and (end is None or end == expected.ended_on)):
+        return "START_EQUALS_SOURCE_END_REVIEW"
+    if (end == expected.started_on and end != expected.ended_on
+            and (start is None or start == expected.started_on)):
+        return "END_EQUALS_SOURCE_START_REVIEW"
+    def swapped(observed: date | None, expected_date: date) -> bool:
+        return bool(
+            observed is not None
+            and expected_date.day <= 12
+            and expected_date.month <= 12
+            and expected_date.day != expected_date.month
+            and observed.year == expected_date.year
+            and observed.month == expected_date.day
+            and observed.day == expected_date.month
+        )
+    if (swapped(start, expected.started_on) and (end is None or end == expected.ended_on)
+            or swapped(end, expected.ended_on) and (start is None or start == expected.started_on)):
+        return "DAY_MONTH_TRANSPOSE_REVIEW"
+    if start is not None and end is not None:
+        if start == expected.started_on and end != expected.ended_on:
+            return "END_ONLY_DIFFERENT_PROTECT"
+        if end == expected.ended_on and start != expected.started_on:
+            return "START_ONLY_DIFFERENT_PROTECT"
+        return "BOTH_BOUNDARIES_DIFFERENT_PROTECT"
+    observed, source_bound = (
+        (start, expected.started_on) if start is not None
+        else (end, expected.ended_on)
+    )
+    distance = abs((observed - source_bound).days)
+    if distance <= 7:
+        band = "1_TO_7"
+    elif distance <= 31:
+        band = "8_TO_31"
+    elif distance <= 366:
+        band = "32_TO_366"
+    else:
+        band = "OVER_366"
+    return ("START" if start is not None else "END") + "_ONLY_OFFSET_" + band + "_DAYS_PROTECT"
+
+
 def source_cases(snapshot: dict) -> dict[int, dict]:
     """Reuse V63 FK proof to scope the 1,496 Case cohort."""
     sheets = snapshot.get("sheets", snapshot)
@@ -368,6 +433,8 @@ def audit_fields(source: dict[int, dict], rows: list[dict], segments: list[dict]
     recovery_barrier_matrix = Counter()  # disjoint human-review queue, NEVER write eligibility
     v92_visit_barriers = Counter()  # disjoint visit restoration review gates
     v92_text_visit_joint = Counter()  # cross with V89 owner recovery queue
+    v93_scalar_mismatch = Counter()  # disjoint exact V92 mismatch partition
+    v93_mismatch_owner_cross = Counter()  # relate V93 causes to text owner gates
     decision_reference_plan_scope = Counter()
     decision_plan_reference_profile = Counter()
     decision_recorded_source_profile = Counter()
@@ -776,6 +843,17 @@ def audit_fields(source: dict[int, dict], rows: list[dict], segments: list[dict]
         )
         v92_visit_barriers[visit_review] += 1
         v92_text_visit_joint[assessment_gate + "__" + grade_gate + "__" + visit_review] += 1
+        mismatch = classify_v93_scalar_mismatch(
+            row.get("inspected_at"), canonical,
+            child_map[canonical["outcome_id"]] if canonical.get("outcome_id") is not None else [],
+        )
+        if visit_review == "SINGLE_SCALAR_DIFFERENT_PROTECT":
+            if mismatch is None:
+                raise ValueError("BLOCKED=V93_MISSING_MISMATCH_CLASS")
+            v93_scalar_mismatch[mismatch] += 1
+            v93_mismatch_owner_cross[assessment_gate + "__" + grade_gate + "__" + mismatch] += 1
+        elif mismatch is not None:
+            raise ValueError("BLOCKED=V93_OUT_OF_SCOPE_MISMATCH")
         # No claim of issued status from the presence of a plan reference.
         if (canonical.get("outcome_id") is not None
                 and _present(row.get("decision_reference"))
@@ -992,6 +1070,23 @@ def audit_fields(source: dict[int, dict], rows: list[dict], segments: list[dict]
         raise ValueError("BLOCKED=V92_VISIT_QUEUE_SCOPE")
     if sum(v92_text_visit_joint.values()) != len(source):
         raise ValueError("BLOCKED=V92_CROSS_QUEUE_SCOPE")
+    if sum(v93_scalar_mismatch.values()) != v92_visit_barriers.get(
+        "SINGLE_SCALAR_DIFFERENT_PROTECT", 0
+    ):
+        raise ValueError("BLOCKED=V93_MISMATCH_SCOPE")
+    if sum(v93_mismatch_owner_cross.values()) != sum(v93_scalar_mismatch.values()):
+        raise ValueError("BLOCKED=V93_MISMATCH_CROSS_SCOPE")
+    for cause, count in v93_scalar_mismatch.items():
+        if sum(value for key, value in v93_mismatch_owner_cross.items()
+               if key.endswith("__" + cause)) != count:
+            raise ValueError("BLOCKED=V93_CAUSE_MARGINAL")
+    for owner_group, total in recovery_barrier_matrix.items():
+        expected = v92_text_visit_joint.get(
+            owner_group + "__SINGLE_SCALAR_DIFFERENT_PROTECT", 0
+        )
+        if sum(value for key, value in v93_mismatch_owner_cross.items()
+               if key.startswith(owner_group + "__")) != expected:
+            raise ValueError("BLOCKED=V93_OWNER_MARGINAL")
     for review_cohort, total in recovery_barrier_matrix.items():
         if sum(n for k, n in v92_text_visit_joint.items()
                if k.startswith(review_cohort + "__")) != total:
@@ -1179,6 +1274,10 @@ def audit_fields(source: dict[int, dict], rows: list[dict], segments: list[dict]
         "historical_recovery_review_barriers_disjoint": dict(sorted(recovery_barrier_matrix.items())),
         "v92_visit_recovery_barriers_disjoint": dict(sorted(v92_visit_barriers.items())),
         "v92_text_visit_review_cross_disjoint": dict(sorted(v92_text_visit_joint.items())),
+        "v93_scalar_mismatch_disjoint": dict(sorted(v93_scalar_mismatch.items())),
+        "v93_mismatch_owner_cross_disjoint": dict(sorted(v93_mismatch_owner_cross.items())),
+        "v93_mismatch_is_importer_proof": False,
+        "v93_scalar_repair_authorized": False,
         "v92_source_version_equivalence_proven": False,
         "v92_review_queue_is_write_authorization": False,
         "historical_auto_recovery_eligible": 0,

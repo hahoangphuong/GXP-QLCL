@@ -278,7 +278,7 @@ def source_cases(snapshot: dict) -> dict[int, dict]:
     return result
 
 
-def audit_fields(source: dict[int, dict], rows: list[dict], segments: list[dict], minutes_children: list[dict] | None = None, audit_footprints: dict[str, int] | None = None, case_audit_footprints: dict[str, int] | None = None, workbook_marker_count: int | None = None) -> dict:
+def audit_fields(source: dict[int, dict], rows: list[dict], segments: list[dict], minutes_children: list[dict] | None = None, audit_footprints: dict[str, int] | None = None, case_audit_footprints: dict[str, int] | None = None, workbook_marker_count: int | None = None, case_event_metadata: dict[str, dict[str, int]] | None = None) -> dict:
     """Cross-owner audit with explicit cardinality guards and aggregate output."""
     if audit_footprints is not None and any(
         type(value) is not int or value < 0 for value in audit_footprints.values()
@@ -292,6 +292,15 @@ def audit_fields(source: dict[int, dict], rows: list[dict], segments: list[dict]
         type(workbook_marker_count) is not int or workbook_marker_count < 0
     ):
         raise ValueError("BLOCKED=V90_WORKBOOK_MARKER_SHAPE")
+    if case_event_metadata is not None:
+        for info in case_event_metadata.values():
+            if (not isinstance(info, dict) or set(info) != {
+                "events", "case_typed", "change_fields", "old_new_both",
+            } or any(type(v) is not int or v < 0 for v in info.values())
+                    or any(info[key] > info["events"] for key in (
+                        "case_typed", "change_fields", "old_new_both",
+                    ))):
+                raise ValueError("BLOCKED=V91_CASE_EVENT_METADATA_SHAPE")
     by_case: dict[int, list[dict]] = defaultdict(list)
     outcomes = set()
     for record in rows:
@@ -325,6 +334,8 @@ def audit_fields(source: dict[int, dict], rows: list[dict], segments: list[dict]
     owner_evidence_by_visit_storage = Counter()  # disjoint cross-owner / visit source matrix
     owner_audit_footprint_matrix = Counter()  # event existence, NOT edit provenance
     audit_scope_reconciliation = Counter()  # case-scope vs owner-scope footprints
+    case_event_metadata_matrix = Counter()  # event structural hints, never field proof
+    case_event_metadata_counts = Counter()  # event counts across unique Case owners
     recovery_barrier_matrix = Counter()  # disjoint human-review queue, NEVER write eligibility
     decision_reference_plan_scope = Counter()
     decision_plan_reference_profile = Counter()
@@ -371,6 +382,7 @@ def audit_fields(source: dict[int, dict], rows: list[dict], segments: list[dict]
             owner_evidence_by_visit_storage["CASE_OWNER_NOT_UNIQUE"] += 1
             owner_audit_footprint_matrix["CASE_OWNER_NOT_UNIQUE"] += 1
             audit_scope_reconciliation["CASE_OWNER_NOT_UNIQUE"] += 1
+            case_event_metadata_matrix["CASE_OWNER_NOT_UNIQUE"] += 1
             recovery_barrier_matrix["BLOCKED_CASE_OWNER_NOT_UNIQUE"] += 1
             decision_all_case_source_record_profile["CASE_OWNER_NOT_UNIQUE"] += 1
             for field in counts:
@@ -667,6 +679,36 @@ def audit_fields(source: dict[int, dict], rows: list[dict], segments: list[dict]
             else "CHILD_NOT_QUERIED"
         )
         audit_scope_reconciliation[overlap_class + "__" + case_event + "__" + child_event] += 1
+        if case_event_metadata is None:
+            metadata_kind = "METADATA_NOT_QUERIED"
+        elif canonical.get("case_id") is None:
+            metadata_kind = "CASE_ID_MISSING"
+        else:
+            detail = case_event_metadata.get(str(canonical["case_id"]), {
+                "events": 0, "case_typed": 0, "change_fields": 0,
+                "old_new_both": 0,
+            })
+            expected_events = (
+                case_audit_footprints.get(str(canonical["case_id"]), 0)
+                if case_audit_footprints is not None else None
+            )
+            if expected_events is not None and detail["events"] != expected_events:
+                raise ValueError("BLOCKED=V91_CASE_EVENT_CARDINALITY")
+            case_event_metadata_counts["TOTAL"] += detail["events"]
+            case_event_metadata_counts["CASE_TYPED"] += detail["case_typed"]
+            case_event_metadata_counts["CHANGED_FIELDS_NONEMPTY"] += detail["change_fields"]
+            case_event_metadata_counts["OLD_NEW_BOTH_NONEMPTY"] += detail["old_new_both"]
+            if detail["events"] == 0:
+                metadata_kind = "NO_CASE_EVENT_OBSERVED"
+            elif detail["case_typed"] != detail["events"]:
+                metadata_kind = "NON_CASE_ENTITY_TYPE_REVIEW"
+            elif detail["change_fields"] == 0 and detail["old_new_both"] == 0:
+                metadata_kind = "CASE_TYPED_NO_FIELD_METADATA"
+            else:
+                metadata_kind = "CASE_TYPED_METADATA_PRESENT_REVIEW"
+        # The event's changed-fields metadata may be incomplete, synthetic or
+        # unrelated to the target field. No historical repair authorization.
+        case_event_metadata_matrix[overlap_class + "__" + metadata_kind] += 1
         # V89: disjoint REVIEW queues, not a historical UPDATE candidate.
         # A populated correct owner is protected even when final_evaluation
         # contains identical source text. No event absence establishes edit
@@ -888,6 +930,8 @@ def audit_fields(source: dict[int, dict], rows: list[dict], segments: list[dict]
         raise ValueError("BLOCKED=V88_FOOTPRINT_SCOPE")
     if sum(audit_scope_reconciliation.values()) != len(source):
         raise ValueError("BLOCKED=V90_AUDIT_SCOPE")
+    if sum(case_event_metadata_matrix.values()) != len(source):
+        raise ValueError("BLOCKED=V91_METADATA_SCOPE")
     if sum(recovery_barrier_matrix.values()) != len(source):
         raise ValueError("BLOCKED=V89_REVIEW_QUEUE_SCOPE")
     for cohort, total in cross_owner_joint_evidence.items():
@@ -903,6 +947,9 @@ def audit_fields(source: dict[int, dict], rows: list[dict], segments: list[dict]
         if sum(n for name, n in audit_scope_reconciliation.items()
                if name == cohort or name.startswith(cohort + "__")) != total:
             raise ValueError("BLOCKED=V90_AUDIT_SCOPE_MARGINAL")
+        if sum(n for name, n in case_event_metadata_matrix.items()
+               if name == cohort or name.startswith(cohort + "__")) != total:
+            raise ValueError("BLOCKED=V91_METADATA_MARGINAL")
     if sum(n for k, n in recovery_barrier_matrix.items()
            if k.startswith("ASSESSMENT_EMPTY_REVIEW_PROVENANCE__")) != sum(
                misplaced_assessment_overlap.values()
@@ -1048,6 +1095,9 @@ def audit_fields(source: dict[int, dict], rows: list[dict], segments: list[dict]
         "owner_evidence_by_visit_storage_disjoint": dict(sorted(owner_evidence_by_visit_storage.items())),
         "owner_audit_footprint_disjoint": dict(sorted(owner_audit_footprint_matrix.items())),
         "audit_scope_reconciliation_disjoint": dict(sorted(audit_scope_reconciliation.items())),
+        "case_event_metadata_disjoint": dict(sorted(case_event_metadata_matrix.items())),
+        "case_event_metadata_aggregate": dict(sorted(case_event_metadata_counts.items())),
+        "case_event_metadata_proves_field_history": False,
         "workbook_import_marker_events": workbook_marker_count,
         "workbook_marker_proves_field_level_provenance": False,
         "historical_recovery_review_barriers_disjoint": dict(sorted(recovery_barrier_matrix.items())),
@@ -1244,6 +1294,31 @@ def main() -> int:
             if len(audit_footprint_rows) >= 20001:
                 raise ValueError("BLOCKED=V88_FOOTPRINT_LIMIT")
             footprints = {str(x["entity_id"]): x["event_count"] for x in audit_footprint_rows}
+            # V91: inspect only boolean structural metadata of Case-scoped
+            # audit events. Never export action, actor, payload or field values.
+            case_metadata_rows = [dict(x) for x in conn.execute(text("""
+                SELECT e.entity_id,
+                       count(*)::integer AS events,
+                       count(*) FILTER (WHERE lower(e.entity_type) = 'case')::integer
+                           AS case_typed,
+                       count(*) FILTER (
+                           WHERE nullif(btrim(e.changed_fields_json), '') IS NOT NULL
+                       )::integer AS change_fields,
+                       count(*) FILTER (
+                           WHERE nullif(btrim(e.old_values_json), '') IS NOT NULL
+                             AND nullif(btrim(e.new_values_json), '') IS NOT NULL
+                       )::integer AS old_new_both
+                FROM audit_event e
+                JOIN "case" c ON c.id::text=e.entity_id
+                WHERE c.legacy_inspection_id IS NOT NULL
+                GROUP BY e.entity_id
+                LIMIT 20001
+            """)).mappings()]
+            if len(case_metadata_rows) >= 20001:
+                raise ValueError("BLOCKED=V91_METADATA_LIMIT")
+            metadata = {str(x["entity_id"]): {
+                k: x[k] for k in ("events", "case_typed", "change_fields", "old_new_both")
+            } for x in case_metadata_rows}
             marker_count = conn.execute(text("""
                 SELECT count(*)::integer
                 FROM audit_event e
@@ -1254,6 +1329,7 @@ def main() -> int:
             result = audit_fields(
                 source, rows, segments, minutes_children, footprints,
                 case_audit_footprints=footprints, workbook_marker_count=marker_count,
+                case_event_metadata=metadata,
             )
             conn.rollback()
     finally:

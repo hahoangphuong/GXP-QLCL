@@ -417,3 +417,139 @@ def test_v114_readonly_operational_role_cannot_mutate_or_bypass_ledger(pg):
                 )
                 conn.exec_driver_sql('DROP ROLE "' + role + '"')
         admin.dispose()
+
+
+def test_v117_separate_no_login_owner_reader_writer_and_migrator(pg):
+    """Schema test: separate NOLOGIN roles, no runtime DDL or direct DML grants.
+
+    Uses isolated GitHub Actions service database. SET LOCAL ROLE checks
+    effective PostgreSQL privileges but is NOT real password/login verification.
+    """
+    engine, schema, ids = pg
+    url = _guard()
+    admin = sa.create_engine(url, isolation_level="AUTOCOMMIT", future=True)
+    labels = ("owner", "reader", "writer", "migrator")
+    roles = {
+        kind: "v117_" + kind + "_" + uuid4().hex[:12]
+        for kind in labels
+    }
+    created = []
+    tables = _revision().TABLES
+    functions = (
+        "legacy_reconciliation_reject_mutation",
+        "legacy_reconciliation_check_chain",
+    )
+    try:
+        with admin.connect() as conn:
+            assert conn.scalar(sa.text("SELECT current_database()")) == DATABASE_NAME
+            for kind in labels:
+                role = roles[kind]
+                conn.exec_driver_sql(
+                    'CREATE ROLE "' + role + '" NOLOGIN NOSUPERUSER '
+                    'NOCREATEDB NOCREATEROLE NOINHERIT NOREPLICATION'
+                )
+                created.append(role)
+                flags = conn.execute(sa.text("""
+                    SELECT rolcanlogin, rolsuper, rolcreatedb, rolcreaterole,
+                           rolreplication, rolbypassrls
+                    FROM pg_roles WHERE rolname = :name
+                """), {"name": role}).one()
+                assert all(value is False for value in flags)
+                assert conn.scalar(sa.text(
+                    "SELECT pg_has_role(:name,'postgres','MEMBER')"
+                ), {"name": role}) is False
+            # All objects created by the migration actor must be *transferred*
+            # to a separate NOLOGIN owner before runtime use.
+            for table in tables:
+                conn.exec_driver_sql(
+                    'ALTER TABLE "' + schema + '"."' + table +
+                    '" OWNER TO "' + roles["owner"] + '"'
+                )
+            for function in functions:
+                conn.exec_driver_sql(
+                    'ALTER FUNCTION "' + schema + '"."' + function +
+                    '"() OWNER TO "' + roles["owner"] + '"'
+                )
+            for kind in ("reader", "writer"):
+                conn.exec_driver_sql(
+                    'GRANT USAGE ON SCHEMA "' + schema +
+                    '" TO "' + roles[kind] + '"'
+                )
+            for table in tables:
+                conn.exec_driver_sql(
+                    'GRANT SELECT ON TABLE "' + schema + '"."' + table +
+                    '" TO "' + roles["reader"] + '"'
+                )
+        with engine.connect() as conn:
+            owned = conn.execute(sa.text("""
+                SELECT c.relname, pg_get_userbyid(c.relowner)
+                FROM pg_class c
+                JOIN pg_namespace n ON n.oid=c.relnamespace
+                WHERE n.nspname=:schema AND c.relname=ANY(:tables)
+            """), {"schema": schema, "tables": list(tables)}).all()
+            assert len(owned) == 3
+            assert all(role == roles["owner"] for _, role in owned)
+            function_owners = conn.execute(sa.text("""
+                SELECT p.proname, pg_get_userbyid(p.proowner)
+                FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace
+                WHERE n.nspname=:schema AND p.proname=ANY(:names)
+            """), {"schema": schema, "names": list(functions)}).all()
+            assert len(function_owners) == 2
+            assert all(role == roles["owner"] for _, role in function_owners)
+
+        for kind in ("reader", "writer", "migrator"):
+            role = roles[kind]
+            with engine.connect() as conn:
+                tx = conn.begin()
+                try:
+                    conn.exec_driver_sql('SET LOCAL ROLE "' + role + '"')
+                    assert conn.scalar(sa.text("SELECT current_user")) == role
+                    assert conn.scalar(sa.text(
+                        "SELECT has_schema_privilege(current_user,:name,'CREATE')"
+                    ), {"name": schema}) is False
+                    for table in tables:
+                        qualified = schema + "." + table
+                        assert conn.scalar(sa.text(
+                            "SELECT has_table_privilege(current_user,:name,'SELECT')"
+                        ), {"name": qualified}) is (kind == "reader")
+                        for privilege in ("INSERT","UPDATE","DELETE",
+                                          "TRUNCATE","TRIGGER","REFERENCES"):
+                            assert conn.scalar(sa.text(
+                                "SELECT has_table_privilege(current_user,:name,:priv)"
+                            ), {"name": qualified,"priv": privilege}) is False
+                    with pytest.raises(DBAPIError) as exc:
+                        conn.execute(sa.text(
+                            "ALTER TABLE legacy_reconciliation_review DISABLE TRIGGER ALL"
+                        ))
+                    assert getattr(exc.value.orig, "sqlstate", None) == "42501"
+                finally:
+                    tx.rollback()
+    finally:
+        with admin.connect() as conn:
+            # Reverse only changes to this disposable CI schema/roles.
+            # The owner role must not hold objects when DROP ROLE is attempted.
+            if "owner" in created:
+                for table in tables:
+                    conn.exec_driver_sql(
+                        'ALTER TABLE "' + schema + '"."' + table +
+                        '" OWNER TO postgres'
+                    )
+                for function in functions:
+                    conn.exec_driver_sql(
+                        'ALTER FUNCTION "' + schema + '"."' + function +
+                        '"() OWNER TO postgres'
+                    )
+            for kind in ("reader", "writer"):
+                if roles[kind] in created:
+                    for table in tables:
+                        conn.exec_driver_sql(
+                            'REVOKE ALL PRIVILEGES ON TABLE "' + schema +
+                            '"."' + table + '" FROM "' + roles[kind] + '"'
+                        )
+                    conn.exec_driver_sql(
+                        'REVOKE ALL PRIVILEGES ON SCHEMA "' + schema +
+                        '" FROM "' + roles[kind] + '"'
+                    )
+            for role in reversed(created):
+                conn.exec_driver_sql('DROP ROLE "' + role + '"')
+        admin.dispose()

@@ -300,3 +300,63 @@ def test_v123_membership_revocation_waits_for_locked_read_then_denies_grant(pg):
                 VALUES (:id,:user,:role)
                 ON CONFLICT (id) DO NOTHING
             """), {"id": membership, "user": ids["user"], "role": ids["role"]})
+
+
+
+def test_v123_permission_code_rebinding_cannot_cross_locked_grant(pg):
+    """A permission-name edit is serialized and fresh assessment sees denial."""
+    engine, ids, _schema = pg
+    from backend.app.services.legacy_reconciliation_review_lock_v122_offline import (
+        REVIEW_PERMISSION,
+    )
+    altered = "legacy_reconciliation.evidence_review_v123_revoked"
+    with engine.begin() as conn:
+        conn.execute(sa.text("""
+            UPDATE rbac_role_permission SET rbac_permission_id=:permission
+            WHERE id=:grant
+        """), {"permission": ids["permission"], "grant": ids["grant"]})
+    try:
+        with Session(engine) as assessing:
+            with assessing.begin():
+                assessment = inspect_locked_review_candidate(
+                    assessing, candidate=_identity(), command=_command()
+                )
+                assert assessment["explicit_review_grant_observed"] is True
+                assert assessment["explicit_grant_rows_observed"] == 1
+                assert assessment["allow_write"] is False
+                with engine.connect() as competitor:
+                    tx = competitor.begin()
+                    try:
+                        competitor.exec_driver_sql("SET LOCAL lock_timeout = '250ms'")
+                        with pytest.raises(sa.exc.DBAPIError) as exc:
+                            competitor.execute(sa.text("""
+                                UPDATE rbac_permission SET permission_code=:new_code
+                                WHERE id=:id
+                            """), {"new_code": altered, "id": ids["permission"]})
+                        assert getattr(exc.value.orig, "sqlstate", None) == "55P03"
+                    finally:
+                        tx.rollback()
+        with engine.begin() as conn:
+            affected = conn.execute(sa.text("""
+                UPDATE rbac_permission SET permission_code=:new_code
+                WHERE id=:id
+            """), {"new_code": altered, "id": ids["permission"]})
+            assert affected.rowcount == 1
+        with Session(engine) as reader:
+            with reader.begin():
+                assessment = inspect_locked_review_candidate(
+                    reader, candidate=_identity(), command=_command()
+                )
+                assert assessment["explicit_review_grant_observed"] is False
+                assert assessment["permission_rows_locked_in_caller_transaction"] is False
+                assert assessment["allow_write"] is False
+    finally:
+        with engine.begin() as conn:
+            conn.execute(sa.text("""
+                UPDATE rbac_permission SET permission_code=:original
+                WHERE id=:id
+            """), {"original": REVIEW_PERMISSION, "id": ids["permission"]})
+            conn.execute(sa.text("""
+                UPDATE rbac_role_permission SET rbac_permission_id=:unrelated
+                WHERE id=:grant
+            """), {"unrelated": ids["other_permission"], "grant": ids["grant"]})

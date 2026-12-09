@@ -8,7 +8,8 @@ from pathlib import Path
 import pytest
 
 from tools.audit_legacy_business_facts_readonly import (
-    classify_date, classify_text, classify_visits, classify_legacy_scalar_evidence, audit_fields,
+    classify_date, classify_text, classify_visits, classify_legacy_scalar_evidence,
+    classify_scalar_start_discrepancy, classify_legacy_source_granularity, audit_fields,
     source_cases, FACT_OWNERS,
 )
 
@@ -369,3 +370,46 @@ def test_v68_multivisit_cohort_still_requires_human_validation():
         "MULTI_SOURCE_SCALAR_AMBIGUOUS_REVIEW": 1
     }
     assert report["field_classes"]["inspection_visits"] == {"VISIT_LEGACY_SCALAR_ONLY_REVIEW": 1}
+
+
+@pytest.mark.parametrize("source,scalar,expected", [
+    ("15-17/10/2025", date(2025, 10, 17), "EQUALS_SOURCE_END"),
+    ("15-17/10/2025", date(2025, 10, 16), "AFTER_1_TO_7_DAYS"),
+    ("15-17/10/2025", date(2025, 10, 14), "BEFORE_1_TO_7_DAYS"),
+    ("15-17/10/2025", date(2025, 9, 30), "BEFORE_8_TO_31_DAYS"),
+    ("15-17/10/2025", date(2025, 11, 20), "AFTER_32_TO_366_DAYS"),
+    ("15-17/10/2025", date(2024, 8, 1), "BEFORE_OVER_366_DAYS"),
+    ("03/10/2025", date(2025, 3, 10), "DAY_MONTH_SWAPPED"),
+])
+def test_v69_start_discrepancy_bands(source, scalar, expected):
+    owner = canonical_row()
+    owner.update(inspected_on=scalar, inspected_to_on=None)
+    assert classify_scalar_start_discrepancy(source, owner, []) == expected
+
+
+def test_v69_no_diagnostic_for_matching_or_multivisit():
+    owner = canonical_row()
+    owner.update(inspected_on=date(2025,10,15), inspected_to_on=None)
+    assert classify_scalar_start_discrepancy(source_row()["inspected_at"], owner, []) is None
+    assert classify_scalar_start_discrepancy("15-17/10/2025; 21/11/2025", owner, []) is None
+    assert classify_scalar_start_discrepancy("15-17/10/2025", owner, segments_single()) is None
+    assert classify_legacy_source_granularity("15-17/10/2025") == "SINGLE_RANGE"
+    assert classify_legacy_source_granularity("15/10/2025") == "SINGLE_DAY"
+    assert classify_legacy_source_granularity("15/10/2025; 21/11/2025") == "MULTI_PERIOD"
+
+
+def test_v69_mismatch_bands_sum_matches_different_only():
+    source = source_row()
+    owner = canonical_row()
+    owner.update(inspection_period_state=None, inspected_on=date(2025,10,17), inspected_to_on=None)
+    report = audit_fields({1: source}, [owner], [])
+    assert report["visit_scalar_source_comparison_counts"] == {
+        "SINGLE_START_ONLY_DIFFERENT_REVIEW": 1
+    }
+    assert report["visit_start_discrepancy_bands"] == {
+        "SINGLE_RANGE_EQUALS_SOURCE_END": 1
+    }
+    assert report["database_writes"] == 0
+    owner["inspected_on"] = date(2025,10,15)
+    matching = audit_fields({1: source}, [owner], [])
+    assert matching["visit_start_discrepancy_bands"] == {}

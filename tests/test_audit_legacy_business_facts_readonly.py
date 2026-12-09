@@ -816,3 +816,63 @@ def test_v75_plan_projection_not_proven_from_reference_alone():
         "INCOMPLETE_OR_DIFFERENT_PROJECTION_REVIEW": 1
     }
     assert result["database_writes"] == 0
+
+
+@pytest.mark.parametrize("mutations,expected_dimensions", [
+    ({}, {}),
+    ({"plan_decision_legacy_raw": "OTHER"},
+     {"REFERENCE_OK__RAW_DIFFERENT__DATE_OK": 1}),
+    ({"plan_decision_date": date(2025, 10, 2)},
+     {"REFERENCE_OK__RAW_OK__DATE_DIFFERENT": 1}),
+    ({"plan_decision_references": ["WRONG"]},
+     {"REFERENCE_DIFFERENT__RAW_OK__DATE_OK": 1}),
+])
+def test_v76_projection_exception_dimensions_do_not_mask_good_owners(
+    mutations, expected_dimensions
+):
+    canonical = canonical_row()
+    canonical.update(
+        decision_reference=None,
+        plan_decision_references=["REC-1"],
+        recorded_decision_count=1,
+        recorded_decision_references=["REC-1"],
+        recorded_decision_document_binding_count=0,
+        single_recorded_decision_date=date(2025, 10, 1),
+        plan_decision_date=date(2025, 10, 1),
+        single_recorded_decision_legacy_raw="QĐ-001",
+        plan_decision_legacy_raw="QĐ-001",
+    )
+    canonical.update(mutations)
+    report = audit_fields({1: source_row()}, [canonical], segments_single())
+    assert report["decision_projection_difference_dimensions"] == expected_dimensions
+    assert report["decision_raw_source_projection_cross"] == {
+        "SOURCE_EQUALS_RECORDED_RAW__" +
+        ("FULL_PROJECTION" if not mutations else "PROJECTION_REVIEW"): 1
+    }
+    assert report["database_writes"] == 0
+
+
+def test_v76_plan_raw_only_exception_is_distinct_from_original_decision_source():
+    canonical = canonical_row()
+    canonical.update(
+        decision_reference=None,
+        plan_decision_references=["REC-1"],
+        recorded_decision_count=1,
+        recorded_decision_references=["REC-1"],
+        recorded_decision_document_binding_count=0,
+        single_recorded_decision_date=date(2025, 10, 1),
+        plan_decision_date=date(2025, 10, 1),
+        single_recorded_decision_legacy_raw="NON_ORIGINAL_RAW",
+        plan_decision_legacy_raw="QĐ-001",
+    )
+    report = audit_fields({1: source_row()}, [canonical], segments_single())
+    assert report["decision_raw_source_profile"] == {
+        "SOURCE_EQUALS_PLAN_RAW_ONLY": 1
+    }
+    assert report["decision_projection_difference_dimensions"] == {
+        "REFERENCE_OK__RAW_DIFFERENT__DATE_OK": 1
+    }
+    assert report["decision_raw_source_projection_cross"] == {
+        "SOURCE_EQUALS_PLAN_RAW_ONLY__PROJECTION_REVIEW": 1
+    }
+    assert report["historical_writes_authorized"] == 0

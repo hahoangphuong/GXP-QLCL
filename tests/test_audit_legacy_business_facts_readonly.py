@@ -11,6 +11,7 @@ from tools.audit_legacy_business_facts_readonly import (
     classify_date, classify_text, classify_visits, classify_legacy_scalar_evidence,
     classify_scalar_start_discrepancy, classify_legacy_source_granularity, audit_fields,
     source_cases, FACT_OWNERS, classify_v92_visit_recovery_barrier,
+    classify_v93_scalar_mismatch,
 )
 
 
@@ -1848,3 +1849,75 @@ def test_v92_missing_case_is_blocked_by_both_recovery_gates():
     assert result["v92_text_visit_review_cross_disjoint"] == {
         "BLOCKED_CASE_OWNER_NOT_UNIQUE__CASE_OWNER_NOT_UNIQUE": 1
     }
+
+
+@pytest.mark.parametrize("start,end,expected", [
+    (date(2025, 10, 17), None, "START_EQUALS_SOURCE_END_REVIEW"),
+    (date(2025, 10, 15), date(2025, 10, 15), "END_EQUALS_SOURCE_START_REVIEW"),
+    (date(2025, 10, 15), date(2025, 10, 16), "END_ONLY_DIFFERENT_PROTECT"),
+    (date(2025, 10, 14), date(2025, 10, 17), "START_ONLY_DIFFERENT_PROTECT"),
+    (date(2025, 10, 14), date(2025, 10, 16), "BOTH_BOUNDARIES_DIFFERENT_PROTECT"),
+    (date(2025, 10, 18), date(2025, 10, 16), "TARGET_SCALAR_REVERSED_PROTECT"),
+    (date(2025, 10, 14), None, "START_ONLY_OFFSET_1_TO_7_DAYS_PROTECT"),
+    (date(2025, 9, 1), None, "START_ONLY_OFFSET_32_TO_366_DAYS_PROTECT"),
+    (None, date(2025, 10, 18), "END_ONLY_OFFSET_1_TO_7_DAYS_PROTECT"),
+    (None, date(2026, 10, 18), "END_ONLY_OFFSET_OVER_366_DAYS_PROTECT"),
+])
+def test_v93_scalar_cause_explicit_positive_negative(start, end, expected):
+    owner = canonical_row()
+    owner["inspected_on"] = start
+    owner["inspected_to_on"] = end
+    assert classify_v93_scalar_mismatch("15-17/10/2025", owner, []) == expected
+
+
+def test_v93_day_month_transpose_is_review_only():
+    owner = canonical_row()
+    owner["inspected_on"] = date(2025, 5, 4)
+    owner["inspected_to_on"] = None
+    assert classify_v93_scalar_mismatch("04/05/2025", owner, []) == "DAY_MONTH_TRANSPOSE_REVIEW"
+
+
+@pytest.mark.parametrize("source,begin,end", [
+    ("15-17/10/2025", date(2025, 10, 15), date(2025, 10, 17)),
+    ("15-17/10/2025", date(2025, 10, 15), None),
+    ("15-17/10/2025; 21/11/2025", date(2025, 10, 16), None),
+    ("-", None, None),
+])
+def test_v93_does_not_classify_non_mismatch(source, begin, end):
+    owner = canonical_row()
+    owner["inspected_on"] = begin
+    owner["inspected_to_on"] = end
+    assert classify_v93_scalar_mismatch(source, owner, []) is None
+
+
+def test_v93_existing_children_protected_from_mismatch_review():
+    owner = canonical_row()
+    owner["inspected_on"] = date(2025, 10, 16)
+    assert classify_v93_scalar_mismatch("15-17/10/2025", owner, segments_single()) is None
+
+
+def test_v93_marginals_are_disjoint_and_closed_for_owner_overlap():
+    source = source_row()
+    owner = canonical_row()
+    owner["assessment_result"] = None
+    owner["outcome_result"] = source["assessment_result"]
+    owner["inspected_on"] = date(2025, 10, 17)
+    owner["inspected_to_on"] = None
+    result = audit_fields({1: source}, [owner], [])
+    assert result["v93_scalar_mismatch_disjoint"] == {
+        "START_EQUALS_SOURCE_END_REVIEW": 1
+    }
+    assert result["v93_mismatch_owner_cross_disjoint"] == {
+        "ASSESSMENT_EMPTY_REVIEW_PROVENANCE__NO_GRADE_ALTERNATE_SIGNAL"
+        "__START_EQUALS_SOURCE_END_REVIEW": 1
+    }
+    assert result["v93_mismatch_is_importer_proof"] is False
+    assert result["v93_scalar_repair_authorized"] is False
+    assert result["historical_auto_recovery_eligible"] == 0
+    assert result["database_writes"] == 0
+
+
+def test_v93_missing_case_does_not_become_mismatch():
+    result = audit_fields({1: source_row()}, [], [])
+    assert result["v93_scalar_mismatch_disjoint"] == {}
+    assert result["v93_mismatch_owner_cross_disjoint"] == {}

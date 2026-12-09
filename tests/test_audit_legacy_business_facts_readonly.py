@@ -15,6 +15,7 @@ from tools.audit_legacy_business_facts_readonly import (
     classify_v94_source_end_coincidence,
     classify_v95_end_coincidence_write_footprint,
     classify_v96_timestamp_window, summarize_v96_timestamp_windows,
+    classify_v97_historic_expression,
 )
 
 
@@ -2164,3 +2165,84 @@ def test_v96_aggregate_coincidence_and_control_independence():
     assert out["v96_timestamp_not_loaded"] == {}
     assert out["v96_concentrated_windows_prove_common_writer"] is False
     assert out["v96_historical_write_operation_proven"] is False
+
+
+def test_v97_bbkt_first_import_expression_reproduces_end_as_start():
+    source = source_row()
+    source["bbkt_reference"] = "17/10/2025"
+    owner = canonical_row()
+    owner["inspected_on"] = date(2025, 10, 17)
+    owner["inspected_to_on"] = None
+    assert classify_v97_historic_expression(source, owner) == (
+        "HISTORIC_EXPRESSION_MATCH", "BBKT_EQUALS_SOURCE_END"
+    )
+    out = audit_fields({1: source}, [owner], [])
+    assert out["v97_historic_import_expression_by_mismatch_disjoint"] == {
+        "START_EQUALS_SOURCE_END_REVIEW__HISTORIC_EXPRESSION_MATCH": 1
+    }
+    assert out["v97_bbkt_source_end_relation_disjoint"] == {
+        "BBKT_EQUALS_SOURCE_END": 1
+    }
+    assert out["v97_original_import_execution_sha_proven"] is False
+    assert out["v97_source_at_original_write_proven"] is False
+    assert out["v97_expression_match_authorizes_repair"] is False
+
+
+def test_v97_bbkt_first_expression_matches_other_start_not_source_end():
+    source = source_row()
+    source["bbkt_reference"] = "14/10/2025"
+    owner = canonical_row()
+    owner["inspected_on"] = date(2025, 10, 14)
+    owner["inspected_to_on"] = None
+    out = audit_fields({1: source}, [owner], [])
+    assert out["v93_scalar_mismatch_disjoint"] == {
+        "START_ONLY_OFFSET_1_TO_7_DAYS_PROTECT": 1
+    }
+    assert out["v97_historic_import_expression_by_mismatch_disjoint"] == {
+        "START_ONLY_OFFSET_1_TO_7_DAYS_PROTECT__HISTORIC_EXPRESSION_MATCH": 1
+    }
+    assert out["v97_bbkt_source_end_relation_disjoint"] == {}
+
+
+@pytest.mark.parametrize("bbkt,observed,expected_relation,expected_bbkt", [
+    ("17/10/2025", date(2025, 10, 17),
+     "HISTORIC_EXPRESSION_MATCH", "BBKT_EQUALS_SOURCE_END"),
+    ("16/10/2025", date(2025, 10, 17),
+     "HISTORIC_EXPRESSION_DIFFERENT", "BBKT_PARSED_OTHER"),
+    ("-", date(2025, 10, 17),
+     "HISTORIC_EXPRESSION_NULL", "BBKT_NOT_PARSEABLE"),
+])
+def test_v97_historic_expression_does_not_infer_missing_provenance(
+        bbkt, observed, expected_relation, expected_bbkt):
+    source = source_row()
+    source["bbkt_reference"] = bbkt
+    owner = canonical_row()
+    owner["inspected_on"] = observed
+    assert classify_v97_historic_expression(source, owner) == (
+        expected_relation, expected_bbkt
+    )
+
+
+def test_v97_null_historical_expression_is_not_a_match():
+    source = source_row()
+    source["bbkt_reference"] = "-"
+    source["inspected_at"] = "-"
+    owner = canonical_row()
+    owner["inspected_on"] = None
+    assert classify_v97_historic_expression(source, owner) == (
+        "HISTORIC_EXPRESSION_NULL", "SOURCE_NOT_SINGLE_KNOWN"
+    )
+
+
+def test_v97_canonical_owner_unchanged_despite_matching_expression():
+    source = source_row()
+    source["bbkt_reference"] = "17/10/2025"
+    owner = canonical_row()
+    owner["inspected_on"] = date(2025, 10, 17)
+    owner["inspected_to_on"] = None
+    before = deepcopy(owner)
+    result = audit_fields({1: source}, [owner], [])
+    assert owner == before
+    assert result["database_writes"] == 0
+    assert result["historical_auto_recovery_eligible"] == 0
+    assert result["historical_writes_authorized"] == 0

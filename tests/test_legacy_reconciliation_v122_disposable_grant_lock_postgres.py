@@ -543,3 +543,24 @@ def test_v125_missing_permission_catalog_remains_explicit_gap(pg):
             conn.execute(sa.text(
                 "DELETE FROM rbac_permission WHERE id=:id"
             ), {"id": new_permission})
+
+
+
+@pytest.mark.parametrize("disabled_environment", [
+    "GITHUB_ACTIONS", "GXP_V122_DISPOSABLE_POSTGRES",
+])
+def test_v126_locking_service_refuses_non_ci_or_no_optin(
+    pg, monkeypatch, disabled_environment,
+):
+    """Fail closed before querying actor/grant rows in unsupported runtime."""
+    engine, _ids, _schema = pg
+    monkeypatch.setenv(disabled_environment, "false")
+    with Session(engine) as session:
+        with session.begin():
+            with pytest.raises(
+                PermissionError, match="BLOCKED=V126_DISPOSABLE_CI_ONLY"
+            ):
+                inspect_locked_review_candidate(
+                    session, candidate=_identity(), command=_command()
+                )
+    # The environment change is scoped to the pytest monkeypatch fixture.

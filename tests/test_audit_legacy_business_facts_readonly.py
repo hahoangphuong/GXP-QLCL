@@ -169,3 +169,45 @@ def test_v65_owner_provenance_summary_never_emits_source_strings():
     assert result["visit_source_state_counts"] == {"KNOWN": 1}
     assert result["visit_canonical_state_counts"] == {"KNOWN": 1}
     assert result["source_values_exported"] is False
+
+
+
+def test_v65_cross_owner_occurrence_is_only_diagnostic_not_mapping():
+    source = source_row()
+    row = canonical_row()
+    row.update(
+        assessment_result=None,
+        outcome_result="Đạt",
+        decision_reference=None,
+        application_dossier_reference="QĐ-001",
+        plan_decision_reference="QĐ-001",
+        final_evaluation="A",
+    )
+    report = audit_fields({1: source}, [row], segments_single())
+    assert report["field_classes"]["assessment_result"] == {
+        "SOURCE_PRESENT_TARGET_EMPTY": 1
+    }
+    assert report["field_classes"]["decision_reference"] == {
+        "SOURCE_PRESENT_TARGET_EMPTY": 1
+    }
+    assert report["field_classes"]["outcome_result"] == {
+        "TEXT_DIFFERENT_REVIEW": 1
+    }
+    assert report["source_equals_alternate_canonical_owner"] == {
+        "assessment_result": {"outcome_result": 1},
+        "decision_reference": {
+            "application_dossier_reference": 1,
+            "plan_decision_reference": 1,
+        },
+        "outcome_result": {"final_evaluation": 1},
+    }
+    assert report["historical_writes_authorized"] == 0
+
+
+def test_v65_identical_primary_owner_is_not_counted_as_alternate_evidence():
+    report = audit_fields({1: source_row()}, [canonical_row()], segments_single())
+    assert report["source_equals_alternate_canonical_owner"] == {
+        "assessment_result": {},
+        "decision_reference": {},
+        "outcome_result": {},
+    }

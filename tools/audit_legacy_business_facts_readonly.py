@@ -292,6 +292,7 @@ def audit_fields(source: dict[int, dict], rows: list[dict], segments: list[dict]
     decision_exact_without_record_plan_evidence = Counter()
     decision_no_record_visit_assessment_matrix = Counter()
     decision_no_record_minutes_evidence = Counter()
+    decision_no_record_missing_minutes_source = Counter()
     # Do not treat case_application.dossier_reference as independent evidence:
     # the prospective importer populates it from the same db.ktra Q. định cell.
     alternative_columns = {
@@ -431,6 +432,23 @@ def audit_fields(source: dict[int, dict], rows: list[dict], segments: list[dict]
             minutes_class = classify_text(row.get("bbkt_reference"),
                                           canonical.get("bbkt_reference"))
             decision_no_record_minutes_evidence[owner_ref + "__" + minutes_class] += 1
+            if minutes_class == "SOURCE_PRESENT_TARGET_EMPTY":
+                legacy_minutes = row.get("bbkt_reference")
+                alternate_raw = canonical.get("minutes_legacy_raw")
+                if _present(alternate_raw) and alternate_raw == legacy_minutes:
+                    raw_class = "ALTERNATE_RAW_EXACT"
+                elif _present(alternate_raw):
+                    raw_class = "ALTERNATE_RAW_DIFFERENT"
+                else:
+                    raw_class = "ALTERNATE_RAW_ABSENT"
+                minute_rows = canonical.get("minutes_child_count")
+                if type(minute_rows) is not int or minute_rows < 0:
+                    raise ValueError("BLOCKED=V81_MINUTES_CHILD_COUNT")
+                count_class = ("ZERO_CHILD" if minute_rows == 0 else
+                               "ONE_CHILD" if minute_rows == 1 else "MULTIPLE_CHILD")
+                decision_no_record_missing_minutes_source[
+                    owner_ref + "__" + raw_class + "__" + count_class
+                ] += 1
         # Keep final evaluation as an alternate-owner coincidence only.
         # Never interpret it as an issued/accepted outcome.
         legacy_outcome = row.get("outcome_result")
@@ -669,6 +687,12 @@ def audit_fields(source: dict[int, dict], rows: list[dict], segments: list[dict]
     ):
         raise ValueError("BLOCKED=V78_EXACT_WITHOUT_RECORD_SCOPE")
     for cohort in ("EXACT_TEXT", "EMPTY_BOTH"):
+        expected_missing_minutes = decision_no_record_minutes_evidence.get(
+            cohort + "__SOURCE_PRESENT_TARGET_EMPTY", 0
+        )
+        if sum(value for key, value in decision_no_record_missing_minutes_source.items()
+               if key.startswith(cohort + "__")) != expected_missing_minutes:
+            raise ValueError("BLOCKED=V81_MISSING_MINUTES_SOURCE_SCOPE")
         expected = decision_all_case_source_record_profile.get(cohort + "__NONE", 0)
         actual = sum(value for key, value in decision_no_record_visit_assessment_matrix.items()
                      if key.startswith(cohort + "__"))
@@ -755,6 +779,9 @@ def audit_fields(source: dict[int, dict], rows: list[dict], segments: list[dict]
         "decision_no_record_minutes_evidence": dict(
             sorted(decision_no_record_minutes_evidence.items())
         ),
+        "decision_no_record_missing_minutes_source": dict(
+            sorted(decision_no_record_missing_minutes_source.items())
+        ),
         "legacy_case_ids_exported": 0,
         "source_values_exported": False,
         "historical_edits_reviewed": False,
@@ -802,6 +829,8 @@ def main() -> int:
                        o.inspection_period_state AS inspection_period_state,
                        o.decision_reference AS decision_reference,
                        o.bbkt_reference AS bbkt_reference,
+                       o.minutes_legacy_raw AS minutes_legacy_raw,
+                       mins.minutes_child_count AS minutes_child_count,
                        o.outcome_result AS outcome_result,
                        o.final_evaluation AS final_evaluation,
                        ip.decision_references AS plan_decision_references,
@@ -841,6 +870,11 @@ def main() -> int:
                       ON b.inspection_decision_id=d3.id
                     WHERE p3.case_id=c.id
                 ) bd ON TRUE
+                LEFT JOIN LATERAL (
+                    SELECT count(m.id)::integer AS minutes_child_count
+                    FROM inspection_minutes_record m
+                    WHERE m.inspection_outcome_id=o.id
+                ) mins ON TRUE
                 WHERE c.legacy_inspection_id IS NOT NULL
                 ORDER BY c.legacy_inspection_id, c.id
                 LIMIT 20001

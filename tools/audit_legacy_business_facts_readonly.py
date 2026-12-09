@@ -19,7 +19,7 @@ from backend.app.domain.phase2_import import normalize_row, parse_dt
 from backend.app.domain.inspection_periods import (
     InspectionPeriodSourceState, parse_legacy_inspection_periods,
 )
-from tools.audit_legacy_minutes_cohort_readonly import site_fk_provenance
+from tools.audit_legacy_minutes_cohort_readonly import site_fk_provenance, classify_owner as classify_minutes_owner
 from tools.audit_legacy_case_parity_readonly import (
     database_url_from_runtime_file, REHEARSAL_DB, REQUIRED_REVISION,
 )
@@ -250,7 +250,7 @@ def source_cases(snapshot: dict) -> dict[int, dict]:
     return result
 
 
-def audit_fields(source: dict[int, dict], rows: list[dict], segments: list[dict]) -> dict:
+def audit_fields(source: dict[int, dict], rows: list[dict], segments: list[dict], minutes_children: list[dict] | None = None) -> dict:
     """Cross-owner audit with explicit cardinality guards and aggregate output."""
     by_case: dict[int, list[dict]] = defaultdict(list)
     outcomes = set()
@@ -293,6 +293,15 @@ def audit_fields(source: dict[int, dict], rows: list[dict], segments: list[dict]
     decision_no_record_visit_assessment_matrix = Counter()
     decision_no_record_minutes_evidence = Counter()
     decision_no_record_missing_minutes_source = Counter()
+    decision_missing_minutes_child_integrity = Counter()
+    minute_child_map: dict[Any, list[dict]] = defaultdict(list)
+    if minutes_children is not None:
+        for minute_child in minutes_children:
+            if minute_child.get("outcome_id") is None:
+                raise ValueError("BLOCKED=V82_CHILD_OWNER_MISSING")
+            minute_child_map[minute_child["outcome_id"]].append(minute_child)
+        for group in minute_child_map.values():
+            group.sort(key=lambda r: (r.get("ordinal") is None, r.get("ordinal") or 0))
     # Do not treat case_application.dossier_reference as independent evidence:
     # the prospective importer populates it from the same db.ktra Q. định cell.
     alternative_columns = {
@@ -448,6 +457,19 @@ def audit_fields(source: dict[int, dict], rows: list[dict], segments: list[dict]
                                "ONE_CHILD" if minute_rows == 1 else "MULTIPLE_CHILD")
                 decision_no_record_missing_minutes_source[
                     owner_ref + "__" + raw_class + "__" + count_class
+                ] += 1
+                if minutes_children is None:
+                    child_proof = "CHILD_PROOF_NOT_LOADED"
+                else:
+                    record_owner = canonical.get("outcome_id")
+                    children = minute_child_map.get(record_owner, [])
+                    if len(children) != minute_rows:
+                        raise ValueError("BLOCKED=V82_CHILD_COUNT_DISAGREEMENT")
+                    child_proof = classify_minutes_owner(
+                        legacy_minutes, canonical, children
+                    )
+                decision_missing_minutes_child_integrity[
+                    owner_ref + "__" + child_proof
                 ] += 1
         # Keep final evaluation as an alternate-owner coincidence only.
         # Never interpret it as an issued/accepted outcome.
@@ -690,6 +712,9 @@ def audit_fields(source: dict[int, dict], rows: list[dict], segments: list[dict]
         expected_missing_minutes = decision_no_record_minutes_evidence.get(
             cohort + "__SOURCE_PRESENT_TARGET_EMPTY", 0
         )
+        if sum(value for key, value in decision_missing_minutes_child_integrity.items()
+               if key.startswith(cohort + "__")) != expected_missing_minutes:
+            raise ValueError("BLOCKED=V82_CHILD_INTEGRITY_SCOPE")
         if sum(value for key, value in decision_no_record_missing_minutes_source.items()
                if key.startswith(cohort + "__")) != expected_missing_minutes:
             raise ValueError("BLOCKED=V81_MISSING_MINUTES_SOURCE_SCOPE")
@@ -782,6 +807,9 @@ def audit_fields(source: dict[int, dict], rows: list[dict], segments: list[dict]
         "decision_no_record_missing_minutes_source": dict(
             sorted(decision_no_record_missing_minutes_source.items())
         ),
+        "decision_missing_minutes_child_integrity": dict(
+            sorted(decision_missing_minutes_child_integrity.items())
+        ),
         "legacy_case_ids_exported": 0,
         "source_values_exported": False,
         "historical_edits_reviewed": False,
@@ -830,6 +858,7 @@ def main() -> int:
                        o.decision_reference AS decision_reference,
                        o.bbkt_reference AS bbkt_reference,
                        o.minutes_legacy_raw AS minutes_legacy_raw,
+                       o.minutes_recorded_on AS minutes_recorded_on,
                        mins.minutes_child_count AS minutes_child_count,
                        o.outcome_result AS outcome_result,
                        o.final_evaluation AS final_evaluation,
@@ -892,7 +921,19 @@ def main() -> int:
             """)).mappings()]
             if len(segments) >= 20001:
                 raise ValueError("BLOCKED=V64_SEGMENT_LIMIT")
-            result = audit_fields(source, rows, segments)
+            minutes_children = [dict(x) for x in conn.execute(text("""
+                SELECT o.id AS outcome_id, m.ordinal, m.recorded_on,
+                       m.recorded_time, m.legacy_raw, m.source_format, m.precision
+                FROM inspection_minutes_record m
+                JOIN inspection_outcome o ON o.id=m.inspection_outcome_id
+                JOIN "case" c ON c.id=o.case_id
+                WHERE c.legacy_inspection_id IS NOT NULL
+                ORDER BY o.id, m.ordinal
+                LIMIT 20001
+            """)).mappings()]
+            if len(minutes_children) >= 20001:
+                raise ValueError("BLOCKED=V82_MINUTES_CHILD_LIMIT")
+            result = audit_fields(source, rows, segments, minutes_children)
             conn.rollback()
     finally:
         engine.dispose()

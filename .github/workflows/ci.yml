@@ -81,6 +81,23 @@ jobs:
           print("V118_DRAFT_DENY_ALL_CONTRACT=PASS")
           PY
 
+      - name: Validate V131 in-memory canonical four-role RBAC matrix (32 no-skip cases)
+        run: |
+          set -euo pipefail
+          python -m pytest -q -p no:cacheprovider \
+            tests/test_legacy_reconciliation_v131_four_actor_memory_db.py \
+            | tee "${RUNNER_TEMP}/v131-four-actor-memory-rbac.log"
+          python - <<'PY'
+          import os,re
+          from pathlib import Path
+          raw=(Path(os.environ["RUNNER_TEMP"])/"v131-four-actor-memory-rbac.log").read_text()
+          assert re.search(r"(?m)^32 passed in [0-9.]+s\s*$",raw),(
+              "V131 requires all 32 synthetic canonical four-actor RBAC tests, no skips"
+          )
+          assert not re.search(r"(?mi)^\d+ (skipped|failed|deselected|error)s?\b",raw)
+          print("V131_FOUR_ACTOR_MEMORY_RBAC_DENY_ALL=PASS")
+          PY
+
       - name: Validate V130 complete four-role alias matrix (286 no-skip cases)
         run: |
           set -euo pipefail

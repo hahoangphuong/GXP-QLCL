@@ -433,7 +433,7 @@ def classify_v95_end_coincidence_write_footprint(
     return version_band + "__" + time_band
 
 
-def classify_v96_timestamp_window(owner: dict) -> tuple[str, str, str, str]:
+def classify_v96_timestamp_window(owner: dict) -> tuple[str, str, str, str] | None:
     """Canonical UTC hour/day keys used ONLY for aggregate concentration proof.
 
     Callers must never expose keys, timestamps or case-level membership.
@@ -441,8 +441,10 @@ def classify_v96_timestamp_window(owner: dict) -> tuple[str, str, str, str]:
     from datetime import timezone
     created = owner.get("outcome_created_at")
     updated = owner.get("outcome_updated_at")
+    if created is None and updated is None:
+        return None  # Synthetic caller omitted database timestamps.
     if not isinstance(created, datetime) or not isinstance(updated, datetime):
-        raise ValueError("BLOCKED=V96_TIMESTAMP_MISSING")
+        raise ValueError("BLOCKED=V96_TIMESTAMP_PARTIAL_OR_INVALID")
     if created.tzinfo is None or created.utcoffset() is None:
         raise ValueError("BLOCKED=V96_CREATED_TIMEZONE")
     if updated.tzinfo is None or updated.utcoffset() is None:
@@ -576,6 +578,7 @@ def audit_fields(source: dict[int, dict], rows: list[dict], segments: list[dict]
     v95_write_footprint = Counter()  # structural timestamps/row versions, NOT edits
     v96_coincidence_windows: list[tuple[str, str, str, str]] = []
     v96_offset_control_windows: list[tuple[str, str, str, str]] = []
+    v96_unloaded_windows = Counter()
     decision_reference_plan_scope = Counter()
     decision_plan_reference_profile = Counter()
     decision_recorded_source_profile = Counter()
@@ -1010,11 +1013,19 @@ def audit_fields(source: dict[int, dict], rows: list[dict], segments: list[dict]
             if write_footprint is None:
                 raise ValueError("BLOCKED=V95_FOOTPRINT_MISSING")
             v95_write_footprint[write_footprint] += 1
-            v96_coincidence_windows.append(classify_v96_timestamp_window(canonical))
+            window = classify_v96_timestamp_window(canonical)
+            if window is None:
+                v96_unloaded_windows["COINCIDENCE"] += 1
+            else:
+                v96_coincidence_windows.append(window)
         elif end_coincidence is not None:
             raise ValueError("BLOCKED=V94_OUT_OF_SCOPE")
         if mismatch is not None and mismatch.startswith("START_ONLY_OFFSET_"):
-            v96_offset_control_windows.append(classify_v96_timestamp_window(canonical))
+            window = classify_v96_timestamp_window(canonical)
+            if window is None:
+                v96_unloaded_windows["OFFSET_CONTROL"] += 1
+            else:
+                v96_offset_control_windows.append(window)
         # No claim of issued status from the presence of a plan reference.
         if (canonical.get("outcome_id") is not None
                 and _present(row.get("decision_reference"))
@@ -1243,9 +1254,9 @@ def audit_fields(source: dict[int, dict], rows: list[dict], segments: list[dict]
         raise ValueError("BLOCKED=V94_END_COINCIDENCE_SCOPE")
     if sum(v95_write_footprint.values()) != sum(v94_end_coincidence.values()):
         raise ValueError("BLOCKED=V95_FOOTPRINT_SCOPE")
-    if len(v96_coincidence_windows) != sum(v94_end_coincidence.values()):
+    if len(v96_coincidence_windows) + v96_unloaded_windows["COINCIDENCE"] != sum(v94_end_coincidence.values()):
         raise ValueError("BLOCKED=V96_COINCIDENCE_SCOPE")
-    if len(v96_offset_control_windows) != sum(
+    if len(v96_offset_control_windows) + v96_unloaded_windows["OFFSET_CONTROL"] != sum(
         count for key, count in v93_scalar_mismatch.items()
         if key.startswith("START_ONLY_OFFSET_")
     ):
@@ -1454,6 +1465,7 @@ def audit_fields(source: dict[int, dict], rows: list[dict], segments: list[dict]
         "v95_write_footprint_disjoint": dict(sorted(v95_write_footprint.items())),
         "v96_coincidence_window_concentration": summarize_v96_timestamp_windows(v96_coincidence_windows),
         "v96_offset_control_window_concentration": summarize_v96_timestamp_windows(v96_offset_control_windows),
+        "v96_timestamp_not_loaded": dict(sorted(v96_unloaded_windows.items())),
         "v96_concentrated_windows_prove_common_writer": False,
         "v96_historical_write_operation_proven": False,
         "v95_timestamps_prove_field_edit": False,

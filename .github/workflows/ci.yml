@@ -81,6 +81,23 @@ jobs:
           print("V118_DRAFT_DENY_ALL_CONTRACT=PASS")
           PY
 
+      - name: Validate V135 public Ed25519 fixture-only verifier (100 no-skip cases)
+        run: |
+          set -euo pipefail
+          python -m pytest -q -p no:cacheprovider \
+            tests/test_legacy_reconciliation_v135_synthetic_ed25519_fixture.py \
+            | tee "${RUNNER_TEMP}/v135-synthetic-ed25519.log"
+          python - <<'PY'
+          import os,re
+          from pathlib import Path
+          raw=(Path(os.environ["RUNNER_TEMP"])/"v135-synthetic-ed25519.log").read_text()
+          assert re.search(r"(?m)^100 passed in [0-9.]+s\s*$",raw),(
+              "V135 requires 100 fixture-only real crypto tests, zero skips"
+          )
+          assert not re.search(r"(?mi)^\d+ (skipped|failed|deselected|error)s?\b",raw)
+          print("V135_FIXTURE_ED25519_CRYPTO_DENY_ALL=PASS")
+          PY
+
       - name: Validate V134 untrusted directory source receipt (100 no-skip cases)
         run: |
           set -euo pipefail

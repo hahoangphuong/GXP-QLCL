@@ -139,3 +139,26 @@ def test_v63_rejects_duplicate_site_identity_and_does_not_guess_site():
     with pytest.raises(ValueError, match="V63_SITE_ID_INVALID"):
         site_fk_provenance({"db.cso": [{"ID": "1"}, {"ID": "1"}],
                             "db.ktra": []})
+
+
+def test_v63_frozen_source_site_fk_inventory_proves_37_missing_links():
+    import json
+    from collections import Counter
+    from pathlib import Path
+    snapshot = json.loads(Path("artifacts/phase3c/legacy_snapshot.json").read_text(encoding="utf-8"))
+    statuses = site_fk_provenance(snapshot)
+    assert len(statuses) == 1533
+    assert Counter(statuses.values()) == {
+        "SOURCE_SITE_FK_PRESENT_IN_V1": 1496,
+        "SOURCE_SITE_FK_EMPTY": 37,
+    }
+    sheets = snapshot.get("sheets", snapshot)
+    missing = [
+        row for row in sheets["db.ktra"]
+        if str(row.get("ID") or "").strip()
+        and statuses[int(row["ID"])] == "SOURCE_SITE_FK_EMPTY"
+    ]
+    assert len(missing) == 37
+    for row in missing:
+        for field in ("ID CƠ SỞ 2", "Mã hồ sơ", "LOẠI KT", "Ngày K.tra", "B. bản"):
+            assert not str(row.get(field) or "").strip()

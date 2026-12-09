@@ -57,6 +57,17 @@ def pg_reservation():
                     CHECK(length(request_digest)=64)
                 )
             """)
+            conn.exec_driver_sql(
+                'ALTER TABLE "'+schema+'".reservation_demo ENABLE ROW LEVEL SECURITY'
+            )
+            conn.exec_driver_sql(
+                'ALTER TABLE "'+schema+'".reservation_demo FORCE ROW LEVEL SECURITY'
+            )
+            conn.exec_driver_sql(
+                'CREATE POLICY v119_actor_scope ON "'+schema+'".reservation_demo '
+                'FOR ALL USING (actor_role = current_user) '
+                'WITH CHECK (actor_role = current_user)'
+            )
             for role in roles:
                 conn.exec_driver_sql('CREATE ROLE "'+role+'" NOLOGIN NOSUPERUSER '
                                      'NOCREATEDB NOCREATEROLE NOINHERIT NOREPLICATION')
@@ -111,6 +122,19 @@ def test_v119_pg_replay_scope_and_payload_conflict(pg_reservation):
         assert _reserve(conn,roles[0],key,"a"*64)=="IDENTICAL_REPLAY_NO_WRITE"
     with engine.begin() as conn:
         assert _reserve(conn,roles[0],key,"b"*64)=="CONFLICT_DIFFERENT_PAYLOAD_DENIED"
+    # A synthetic actor cannot directly INSERT another actor's reservation.
+    with engine.connect() as conn:
+        tx=conn.begin()
+        try:
+            conn.exec_driver_sql('SET LOCAL ROLE "'+roles[0]+'"')
+            with pytest.raises(sa.exc.DBAPIError) as exc:
+                conn.execute(sa.text("""
+                    INSERT INTO reservation_demo(actor_role,command_key,request_digest)
+                    VALUES (:forged,:key,:digest)
+                """),{"forged":roles[1],"key":"unauthorized-forgery","digest":"b"*64})
+            assert getattr(exc.value.orig,"sqlstate",None)=="42501"
+        finally:
+            tx.rollback()
     # The same idempotency token cannot impersonate a different DB actor.
     with engine.begin() as conn:
         assert _reserve(conn,roles[1],key,"b"*64)=="NEW_RESERVATION_ONLY"

@@ -370,8 +370,8 @@ def main(*, probe_cls=BoundedProbe) -> int:
             if callable(getattr(probe_cls, "set_readonly_decisions", None)):
                 decision_rows = [dict(row) for row in conn.execute(text("""
                     SELECT c.legacy_inspection_id AS legacy_id,
-                           d.id AS decision_id,
-                           d.related_decision_id,
+                           d.id::text AS decision_id,
+                           d.related_decision_id::text AS related_decision_id,
                            d.relation_type,
                            d.reference
                     FROM inspection_decision d

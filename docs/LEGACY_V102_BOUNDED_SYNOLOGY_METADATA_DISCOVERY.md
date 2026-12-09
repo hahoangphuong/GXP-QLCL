@@ -101,3 +101,20 @@ path. It does not silently switch to a local filesystem, bridge adapter or
 different configured root. Synthetic positive and negative UNC tests cover
 mixed separators and missing host/share. Actual SMB operations may still
 fail safely and must be reported as an unresolved storage capability.
+
+## Follow-up: audit-only SMB numeric configuration budget
+
+A subsequent VM qualification advanced past quoting and UNC gates and stopped at
+`BLOCKED=V102_SMB_NUMERIC_CONFIG`. The former combined error did not
+identify whether `SMB_PORT` was invalid or the production connection timeout
+exceeded V102's 15-second limit. In particular,
+`backend/app/storage/factory.py` allows a 60-second default.
+
+V102 now validates the configured port independently (1–65535) and requires
+the configured timeout to be a well-formed positive integer no greater than
+86400 seconds. The effective value **inside the read-only audit process only**
+is `min(configured_timeout, 8)` seconds. The configuration file is never
+modified, and there is no attempt to change the operational storage runtime.
+Invalid numeric values fail closed with `SMB_PORT_INVALID` or
+`SMB_TIMEOUT_INVALID`. The qualification wrapper retains an independent
+whole-process timeout. No source or historical storage data is changed.

@@ -36,3 +36,30 @@ A runtime failure, or unsupported storage adapter, is a **BLOCKED qualification*
 CI tests use a completely fake SMB listing and synthetic 1,496-row cohort, including negative controls for count drift, duplicate directory identities, year/child listing budgets, inaccessible roots, no source identity, and no-write output. Runtime qualification must run at an exact candidate SHA and frozen snapshot hash; report only aggregated JSON. If the VM does not have an approved and reachable direct SMB adapter, report that capability gap instead of mounting storage, changing VM configuration or deploying. No historical data corrections, no `storage_binding` writes, no file copying, no merge and no production deploy.
 
 The result can help prioritize manually authenticated PDF / signed-minute evidence, but cannot authorize migration. PR #755 remains Draft.
+
+
+## V102 runtime quoting repair — 09 December 2026
+
+The original V102 probe had a private, second dotenv parser that stripped the
+outer pair of quotes without interpreting literal escaping. The database audit
+owner already used the repository canonical `tools.env_utils.parse_env_file`
+parser, so storage and database values could be interpreted differently.
+This mismatch is fixed at the V102 storage adapter boundary; it does **not**
+alter the production runtime environment or storage provider.
+
+The read-only probe now accepts only the canonical dotenv contract (Python
+literal strings for balanced quoted values; raw unquoted values preserved).
+It does not source `runtime.env`, run a shell, call `eval`, interpolate a
+credential, or print parser exceptions containing raw values. Dangling storage
+quotes, invalid quoted literals, missing/unreadable configuration, unsupported
+adapter, invalid UNC and out-of-range numeric SMB settings fail closed with
+bounded reason codes. An omitted SMB connection timeout defaults to 8 seconds
+in this audit only; configured timeouts must be 1–15 seconds. The external
+qualification wrapper still requires a process-level timeout.
+
+Do not classify the actual VM root cause from the previous
+`BLOCKED=V102_RUNTIME_ENV_QUOTING` alone: this repair is verified using
+synthetic inputs, but the private file must be rechecked on the VM without
+printing it. An inaccessible root is UNKNOWN, never proof of missing documents.
+All 144 P1/P2 cases remain the only permitted cohort, and a successful
+metadata probe does not validate a document signature or historical date.

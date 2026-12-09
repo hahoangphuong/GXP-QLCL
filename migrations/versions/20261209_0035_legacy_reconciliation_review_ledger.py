@@ -134,6 +134,11 @@ def upgrade():
                            name="legacy_review_event_chain_shape"),
         sa.CheckConstraint("event_type IN (" + _sql_values(EVENTS) + ")",
                            name="legacy_review_event_type_known"),
+        sa.CheckConstraint(
+            "(sequence_no = 1 AND event_type = 'INTAKE_RECORDED') OR "
+            "(sequence_no > 1 AND event_type <> 'INTAKE_RECORDED')",
+            name="legacy_review_event_first_kind",
+        ),
         sa.CheckConstraint("length(trim(rationale)) > 0",
                            name="legacy_review_event_rationale_nonblank"),
     )
@@ -156,7 +161,39 @@ def upgrade():
                 "BEFORE UPDATE OR DELETE ON " + table +
                 " FOR EACH ROW EXECUTE FUNCTION legacy_reconciliation_reject_mutation()"
             ))
+        op.execute(sa.text("""
+            CREATE FUNCTION legacy_reconciliation_check_chain()
+            RETURNS trigger LANGUAGE plpgsql AS $
+            DECLARE prior_sequence INTEGER;
+            BEGIN
+                IF NEW.sequence_no > 1 THEN
+                    SELECT e.sequence_no INTO prior_sequence
+                    FROM legacy_reconciliation_review_event e
+                    WHERE e.id = NEW.previous_event_id AND e.review_id = NEW.review_id;
+                    IF prior_sequence IS NULL OR prior_sequence <> NEW.sequence_no - 1 THEN
+                        RAISE EXCEPTION 'LEGACY_RECONCILIATION_EVENT_CHAIN_GAP';
+                    END IF;
+                END IF;
+                RETURN NEW;
+            END;
+            $
+        """))
+        op.execute(sa.text("""
+            CREATE TRIGGER trg_legacy_review_event_insert_chain
+            BEFORE INSERT ON legacy_reconciliation_review_event
+            FOR EACH ROW EXECUTE FUNCTION legacy_reconciliation_check_chain()
+        """))
     elif conn.dialect.name == "sqlite":
+        op.execute(sa.text("""
+            CREATE TRIGGER trg_legacy_review_event_insert_chain
+            BEFORE INSERT ON legacy_reconciliation_review_event
+            WHEN NEW.sequence_no > 1 AND NOT EXISTS (
+                SELECT 1 FROM legacy_reconciliation_review_event e
+                WHERE e.id = NEW.previous_event_id AND e.review_id = NEW.review_id
+                  AND e.sequence_no = NEW.sequence_no - 1
+            )
+            BEGIN SELECT RAISE(ABORT, 'LEGACY_RECONCILIATION_EVENT_CHAIN_GAP'); END
+        """))
         for table in TABLES:
             for action in ("UPDATE", "DELETE"):
                 op.execute(sa.text(
@@ -173,11 +210,17 @@ def downgrade():
             raise RuntimeError("V111_LEDGER_DOWNGRADE_REQUIRES_EMPTY_TABLES")
 
     if conn.dialect.name == "postgresql":
+        op.execute(sa.text(
+            "DROP TRIGGER trg_legacy_review_event_insert_chain "
+            "ON legacy_reconciliation_review_event"
+        ))
+        op.execute(sa.text("DROP FUNCTION legacy_reconciliation_check_chain()"))
         for table in reversed(TABLES):
             op.execute(sa.text("DROP TRIGGER trg_" + table +
                                "_append_only ON " + table))
         op.execute(sa.text("DROP FUNCTION legacy_reconciliation_reject_mutation()"))
     elif conn.dialect.name == "sqlite":
+        op.execute(sa.text("DROP TRIGGER trg_legacy_review_event_insert_chain"))
         for table in reversed(TABLES):
             for action in ("UPDATE", "DELETE"):
                 op.execute(sa.text("DROP TRIGGER trg_" + table + "_" +

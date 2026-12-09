@@ -923,3 +923,66 @@ def test_v77_unknown_record_cardinality_fails_closed_even_without_source_decisio
     canonical["recorded_decision_count"] = None
     with pytest.raises(ValueError, match="BLOCKED=V77_RECORDED_DECISION_COUNT"):
         audit_fields({1: source}, [canonical], segments_single())
+
+
+@pytest.mark.parametrize("plan_refs,plan_raw,plan_date,expected", [
+    ([], None, None,
+     "PLAN_REFERENCE_ABSENT__PLAN_RAW_ABSENT__PLAN_DATE_ABSENT"),
+    (["QĐ-001"], "QĐ-001", date(2025, 10, 1),
+     "PLAN_REFERENCE_EXACT__PLAN_RAW_EXACT__PLAN_DATE_PRESENT"),
+    (["OTHER"], "OTHER RAW", date(2025, 10, 1),
+     "PLAN_REFERENCE_DIFFERENT__PLAN_RAW_DIFFERENT__PLAN_DATE_PRESENT"),
+    (["QĐ-001"], None, None,
+     "PLAN_REFERENCE_EXACT__PLAN_RAW_ABSENT__PLAN_DATE_ABSENT"),
+    (["  "], "", None,
+     "PLAN_REFERENCE_ABSENT__PLAN_RAW_ABSENT__PLAN_DATE_ABSENT"),
+])
+def test_v78_exact_source_outcome_reference_without_decision_source_is_review_only(
+    plan_refs, plan_raw, plan_date, expected
+):
+    canonical = canonical_row()
+    canonical.update(
+        decision_reference="QĐ-001",
+        plan_decision_references=plan_refs,
+        plan_decision_legacy_raw=plan_raw,
+        plan_decision_date=plan_date,
+        recorded_decision_count=0,
+        recorded_decision_references=[],
+        recorded_decision_document_binding_count=0,
+    )
+    result = audit_fields({1: source_row()}, [canonical], segments_single())
+    assert result["decision_all_case_source_record_profile"] == {
+        "EXACT_TEXT__NONE": 1
+    }
+    assert result["decision_exact_without_record_plan_evidence"] == {expected: 1}
+    assert result["database_writes"] == 0
+    assert result["historical_writes_authorized"] == 0
+
+
+@pytest.mark.parametrize("bad_refs,blocked", [
+    ("QĐ-001", "BLOCKED=V78_PLAN_REFERENCE_SHAPE"),
+    ([42], "BLOCKED=V78_PLAN_REFERENCE_TYPE"),
+])
+def test_v78_exact_without_record_rejects_malformed_plan_reference_shapes(bad_refs, blocked):
+    canonical = canonical_row()
+    canonical.update(
+        decision_reference="QĐ-001",
+        plan_decision_references=bad_refs,
+        recorded_decision_count=0,
+    )
+    with pytest.raises(ValueError, match=blocked):
+        audit_fields({1: source_row()}, [canonical], segments_single())
+
+
+def test_v78_matching_source_but_recorded_decision_is_not_in_95_case_cohort():
+    canonical = canonical_row()
+    canonical.update(
+        decision_reference="QĐ-001",
+        recorded_decision_count=1,
+        recorded_decision_references=["QĐ-001"],
+    )
+    report = audit_fields({1: source_row()}, [canonical], segments_single())
+    assert report["decision_exact_without_record_plan_evidence"] == {}
+    assert report["decision_all_case_source_record_profile"] == {
+        "EXACT_TEXT__ONE": 1
+    }

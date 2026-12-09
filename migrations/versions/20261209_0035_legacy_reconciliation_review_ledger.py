@@ -48,10 +48,14 @@ def require_separate_migration_actor(conn):
 
     An unprivileged runtime identity must never become owner of new ledger
     tables/functions. The entire legacy rehearsal database is excluded from
-    this DRAFT revision, regardless of database role.
+    this DRAFT revision, regardless of database role. PostgreSQL DDL is
+    restricted to the existing disposable CI database name; this name alone
+    is not proof of environment provenance. Never run on a real database.
     """
+    if conn.dialect.name == "sqlite":
+        return  # Existing disposable SQLite schema tests.
     if conn.dialect.name != "postgresql":
-        return
+        raise RuntimeError("V138_UNSUPPORTED_MIGRATION_DIALECT")
     database, actor = conn.exec_driver_sql(
         "SELECT current_database(), current_user"
     ).one()
@@ -59,6 +63,8 @@ def require_separate_migration_actor(conn):
         raise RuntimeError("V117_REHEARSAL_MIGRATION_PROHIBITED")
     if actor == "gxp_app":
         raise RuntimeError("V117_RUNTIME_ROLE_CANNOT_OWN_LEDGER")
+    if database != "gxp_qlcl_test":
+        raise RuntimeError("V138_DRAFT_POSTGRES_DATABASE_NOT_DISPOSABLE")
 
 
 def upgrade():
@@ -232,6 +238,7 @@ def upgrade():
 
 def downgrade():
     conn = op.get_bind()
+    require_separate_migration_actor(conn)
     for table in TABLES:
         if conn.execute(sa.text("SELECT 1 FROM " + table + " LIMIT 1")).first():
             raise RuntimeError("V111_LEDGER_DOWNGRADE_REQUIRES_EMPTY_TABLES")

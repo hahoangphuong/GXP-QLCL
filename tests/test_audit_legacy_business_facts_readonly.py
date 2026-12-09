@@ -1483,3 +1483,52 @@ def test_v86_missing_or_duplicated_case_does_not_invent_joint_evidence():
         assert result["assessment_misplacement_outcome_overlap"] == {}
         assert result["final_evaluation_alternate_owner_classes"] == {}
         assert result["database_writes"] == 0
+
+
+@pytest.mark.parametrize("assessment_alt,grade_alt", [
+    (False, False), (True, False), (False, True), (True, True),
+])
+@pytest.mark.parametrize("visit_mode,expected_storage", [
+    ("both", "NO_SEGMENTS_BOTH_SCALARS"),
+    ("partial", "NO_SEGMENTS_PARTIAL_SCALAR"),
+    ("missing", "NO_SEGMENTS_NO_SCALARS"),
+    ("segments", "SEGMENTS_PRESENT"),
+])
+def test_v87_target_and_visit_matrix_marginals(assessment_alt, grade_alt, visit_mode, expected_storage):
+    source = source_row()
+    owner = canonical_row()
+    segments = segments_single() if visit_mode == "segments" else []
+    if visit_mode == "partial":
+        owner["inspected_to_on"] = None
+    elif visit_mode == "missing":
+        owner.update(inspected_on=None, inspected_to_on=None)
+    if assessment_alt:
+        owner["assessment_result"] = None
+        owner["outcome_result"] = source["assessment_result"]
+    else:
+        owner["outcome_result"] = None
+    owner["final_evaluation"] = source["outcome_result"] if grade_alt else None
+    result = audit_fields({1: source}, [owner], segments)
+    overlap = next(iter(result["cross_owner_joint_evidence_disjoint"]))
+    assert result["owner_evidence_by_visit_storage_disjoint"] == {
+        overlap + "__" + expected_storage: 1
+    }
+    assert sum(result["owner_target_provenance_disjoint"].values()) == 1
+    assert result["database_writes"] == 0
+
+
+def test_v87_review_different_grade_not_silently_treated_as_empty():
+    source = source_row()
+    owner = canonical_row()
+    owner["outcome_result"] = "Changed by operator"
+    owner["final_evaluation"] = source["outcome_result"]
+    result = audit_fields({1: source}, [owner], segments_single())
+    assert any(key.endswith("__GRADE_TEXT_DIFFERENT_REVIEW")
+               for key in result["owner_target_provenance_disjoint"])
+    assert result["final_evaluation_alternate_owner_classes"] == {"TEXT_DIFFERENT_REVIEW": 1}
+
+
+def test_v87_unresolved_case_does_not_appear_as_review_ready():
+    result = audit_fields({1: source_row()}, [], [])
+    assert result["owner_target_provenance_disjoint"] == {"CASE_OWNER_NOT_UNIQUE": 1}
+    assert result["owner_evidence_by_visit_storage_disjoint"] == {"CASE_OWNER_NOT_UNIQUE": 1}

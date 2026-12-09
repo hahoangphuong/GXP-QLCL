@@ -46,7 +46,10 @@ def forbidden_modules(source, owner=""):
                 (node.module or "") + "." + alias.name for alias in node.names
             ]
         elif isinstance(node, ast.Constant) and isinstance(node.value, str):
-            names = [node.value]
+            # A bare SQL table name is not a module dependency. Match only
+            # dotted module literals (including relative module names).
+            if "." in node.value:
+                names = [node.value]
         for name in names:
             for part in name.split("."):
                 if part.startswith("legacy_reconciliation_") and part.isidentifier():
@@ -142,6 +145,8 @@ def test_architecture_detector_allows_only_specific_owner_dependency():
     source = "from tools.legacy_reconciliation_v129_untrusted_separation import ROLES"
     assert not forbidden_modules(source, "legacy_reconciliation_v131_four_actor_db_probe")
     assert forbidden_modules(source, "legacy_reconciliation_review_auth_v121_readonly")
+    assert not forbidden_modules('table = "legacy_reconciliation_review"')
+    assert not forbidden_modules('table = "legacy_reconciliation_evidence"')
 
 
 def test_backend_runtime_has_no_experimental_identity_import_edges():

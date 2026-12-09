@@ -338,6 +338,12 @@ def test_v114_readonly_operational_role_cannot_mutate_or_bypass_ledger(pg):
             conn.exec_driver_sql('CREATE ROLE "' + role + '" NOLOGIN NOSUPERUSER '
                                  'NOCREATEDB NOCREATEROLE NOINHERIT NOREPLICATION')
             created = True
+            assert conn.scalar(sa.text(
+                "SELECT rolsuper FROM pg_roles WHERE rolname=:role"
+            ), {"role": role}) is False
+            assert conn.scalar(sa.text(
+                "SELECT pg_has_role(:role, 'postgres', 'MEMBER')"
+            ), {"role": role}) is False
             conn.exec_driver_sql('GRANT USAGE ON SCHEMA "' + schema +
                                  '" TO "' + role + '"')
             for table in _revision().TABLES:
@@ -349,7 +355,6 @@ def test_v114_readonly_operational_role_cannot_mutate_or_bypass_ledger(pg):
         # Exercise every ledger table, not only the intake anchor.
         denied_sql = [
             "CREATE TABLE v114_unauthorized (id int)",
-            "SET ROLE postgres",
             "ALTER TABLE legacy_reconciliation_review DISABLE TRIGGER ALL",
             "ALTER TABLE legacy_reconciliation_evidence DISABLE TRIGGER ALL",
             "ALTER TABLE legacy_reconciliation_review_event DISABLE TRIGGER ALL",

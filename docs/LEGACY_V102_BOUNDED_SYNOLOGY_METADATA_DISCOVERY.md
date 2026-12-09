@@ -118,3 +118,24 @@ modified, and there is no attempt to change the operational storage runtime.
 Invalid numeric values fail closed with `SMB_PORT_INVALID` or
 `SMB_TIMEOUT_INVALID`. The qualification wrapper retains an independent
 whole-process timeout. No source or historical storage data is changed.
+
+## V102 V93 classifier SQL-owner projection fix
+
+The read-only VM qualification reached `BLOCKED=V102_V93_BASELINE`
+after the configuration preflights passed. Code review found that V102's
+rehearsal Case+Site+Outcome query selected the outcome's scalar dates
+but **omitted `o.id AS outcome_id`**. The shared
+`classify_v92_visit_recovery_barrier` deliberately returns
+`OWNER_MISSING_PROTECT` when `owner["outcome_id"]` is absent, causing
+`classify_v93_scalar_mismatch` to return `None` on all those records
+and the frozen 772+120 baseline check to fail. This is a **read-only SQL
+projection bug**, not evidence of deleted historical outcomes.
+
+V102 now selects `o.id AS outcome_id` explicitly and requires that
+column to be present in each row before V93/V99 classification. Synthetic
+fixtures supply owner identity as V93 requires and test that omitting the
+column fails closed with `OUTCOME_PROJECTION`. The frozen source SHA,
+1,496-row population, exact V93 and V99 expected counts, bounded 144-case
+P1/P2 storage scope, DB revision gate and read-only transaction remain
+unchanged. No historical Case, Outcome, Decision, storage binding or NAS
+document is updated. VM qualification still must validate the fix.

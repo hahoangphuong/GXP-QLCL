@@ -27,6 +27,7 @@ def owner_rows():
     records[500]["recorded_decision_count"] = 1
     records[30]["recorded_decision_count"] = 0
     records[501]["recorded_decision_count"] = 0
+    records[501]["site_legacy_id"] = 31
     return records
 
 
@@ -66,11 +67,32 @@ def test_v106_144_112_29_3_and_two_same_site_sibling_diagnostics():
         "YEAR_ROOT_UNAVAILABLE_OR_INCOMPLETE": 3,
     }
     assert report["site_only_kt_owner_review_disjoint"] == {
-        "KT_TOKEN_OTHER_CASE_SAME_SITE_REVIEW": 1,
-        "KT_TOKEN_OTHER_SITE_REVIEW": 1,
+        "KT_TOKEN_OTHER_CASE_SAME_SITE_REVIEW": 2,
         "KT_TOKEN_NOT_IN_REHEARSAL_CASES_REVIEW": 1,
         "NO_KT_STYLE_TOKEN_REVIEW": 1,
-    } or False  # V105 fixture has one other-site Case, incompatible with V106 frozen gate.
+    }
+    assert report["same_site_other_case_decision_coverage_disjoint"] == {
+        "ONE_CASE_HAS_RECORDED_DECISION_METADATA": 1,
+        "NEITHER_CASE_HAS_RECORDED_DECISION_METADATA": 1,
+    }
+    assert report["same_site_other_case_source_visit_relation_disjoint"] == {
+        "TARGET_SOURCE_VISIT_BEFORE_OTHER": 1,
+        "OTHER_SOURCE_VISIT_BEFORE_TARGET": 1,
+    }
+    assert report["unowned_kt_frozen_source_syntax_disjoint"] == {
+        "NOT_CANONICAL_IMPORTED_KT_SYNTAX": 1,
+    }
+    assert report["site_only_folder_without_kt"] == 1
+    assert report["same_site_other_case_pairs_reviewed"] == 2
+    assert calls == {"year": 2, "children": 112}
+    assert report["additional_sql_queries_after_v102"] == 0
+    assert report["additional_smb_calls_after_v105"] == 0
+    assert report["direct_case_lineage_evidence_observed"] is False
+    assert report["decision_relationship_evidence_observed"] is False
+    assert report["case_to_folder_assignment_authorized"] is False
+    serialized = json.dumps(report)
+    for secret in ("KT-2999", "KT-2998", "KT-77777", "ID-30", "ID-31"):
+        assert secret not in serialized
 
 
 def test_v106_helper_classification_guards():

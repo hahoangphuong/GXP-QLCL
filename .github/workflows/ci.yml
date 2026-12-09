@@ -81,6 +81,23 @@ jobs:
           print("V118_DRAFT_DENY_ALL_CONTRACT=PASS")
           PY
 
+      - name: Validate V134 untrusted directory source receipt (100 no-skip cases)
+        run: |
+          set -euo pipefail
+          python -m pytest -q -p no:cacheprovider \
+            tests/test_legacy_reconciliation_v134_untrusted_directory_receipt.py \
+            | tee "${RUNNER_TEMP}/v134-directory-receipt.log"
+          python - <<'PY'
+          import os,re
+          from pathlib import Path
+          raw=(Path(os.environ["RUNNER_TEMP"])/"v134-directory-receipt.log").read_text()
+          assert re.search(r"(?m)^100 passed in [0-9.]+s\s*$",raw),(
+              "V134 requires 100 source-receipt denial tests without skips"
+          )
+          assert not re.search(r"(?mi)^\d+ (skipped|failed|deselected|error)s?\b",raw)
+          print("V134_UNTRUSTED_DIRECTORY_RECEIPT_DENY_ALL=PASS")
+          PY
+
       - name: Validate V133 untrusted account-link graph (100 no-skip cases)
         run: |
           set -euo pipefail

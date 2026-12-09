@@ -8,7 +8,7 @@ from __future__ import annotations
 from datetime import datetime
 
 from sqlalchemy import (
-    CheckConstraint, DateTime, ForeignKey, Index, Integer, String, Text,
+    CheckConstraint, DateTime, ForeignKey, ForeignKeyConstraint, Index, Integer, String, Text,
     UniqueConstraint, text,
 )
 from sqlalchemy.orm import Mapped, mapped_column
@@ -122,9 +122,7 @@ class LegacyReconciliationReviewEvent(UUIDPrimaryKeyMixin, Base):
         ForeignKey("legacy_reconciliation_review.id"), nullable=False
     )
     sequence_no: Mapped[int] = mapped_column(Integer, nullable=False)
-    previous_event_id: Mapped[str | None] = mapped_column(
-        ForeignKey("legacy_reconciliation_review_event.id"), nullable=True
-    )
+    previous_event_id: Mapped[str | None] = mapped_column(nullable=True)
     event_type: Mapped[str] = mapped_column(String(32), nullable=False)
     actor_user_id: Mapped[str] = mapped_column(
         ForeignKey("app_user.id"), nullable=False
@@ -137,6 +135,14 @@ class LegacyReconciliationReviewEvent(UUIDPrimaryKeyMixin, Base):
     __table_args__ = (
         UniqueConstraint("review_id", "sequence_no",
                          name="uq_legacy_review_event_sequence"),
+        UniqueConstraint("review_id", "id",
+                         name="uq_legacy_review_event_identity_scope"),
+        ForeignKeyConstraint(
+            ["review_id", "previous_event_id"],
+            ["legacy_reconciliation_review_event.review_id",
+             "legacy_reconciliation_review_event.id"],
+            name="fk_legacy_review_event_same_review_previous",
+        ),
         UniqueConstraint("previous_event_id",
                          name="uq_legacy_review_event_successor"),
         Index("ix_legacy_review_event_review", "review_id"),

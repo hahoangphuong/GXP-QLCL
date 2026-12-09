@@ -1910,3 +1910,17 @@ V83 extends that existing source-bound `classify_minutes_owner` comparison to th
 The source-bound classification distinguishes exact preservation, unmatched source raw, missing/different child sequence, date/time/precision/format discrepancies, unresolved source and empty dates. It reuses the existing source-parser and canonical-owner comparison without introducing a second parser or inferring a QĐKT from a BBKT. It produces only aggregate counts—no case identifiers, source strings, dates or personal data—and does not mutate case state, canonical fields, underlying PDFs or any historical record.
 
 V83 requires exact-head CI success and one pinned read-only VM qualification. PR #755 remains Draft; no merge, migration, history write or deploy.
+
+
+## V84 — V83 VM evidence, CI repairs, and 152 unparsed-but-preserved B. bản forms
+
+V83 VM qualification at exact candidate `59b47b727de257075b3a94990888bc5d13df2550` PASS on 1,496 frozen Case, no database writes or active-release change. The source-bound minutes result for all **276** Case without a recorded InspectionDecision:
+- 82 exact structured source/children (`EXACT_TEXT=72`, `EMPTY_BOTH=10` QĐKT source cohort);
+- 152 `SOURCE_UNPARSED_RAW_PRESERVED` (`EXACT_TEXT=23`, `EMPTY_BOTH=129`), with entire raw B. bản field retained but source parser returning no ordered date occurrence;
+- 42 `SOURCE_EMPTY_TARGET_EMPTY` (all in `EMPTY_BOTH` QĐKT group).
+
+These 152 values **cannot safely be labeled erroneous dates**, since the original `B. bản` may contain document references, free-form text, mixed content or sentinel syntax. We must not silently turn them into minutes dates or conclude that signed minutes exist. V83 GitHub CI `48219162706` FAILED in two deterministic backend tests despite VM PASS: the V77 invalid recorded-decision count error expected `BLOCKED=V77_RECORDED_DECISION_COUNT` while the stable inherited V73 gate now raises `BLOCKED=V73_RECORDED_DECISION_COUNT`; V82's missing-minutes child-count regression expected the original V82 guard while V83's full-cohort check raised its new V83 label first. V84 preserves the V82 error for missing-scalar cases, retains the V73 malformed-count error contract and corrects the inherited synthetic expectation; no fail-closed condition is weakened.
+
+V84 adds `decision_unparsed_minutes_source_shapes`: a **syntax-only** classification of the 152 values by QĐKT cohort and safe broad bins: sentinel, date-like but unsupported syntax, other digit-bearing text, alphabetic-only text, other symbols. This is explicitly NOT a new B. bản parser, not a date interpreter or legal-document classifier, and does not print Case identifiers, exact source strings, parsed dates or private details. Marginals must match `SOURCE_UNPARSED_RAW_PRESERVED` exactly within 95/181 cohort. Regression tests assert representative syntax cases, invalid inputs, source-raw integrity and already-valid date materialization.
+
+Any V84 totals require exact-head CI SUCCESS and a source-pinned read-only rehearsal VM replay. PR #755 remains Draft; no historical write, backfill, migration, merge or deploy is approved.

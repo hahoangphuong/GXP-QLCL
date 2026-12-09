@@ -98,12 +98,14 @@ def classify_visits(source: str | None, owner: dict, segments: list[dict]) -> st
     parsed = parse_legacy_inspection_periods(source)
     source_state = parsed.state.value
     canonical_state = str(owner.get("inspection_period_state") or "")
-    if canonical_state != source_state:
+    state_missing = not canonical_state
+    if canonical_state and canonical_state != source_state:
         return "VISIT_STATE_DIFFERENT_REVIEW"
     if parsed.state != InspectionPeriodSourceState.KNOWN:
         if segments or _present(owner.get("inspected_on")) or _present(owner.get("inspected_to_on")):
             return "VISIT_UNPARSED_TARGET_DATES_REVIEW"
-        return "VISIT_SOURCE_NONKNOWN_STATE_PRESERVED"
+        return ("VISIT_CANONICAL_STATE_MISSING_NO_DATES" if state_missing
+                else "VISIT_SOURCE_NONKNOWN_STATE_PRESERVED")
     if len(segments) != len(parsed.segments):
         return "VISIT_SEGMENT_COUNT_DIFFERENT"
     for real, expected in zip(segments, parsed.segments):
@@ -118,7 +120,7 @@ def classify_visits(source: str | None, owner: dict, segments: list[dict]) -> st
             return "VISIT_SINGLETON_SCALAR_DIFFERENT"
     elif _present(owner.get("inspected_on")) or _present(owner.get("inspected_to_on")):
         return "VISIT_MULTISEGMENT_SCALAR_PRESENT_REVIEW"
-    return "VISIT_EXACT"
+    return "VISIT_CANONICAL_STATE_MISSING_SEGMENTS_EXACT" if state_missing else "VISIT_EXACT"
 
 
 def source_cases(snapshot: dict) -> dict[int, dict]:
@@ -159,6 +161,10 @@ def audit_fields(source: dict[int, dict], rows: list[dict], segments: list[dict]
     for group in child_map.values():
         group.sort(key=lambda r: (r["ordinal"] is None, r["ordinal"] or 0))
     counts: dict[str, Counter[str]] = {field: Counter() for field in FACT_OWNERS}
+    visit_state_source = Counter()
+    visit_state_canonical = Counter()
+    text_source_kind_by_field = {name: Counter() for name in
+        ("assessment_result", "decision_reference", "outcome_result")}
     owner_discrepancies = Counter()
     for ident, row in source.items():
         matches = by_case.get(ident, [])
@@ -168,12 +174,21 @@ def audit_fields(source: dict[int, dict], rows: list[dict], segments: list[dict]
                 counts[field]["CASE_OWNER_NOT_UNIQUE"] += 1
             continue
         canonical = matches[0]
+        source_visit_state = parse_legacy_inspection_periods(row.get("inspected_at")).state.value
+        actual_visit_state = canonical.get("inspection_period_state")
+        visit_state_source[source_visit_state] += 1
+        visit_state_canonical[(str(actual_visit_state) if actual_visit_state else "NULL")] += 1
         for field, counter in counts.items():
             owner_key = ROW_OWNER[field]
             if canonical.get(owner_key) is None:
                 counter["CHILD_OWNER_MISSING"] += 1
                 continue
             value = row.get(SOURCE_KEYS[field])
+            if field in text_source_kind_by_field:
+                source_kind = ("EMPTY" if not _present(value)
+                               else "DASH_SENTINEL" if str(value).strip() == "-"
+                               else "PRESENT_OTHER")
+                text_source_kind_by_field[field][source_kind] += 1
             if field in {"submitted_on", "assessed_on"}:
                 result = classify_date(value, canonical.get(field))
             elif field == "inspection_visits":
@@ -189,6 +204,11 @@ def audit_fields(source: dict[int, dict], rows: list[dict], segments: list[dict]
         "source_owner_cardinality": dict(sorted(owner_discrepancies.items())),
         "field_owners": FACT_OWNERS,
         "field_classes": {f: dict(sorted(c.items())) for f, c in counts.items()},
+        "visit_source_state_counts": dict(sorted(visit_state_source.items())),
+        "visit_canonical_state_counts": dict(sorted(visit_state_canonical.items())),
+        "text_source_kind_counts": {
+            f: dict(sorted(c.items())) for f, c in text_source_kind_by_field.items()
+        },
         "legacy_case_ids_exported": 0,
         "source_values_exported": False,
         "historical_edits_reviewed": False,

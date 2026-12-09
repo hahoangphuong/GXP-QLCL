@@ -248,6 +248,8 @@ def audit_fields(source: dict[int, dict], rows: list[dict], segments: list[dict]
                         alternate_owner_matches[field][alternative] += 1
     if any(sum(c.values()) != len(source) for c in counts.values()):
         raise ValueError("BLOCKED=V64_CLASSIFICATION_SCOPE")
+    if sum(visit_storage_shapes.values()) != visit_state_source.get(InspectionPeriodSourceState.KNOWN.value, 0):
+        raise ValueError("BLOCKED=V67_VISIT_STORAGE_SCOPE")
     return {
         "status": "V64_BUSINESS_FACT_PARITY_READ_ONLY",
         "snapshot_case_scope": len(source),

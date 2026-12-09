@@ -278,14 +278,39 @@ def test_v102_injection_is_data_and_bad_root_fails_closed(tmp_path):
         _runtime_storage_env(str(p))
 
 
-@pytest.mark.parametrize("timeout", ["0", "16", "-1", "word", "9999999999999999999999"])
-def test_v102_smb_timeout_cap(tmp_path, timeout):
+@pytest.mark.parametrize("configured,expected", [
+    ("1", "1"), ("8", "8"), ("15", "8"), ("60", "8"), ("120", "8"),
+])
+def test_v102_operational_timeout_is_capped_in_memory_only(tmp_path, configured, expected):
+    p = tmp_path / "runtime.env"
+    p.write_text(
+        "STORAGE_CLASS=synology_smb\n"
+        "STORAGE_INSPECTION_ROOT='\\\\\\\\nas\\\\share\\\\inspections'\n"
+        f"SMB_CONNECTION_TIMEOUT_SECONDS={configured}\n", encoding="utf-8")
+    before = p.read_bytes()
+    assert _runtime_storage_env(str(p))["SMB_CONNECTION_TIMEOUT_SECONDS"] == expected
+    assert p.read_bytes() == before
+
+
+@pytest.mark.parametrize("timeout", ["0", "-1", "word", "9999999999999999999999"])
+def test_v102_invalid_operational_timeout_fail_closed(tmp_path, timeout):
     p = tmp_path / "runtime.env"
     p.write_text(
         "STORAGE_CLASS=synology_smb\n"
         "STORAGE_INSPECTION_ROOT='\\\\\\\\nas\\\\share\\\\inspections'\n"
         f"SMB_CONNECTION_TIMEOUT_SECONDS={timeout}\n", encoding="utf-8")
-    with pytest.raises(ValueError, match="BLOCKED=V102_SMB_NUMERIC_CONFIG"):
+    with pytest.raises(ValueError, match="BLOCKED=V102_SMB_TIMEOUT_INVALID"):
+        _runtime_storage_env(str(p))
+
+
+@pytest.mark.parametrize("port", ["0", "65536", "word", "-445", "999999999999999999"])
+def test_v102_invalid_port_fail_closed(tmp_path, port):
+    p = tmp_path / "runtime.env"
+    p.write_text(
+        "STORAGE_CLASS=synology_smb\n"
+        "STORAGE_INSPECTION_ROOT='\\\\\\\\nas\\\\share\\\\inspections'\n"
+        f"SMB_PORT={port}\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="BLOCKED=V102_SMB_PORT_INVALID"):
         _runtime_storage_env(str(p))
 
 

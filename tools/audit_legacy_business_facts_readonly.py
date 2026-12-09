@@ -134,6 +134,43 @@ def classify_visits(source: str | None, owner: dict, segments: list[dict]) -> st
     return "VISIT_CANONICAL_STATE_MISSING_SEGMENTS_EXACT" if state_missing else "VISIT_EXACT"
 
 
+def classify_legacy_scalar_evidence(source: str | None, owner: dict, segments: list[dict]) -> str | None:
+    """Compare historical scalar dates with source segments without approving child data.
+
+    This aggregate-only diagnostic does not imply a historical backfill.
+    For multi-period source cells, any scalar projection is ambiguous and is
+    deliberately never called exact, even if it resembles one source segment.
+    """
+    parsed = parse_legacy_inspection_periods(source)
+    if parsed.state != InspectionPeriodSourceState.KNOWN:
+        return None
+    if segments:
+        return "CHILD_SEGMENTS_PRESENT"
+    start_raw = owner.get("inspected_on")
+    end_raw = owner.get("inspected_to_on")
+    has_start = _present(start_raw)
+    has_end = _present(end_raw)
+    if not has_start and not has_end:
+        return "NO_SCALARS"
+    start = _date_stamp(start_raw) if has_start else None
+    end = _date_stamp(end_raw) if has_end else None
+    if (has_start and start is None) or (has_end and end is None):
+        return "SCALAR_DATE_INVALID_REVIEW"
+    if len(parsed.segments) != 1:
+        return "MULTI_SOURCE_SCALAR_AMBIGUOUS_REVIEW"
+    expected = parsed.segments[0]
+    expected_start = expected.started_on.isoformat()
+    expected_end = expected.ended_on.isoformat()
+    if has_start and has_end:
+        return ("SINGLE_BOTH_EXACT" if start == expected_start and end == expected_end
+                else "SINGLE_BOTH_DIFFERENT_REVIEW")
+    if has_start:
+        return ("SINGLE_START_ONLY_EXACT" if start == expected_start
+                else "SINGLE_START_ONLY_DIFFERENT_REVIEW")
+    return ("SINGLE_END_ONLY_EXACT" if end == expected_end
+            else "SINGLE_END_ONLY_DIFFERENT_REVIEW")
+
+
 def source_cases(snapshot: dict) -> dict[int, dict]:
     """Reuse V63 FK proof to scope the 1,496 Case cohort."""
     sheets = snapshot.get("sheets", snapshot)
@@ -175,6 +212,7 @@ def audit_fields(source: dict[int, dict], rows: list[dict], segments: list[dict]
     visit_state_source = Counter()
     visit_state_canonical = Counter()
     visit_storage_shapes = Counter()
+    visit_scalar_evidence = Counter()
     text_source_kind_by_field = {name: Counter() for name in
         ("assessment_result", "decision_reference", "outcome_result")}
     alternate_owner_matches = {name: Counter() for name in text_source_kind_by_field}
@@ -207,6 +245,10 @@ def audit_fields(source: dict[int, dict], rows: list[dict], segments: list[dict]
         # Aggregate-only storage diagnostics: never export Case IDs or dates.
         if source_visit_state == InspectionPeriodSourceState.KNOWN.value:
             child_segments = child_map[canonical["outcome_id"]] if canonical.get("outcome_id") is not None else []
+            scalar_kind = classify_legacy_scalar_evidence(row.get("inspected_at"), canonical, child_segments)
+            if scalar_kind is None:
+                raise ValueError("BLOCKED=V68_SCALAR_CLASSIFICATION_MISSING")
+            visit_scalar_evidence[scalar_kind] += 1
             has_start = _present(canonical.get("inspected_on"))
             has_end = _present(canonical.get("inspected_to_on"))
             if child_segments:
@@ -250,6 +292,8 @@ def audit_fields(source: dict[int, dict], rows: list[dict], segments: list[dict]
         raise ValueError("BLOCKED=V64_CLASSIFICATION_SCOPE")
     if sum(visit_storage_shapes.values()) != visit_state_source.get(InspectionPeriodSourceState.KNOWN.value, 0):
         raise ValueError("BLOCKED=V67_VISIT_STORAGE_SCOPE")
+    if sum(visit_scalar_evidence.values()) != sum(visit_storage_shapes.values()):
+        raise ValueError("BLOCKED=V68_SCALAR_EVIDENCE_SCOPE")
     return {
         "status": "V64_BUSINESS_FACT_PARITY_READ_ONLY",
         "snapshot_case_scope": len(source),
@@ -259,6 +303,7 @@ def audit_fields(source: dict[int, dict], rows: list[dict], segments: list[dict]
         "visit_source_state_counts": dict(sorted(visit_state_source.items())),
         "visit_canonical_state_counts": dict(sorted(visit_state_canonical.items())),
         "visit_storage_shape_counts": dict(sorted(visit_storage_shapes.items())),
+        "visit_scalar_source_comparison_counts": dict(sorted(visit_scalar_evidence.items())),
         "visit_materialization_class_counts": {
             "source_known_target_unmaterialized_review": counts["inspection_visits"].get(
                 "VISIT_CANONICAL_UNMATERIALIZED_REVIEW", 0),

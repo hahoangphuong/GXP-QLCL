@@ -1,0 +1,275 @@
+"""V112 PostgreSQL-only, CI-service-only ledger integrity qualification.
+
+Never invoke against rehearsal, VM, staging or production. It creates and
+drops one random schema inside the isolated GitHub Actions disposable Postgres
+service DB. No file or SMB I/O and no alembic upgrade on any existing schema.
+"""
+from __future__ import annotations
+
+import importlib.util
+import os
+from pathlib import Path
+from threading import Event, Thread
+from uuid import uuid4
+
+import pytest
+import sqlalchemy as sa
+from sqlalchemy.engine import make_url
+from sqlalchemy.exc import DBAPIError, IntegrityError
+from alembic.migration import MigrationContext
+from alembic.operations import Operations
+
+ROOT = Path(__file__).resolve().parents[1]
+DATABASE_NAME = "gxp_qlcl_test"
+REVISION_FILE = ROOT / "migrations/versions/20261209_0035_legacy_reconciliation_review_ledger.py"
+
+
+def _guard():
+    if os.environ.get("GXP_V112_DISPOSABLE_POSTGRES") != "1":
+        pytest.skip("V112 requires explicit disposable PostgreSQL opt-in")
+    assert os.environ.get("GITHUB_ACTIONS") == "true", "V112 is CI-service-only"
+    url = make_url(os.environ["DATABASE_URL"])
+    assert url.get_backend_name() == "postgresql"
+    assert url.host == "127.0.0.1" and url.port == 5432
+    assert url.database == DATABASE_NAME
+    assert url.username == "postgres" and url.password == "postgres"
+    return url
+
+
+def _revision():
+    spec = importlib.util.spec_from_file_location("v112_revision0035", REVISION_FILE)
+    module = importlib.util.module_from_spec(spec)
+    assert spec and spec.loader
+    spec.loader.exec_module(module)
+    assert module.revision == "20261209_0035"
+    assert module.down_revision == "20261125_0034"
+    return module
+
+
+def _insert_review(conn, review_id, *, case_id="case-id", sha="a" * 64):
+    conn.execute(sa.text("""
+        INSERT INTO legacy_reconciliation_review
+            (id,case_id,site_id,source_snapshot_sha256,evidence_route,opened_by_user_id)
+        VALUES (:id,:case,'site-id',:sha,'EXACT_IDENTITY_FOLDER_METADATA_ONLY','user-id')
+    """), {"id": review_id, "case": case_id, "sha": sha})
+
+
+def _insert_event(conn, event_id, review_id, number=1, previous=None, kind="INTAKE_RECORDED"):
+    conn.execute(sa.text("""
+        INSERT INTO legacy_reconciliation_review_event
+            (id,review_id,sequence_no,previous_event_id,event_type,actor_user_id,rationale)
+        VALUES (:id,:review,:seq,:prev,:kind,'user-id','synthetic justification')
+    """), {"id": event_id, "review": review_id, "seq": number,
+           "prev": previous, "kind": kind})
+
+
+@pytest.fixture(scope="module")
+def pg():
+    url = _guard()
+    schema = "v112_" + uuid4().hex[:16]
+    # This schema is not 'public', and never names a VM or rehearsal database.
+    admin = sa.create_engine(url, isolation_level="AUTOCOMMIT", future=True)
+    scoped = None
+    try:
+        with admin.connect() as conn:
+            assert conn.scalar(sa.text("SELECT current_database()")) == DATABASE_NAME
+            conn.exec_driver_sql('CREATE SCHEMA "' + schema + '"')
+        scoped = sa.create_engine(
+            url, future=True,
+            connect_args={"options": "-csearch_path=" + schema},
+            pool_size=3, max_overflow=2,
+        )
+        with scoped.begin() as conn:
+            assert conn.scalar(sa.text("SELECT current_schema()")) == schema
+            for parent in ("case", "site", "app_user"):
+                conn.exec_driver_sql(
+                    'CREATE TABLE "' + parent + '" (id UUID PRIMARY KEY)'
+                )
+            ids = {
+                "case-id": str(uuid4()),
+                "site-id": str(uuid4()),
+                "user-id": str(uuid4()),
+            }
+            for parent, alias in (("case", "case-id"), ("site", "site-id"),
+                                  ("app_user", "user-id")):
+                conn.execute(sa.text(
+                    'INSERT INTO "' + parent + '" (id) VALUES (:id)'
+                ), {"id": ids[alias]})
+            revision = _revision()
+            with Operations.context(MigrationContext.configure(conn)):
+                revision.upgrade()
+        yield scoped, schema, ids
+    finally:
+        if scoped is not None:
+            scoped.dispose()
+        with admin.connect() as conn:
+            conn.exec_driver_sql('DROP SCHEMA IF EXISTS "' + schema + '" CASCADE')
+        admin.dispose()
+
+
+def _review(conn, ids, review_id, *, snapshot="a" * 64):
+    conn.execute(sa.text("""
+        INSERT INTO legacy_reconciliation_review
+          (id,case_id,site_id,source_snapshot_sha256,evidence_route,opened_by_user_id)
+        VALUES (:id,:case,:site,:sha,'EXACT_IDENTITY_FOLDER_METADATA_ONLY',:user)
+    """), {"id": review_id, "case": ids["case-id"],
+           "site": ids["site-id"], "sha": snapshot, "user": ids["user-id"]})
+
+
+def _event(conn, ids, review_id, event_id, number=1, previous=None, kind="INTAKE_RECORDED"):
+    conn.execute(sa.text("""
+        INSERT INTO legacy_reconciliation_review_event
+          (id,review_id,sequence_no,previous_event_id,event_type,actor_user_id,rationale)
+        VALUES (:id,:review,:seq,:prev,:type,:user,'synthetic review')
+    """), {"id": event_id, "review": review_id, "seq": number,
+           "prev": previous, "type": kind, "user": ids["user-id"]})
+
+
+def test_v112_postgres_constraints_triggers_concurrency_and_downgrade(pg):
+    engine, schema, ids = pg
+    revision = _revision()
+    with engine.connect() as conn:
+        assert conn.scalar(sa.text("SELECT current_schema()")) == schema
+        assert set(revision.TABLES).issubset(set(sa.inspect(conn).get_table_names()))
+        assert conn.scalar(sa.text("""
+            SELECT count(*) FROM pg_trigger t
+            JOIN pg_class c ON c.oid=t.tgrelid
+            JOIN pg_namespace n ON n.oid=c.relnamespace
+            WHERE n.nspname=:schema AND NOT t.tgisinternal
+              AND t.tgname LIKE 'trg_legacy_reconciliation_%_append_only'
+        """), {"schema": schema}) == 3
+        for table in revision.TABLES:
+            assert conn.scalar(sa.text("SELECT count(*) FROM " + table)) == 0
+
+    review1, review2, event1, event2, event3 = [str(uuid4()) for _ in range(5)]
+    with engine.begin() as conn:
+        _review(conn, ids, review1, snapshot="a" * 64)
+        _review(conn, ids, review2, snapshot="b" * 64)
+        _event(conn, ids, review1, event1)
+
+    # Test invalid writes without changing real table state.
+    checks = [
+        ("UPDATE legacy_reconciliation_review SET intake_version=2", "LEGACY_RECONCILIATION_APPEND_ONLY"),
+        ("DELETE FROM legacy_reconciliation_review WHERE id=:review", "LEGACY_RECONCILIATION_APPEND_ONLY"),
+        ("UPDATE legacy_reconciliation_review_event SET event_type='REVIEW_NOTE'", "LEGACY_RECONCILIATION_APPEND_ONLY"),
+        ("DELETE FROM legacy_reconciliation_review_event WHERE id=:event", "LEGACY_RECONCILIATION_APPEND_ONLY"),
+        ("""INSERT INTO legacy_reconciliation_review_event
+          (id,review_id,sequence_no,previous_event_id,event_type,actor_user_id,rationale)
+          VALUES (:newid,:review2,2,:event,'REVIEW_NOTE',:user,'cross review')""",
+          "fk_legacy_review_event_same_review_previous"),
+        ("""INSERT INTO legacy_reconciliation_review_event
+          (id,review_id,sequence_no,event_type,actor_user_id,rationale)
+          VALUES (:newid,:review,1,'REVIEW_NOTE',:user,'duplicate')""",
+          "uq_legacy_review_event_sequence"),
+        ("""INSERT INTO legacy_reconciliation_review_event
+          (id,review_id,sequence_no,event_type,actor_user_id,rationale)
+          VALUES (:newid,:review,2,'APPROVED',:user,'fake approval')""",
+          "legacy_review_event_type_known"),
+        ("""INSERT INTO legacy_reconciliation_evidence
+          (id,review_id,evidence_kind,claimed_content_sha256,source_system,
+           source_reference,verification_status,recorded_by_user_id)
+          VALUES (:newid,:review,'ISSUED_DECISION',:sha,'synthetic','source',
+                  'VERIFIED',:user)""", "legacy_evidence_unverified_only"),
+    ]
+    for sql, expected in checks:
+        with engine.connect() as conn:
+            trans = conn.begin()
+            try:
+                with pytest.raises(DBAPIError) as exc:
+                    conn.execute(sa.text(sql), {
+                        "review": review1, "review2": review2,
+                        "event": event1, "newid": str(uuid4()),
+                        "user": ids["user-id"], "sha": "a" * 64,
+                    })
+                assert expected in str(exc.value)
+            finally:
+                trans.rollback()
+
+    # The draft downgrade must refuse a nonempty ledger before dropping data.
+    with engine.connect() as conn:
+        trans = conn.begin()
+        try:
+            with Operations.context(MigrationContext.configure(conn)):
+                with pytest.raises(RuntimeError, match="V111_LEDGER_DOWNGRADE_REQUIRES_EMPTY_TABLES"):
+                    revision.downgrade()
+        finally:
+            trans.rollback()
+    with engine.connect() as conn:
+        assert set(revision.TABLES).issubset(sa.inspect(conn).get_table_names())
+
+    # Two concurrent writers compete for the SAME (review_id, sequence_no).
+    # First transaction is held until the second attempts the insert. PG must
+    # block and eventually reject the duplicate, never append two successors.
+    first_has_inserted = Event()
+    second_has_started = Event()
+    first_can_commit = Event()
+    second_errors = []
+
+    def first_writer():
+        with engine.begin() as conn:
+            _event(conn, ids, review1, event2, number=2, previous=event1,
+                   kind="REVIEW_NOTE")
+            first_has_inserted.set()
+            assert first_can_commit.wait(timeout=12)
+
+    def second_writer():
+        assert first_has_inserted.wait(timeout=12)
+        with engine.connect() as conn:
+            tx = conn.begin()
+            try:
+                conn.exec_driver_sql("SET LOCAL lock_timeout = '5s'")
+                second_has_started.set()
+                _event(conn, ids, review1, event3, number=2, previous=event1,
+                       kind="REVIEW_NOTE")
+                second_errors.append("UNEXPECTED_ACCEPT")
+            except DBAPIError:
+                second_errors.append("UNIQUE_CONFLICT_OR_LOCK_TIMEOUT")
+            finally:
+                tx.rollback()
+
+    first = Thread(target=first_writer, daemon=True)
+    second = Thread(target=second_writer, daemon=True)
+    first.start()
+    second.start()
+    assert second_has_started.wait(timeout=12)
+    first_can_commit.set()
+    first.join(timeout=15)
+    second.join(timeout=15)
+    assert not first.is_alive() and not second.is_alive()
+    assert second_errors == ["UNIQUE_CONFLICT_OR_LOCK_TIMEOUT"]
+    with engine.connect() as conn:
+        assert conn.scalar(sa.text(
+            "SELECT count(*) FROM legacy_reconciliation_review_event "
+            "WHERE review_id=:review AND sequence_no=2"
+        ), {"review": review1}) == 1
+        assert conn.scalar(sa.text(
+            "SELECT count(*) FROM legacy_reconciliation_review_event "
+            "WHERE review_id=:review"
+        ), {"review": review2}) == 0
+
+    # Empty-only downgrade: isolated new schema is used in a separate test,
+    # since this schema contains meaningful synthetic rows by design.
+
+
+def test_v112_empty_ledger_downgrade_reupgrade(pg):
+    engine, schema, ids = pg
+    revision = _revision()
+    # Do not downgrade the populated main test schema. Use savepoint-safe
+    # transactional TRUNCATE in a rollback-only transaction: upgrade/downgrade
+    # is never executed on the real nonempty tables.
+    with engine.connect() as conn:
+        transaction = conn.begin()
+        try:
+            conn.exec_driver_sql(
+                "TRUNCATE TABLE legacy_reconciliation_review_event, "
+                "legacy_reconciliation_evidence, legacy_reconciliation_review CASCADE"
+            )
+            with Operations.context(MigrationContext.configure(conn)):
+                revision.downgrade()
+                assert not set(revision.TABLES).intersection(sa.inspect(conn).get_table_names())
+                revision.upgrade()
+                assert set(revision.TABLES).issubset(sa.inspect(conn).get_table_names())
+        finally:
+            transaction.rollback()
+    with engine.connect() as conn:
+        assert set(revision.TABLES).issubset(sa.inspect(conn).get_table_names())

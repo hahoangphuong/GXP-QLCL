@@ -83,3 +83,21 @@ checks. Synthetic regression covers unmatched initial apostrophe/double
 quote, equal signs, whitespace, shell metacharacters and backslashes as raw
 password data. VM and Synology qualification must be re-run; the earlier
 quoting block does not itself prove authentication will succeed.
+
+## Follow-up: actual VM UNC preflight mismatch (2026-12-09)
+
+The next operator structure-only diagnostic confirmed three configured roots are
+UNC-prefixed and `STORAGE_CLASS=synology_smb`, while the V102-only validator
+reported `INSPECTION_ROOT_NOT_UNC`. This means its stricter combination of
+component checks and a global forward-slash ban rejected the configuration;
+it does **not** independently identify the exact interior character nor prove
+that any remote share is reachable.
+
+The production SMB adapter in `backend/app/storage/smb.py` requires a
+double-backslash prefix and at least server/share components, but does not
+ban `/` within further configured subfolder text. V102 now mirrors the
+adapter's host/share preflight rather than replacing or rewriting the runtime
+path. It does not silently switch to a local filesystem, bridge adapter or
+different configured root. Synthetic positive and negative UNC tests cover
+mixed separators and missing host/share. Actual SMB operations may still
+fail safely and must be reported as an unresolved storage capability.

@@ -41,6 +41,7 @@ def canonical_row():
         "outcome_result": "A",
         "recorded_decision_count": 0,
         "recorded_decision_references": [],
+        "recorded_decision_document_binding_count": 0,
     }
 
 
@@ -664,3 +665,74 @@ def test_v73_recorded_decision_not_inferred_from_plan_reference():
     assert report["decision_recorded_source_profile"] == {
         "ZERO__NO_RECORDED_DECISION_SOURCE": 1
     }
+
+
+@pytest.mark.parametrize("record_count,refs,plan_refs,binding_count,expected", [
+    (0, [], ["OTHER"], 0,
+     "ZERO__NO_RECORDED_DECISION__NO_PDF_BINDING"),
+    (1, ["OTHER"], ["OTHER"], 0,
+     "ONE__PLAN_MATCHES_RECORDED_STRING__NO_PDF_BINDING"),
+    (1, ["OTHER"], ["DIFFERENT"], 0,
+     "ONE__PLAN_DIFFERS_FROM_RECORDED_STRING__NO_PDF_BINDING"),
+    (1, ["OTHER"], ["OTHER"], 1,
+     "ONE__PLAN_MATCHES_RECORDED_STRING__ALL_DECISIONS_PDF_BOUND_METADATA_ONLY"),
+    (2, ["A", "B"], ["B"], 1,
+     "MULTIPLE__PLAN_MATCHES_RECORDED_STRING__SOME_DECISIONS_PDF_BOUND_METADATA_ONLY"),
+    (2, ["A", "B"], ["C"], 2,
+     "MULTIPLE__PLAN_DIFFERS_FROM_RECORDED_STRING__ALL_DECISIONS_PDF_BOUND_METADATA_ONLY"),
+])
+def test_v74_decision_projection_document_binding_layers(
+    record_count, refs, plan_refs, binding_count, expected
+):
+    canonical = canonical_row()
+    canonical.update(
+        decision_reference=None,
+        recorded_decision_count=record_count,
+        recorded_decision_references=refs,
+        plan_decision_references=plan_refs,
+        recorded_decision_document_binding_count=binding_count,
+    )
+    report = audit_fields({1: source_row()}, [canonical], segments_single())
+    assert report["decision_document_provenance_matrix"] == {expected: 1}
+    assert report["field_classes"]["decision_reference"] == {
+        "SOURCE_PRESENT_TARGET_EMPTY": 1
+    }
+    assert report["historical_writes_authorized"] == 0
+
+
+@pytest.mark.parametrize("record_count,binding_count,expected", [
+    (0, 1, "BLOCKED=V74_DOCUMENT_BINDING_CARDINALITY"),
+    (1, 2, "BLOCKED=V74_DOCUMENT_BINDING_CARDINALITY"),
+    (1, None, "BLOCKED=V74_DOCUMENT_BINDING_COUNT"),
+    (1, -1, "BLOCKED=V74_DOCUMENT_BINDING_COUNT"),
+    (1, True, "BLOCKED=V74_DOCUMENT_BINDING_COUNT"),
+])
+def test_v74_invalid_document_binding_counts_fail_closed(
+    record_count, binding_count, expected
+):
+    canonical = canonical_row()
+    canonical.update(
+        decision_reference=None,
+        recorded_decision_count=record_count,
+        recorded_decision_references=["OTHER"] if record_count else [],
+        plan_decision_references=["OTHER"],
+        recorded_decision_document_binding_count=binding_count,
+    )
+    with pytest.raises(ValueError, match=expected):
+        audit_fields({1: source_row()}, [canonical], segments_single())
+
+
+def test_v74_plan_reference_does_not_imply_persisted_document_binding():
+    canonical = canonical_row()
+    canonical.update(
+        decision_reference=None,
+        recorded_decision_count=1,
+        recorded_decision_references=["OTHER"],
+        plan_decision_references=["OTHER"],
+        recorded_decision_document_binding_count=0,
+    )
+    report = audit_fields({1: source_row()}, [canonical], segments_single())
+    assert report["decision_document_provenance_matrix"] == {
+        "ONE__PLAN_MATCHES_RECORDED_STRING__NO_PDF_BINDING": 1
+    }
+    assert report["database_writes"] == 0

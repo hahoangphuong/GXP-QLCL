@@ -106,7 +106,7 @@ def test_v137_sixteen_shape_and_side_effect_noninterference(scenario):
         caller_epoch=object(), proposed_replay_state={"seen": False},
     )
     assert repr(untrusted) == before
-    assert response["claim_shape_bounded"] is (type(untrusted) is dict and
+    assert response["claim_shape_bounded"] is (untrusted is None or (type(untrusted) is dict and
         len(untrusted) <= 32 and all(type(key) is str and
-        0 < len(key) <= 256 for key in untrusted))
+        0 < len(key) <= 256 for key in untrusted)))
     assert_quarantine(response)

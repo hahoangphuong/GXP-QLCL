@@ -346,15 +346,24 @@ def test_v114_readonly_operational_role_cannot_mutate_or_bypass_ledger(pg):
                     '" TO "' + role + '"'
                 )
 
-        denied_sql = (
+        # Exercise every ledger table, not only the intake anchor.
+        denied_sql = [
             "CREATE TABLE v114_unauthorized (id int)",
+            "SET ROLE postgres",
             "ALTER TABLE legacy_reconciliation_review DISABLE TRIGGER ALL",
+            "ALTER TABLE legacy_reconciliation_evidence DISABLE TRIGGER ALL",
+            "ALTER TABLE legacy_reconciliation_review_event DISABLE TRIGGER ALL",
             "DROP TABLE legacy_reconciliation_review",
-            "INSERT INTO legacy_reconciliation_review (id) VALUES (:fake_id)",
-            "UPDATE legacy_reconciliation_review SET intake_version=2",
-            "DELETE FROM legacy_reconciliation_review",
-            "TRUNCATE TABLE legacy_reconciliation_review",
-        )
+            "DROP TABLE legacy_reconciliation_evidence",
+            "DROP TABLE legacy_reconciliation_review_event",
+        ]
+        for table in _revision().TABLES:
+            denied_sql.extend([
+                "INSERT INTO " + table + " (id) VALUES (:fake_id)",
+                "UPDATE " + table + " SET id=:fake_id",
+                "DELETE FROM " + table,
+                "TRUNCATE TABLE " + table,
+            ])
         for statement in denied_sql:
             with engine.connect() as conn:
                 tx = conn.begin()
@@ -367,9 +376,16 @@ def test_v114_readonly_operational_role_cannot_mutate_or_bypass_ledger(pg):
                     assert conn.scalar(sa.text(
                         "SELECT has_table_privilege(current_user, :t, 'SELECT')"
                     ), {"t": schema + ".legacy_reconciliation_review"}) is True
-                    assert conn.scalar(sa.text(
-                        "SELECT has_table_privilege(current_user, :t, 'INSERT')"
-                    ), {"t": schema + ".legacy_reconciliation_review"}) is False
+                    for table in _revision().TABLES:
+                        qualified = schema + "." + table
+                        assert conn.scalar(sa.text(
+                            "SELECT has_table_privilege(current_user, :t, 'SELECT')"
+                        ), {"t": qualified}) is True
+                        for privilege in ("INSERT", "UPDATE", "DELETE", "TRUNCATE",
+                                          "REFERENCES", "TRIGGER"):
+                            assert conn.scalar(sa.text(
+                                "SELECT has_table_privilege(current_user, :t, :p)"
+                            ), {"t": qualified, "p": privilege}) is False
                     with pytest.raises(DBAPIError) as exc:
                         conn.execute(sa.text(statement), {"fake_id": str(uuid4())})
                     assert getattr(exc.value.orig, "sqlstate", None) == "42501", (

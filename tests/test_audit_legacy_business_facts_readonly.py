@@ -199,10 +199,7 @@ def test_v65_cross_owner_occurrence_is_only_diagnostic_not_mapping():
     }
     assert report["source_equals_alternate_canonical_owner"] == {
         "assessment_result": {"outcome_result": 1},
-        "decision_reference": {
-            "application_dossier_reference": 1,
-            "plan_decision_references": 1,
-        },
+        "decision_reference": {"plan_decision_references": 1},
         "outcome_result": {"final_evaluation": 1},
     }
     assert report["historical_writes_authorized"] == 0
@@ -269,3 +266,12 @@ def test_v66_plan_decision_reference_string_does_not_fake_membership():
     owner.update(decision_reference=None, plan_decision_references="QĐ-001")
     report = audit_fields({1: source_row()}, [owner], segments_single())
     assert report["source_equals_alternate_canonical_owner"]["decision_reference"] == {}
+
+
+def test_v66_dossier_reference_duplicate_is_not_independent_decision_evidence():
+    row = canonical_row()
+    row.update(decision_reference=None, application_dossier_reference="QĐ-001", plan_decision_references=[])
+    report = audit_fields({1: source_row()}, [row], segments_single())
+    assert report["field_classes"]["decision_reference"] == {"SOURCE_PRESENT_TARGET_EMPTY": 1}
+    assert report["source_equals_alternate_canonical_owner"]["decision_reference"] == {}
+    assert report["historical_writes_authorized"] == 0

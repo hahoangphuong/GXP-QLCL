@@ -278,7 +278,7 @@ def source_cases(snapshot: dict) -> dict[int, dict]:
     return result
 
 
-def audit_fields(source: dict[int, dict], rows: list[dict], segments: list[dict], minutes_children: list[dict] | None = None) -> dict:
+def audit_fields(source: dict[int, dict], rows: list[dict], segments: list[dict], minutes_children: list[dict] | None = None, audit_footprints: dict[str, int] | None = None) -> dict:
     """Cross-owner audit with explicit cardinality guards and aggregate output."""
     by_case: dict[int, list[dict]] = defaultdict(list)
     outcomes = set()
@@ -311,6 +311,7 @@ def audit_fields(source: dict[int, dict], rows: list[dict], segments: list[dict]
     cross_owner_joint_evidence = Counter()  # disjoint 2x2; never authorizes migration
     owner_target_provenance = Counter()  # disjoint target-state diagnostics
     owner_evidence_by_visit_storage = Counter()  # disjoint cross-owner / visit source matrix
+    owner_audit_footprint_matrix = Counter()  # event existence, NOT edit provenance
     decision_reference_plan_scope = Counter()
     decision_plan_reference_profile = Counter()
     decision_recorded_source_profile = Counter()
@@ -354,6 +355,7 @@ def audit_fields(source: dict[int, dict], rows: list[dict], segments: list[dict]
             cross_owner_joint_evidence["CASE_OWNER_NOT_UNIQUE"] += 1
             owner_target_provenance["CASE_OWNER_NOT_UNIQUE"] += 1
             owner_evidence_by_visit_storage["CASE_OWNER_NOT_UNIQUE"] += 1
+            owner_audit_footprint_matrix["CASE_OWNER_NOT_UNIQUE"] += 1
             decision_all_case_source_record_profile["CASE_OWNER_NOT_UNIQUE"] += 1
             for field in counts:
                 counts[field]["CASE_OWNER_NOT_UNIQUE"] += 1
@@ -609,6 +611,30 @@ def audit_fields(source: dict[int, dict], rows: list[dict], segments: list[dict]
             else:
                 visit_storage = "NO_SEGMENTS_NO_SCALARS"
         owner_evidence_by_visit_storage[overlap_class + "__" + visit_storage] += 1
+        # A matching audit_event entity_id is only a footprint. Neither
+        # existence nor absence proves which field was edited, by whom,
+        # or whether a past importer or current operator owns the value.
+        if audit_footprints is None:
+            assessment_audit = outcome_audit = "NOT_QUERIED"
+        else:
+            if any(type(value) is not int or value < 0 for value in audit_footprints.values()):
+                raise ValueError("BLOCKED=V88_FOOTPRINT_SHAPE")
+            assessment_id = canonical.get("assessment_id")
+            outcome_id = canonical.get("outcome_id")
+            assessment_audit = (
+                "CHILD_MISSING" if assessment_id is None
+                else "EVENT_PRESENT" if audit_footprints.get(str(assessment_id), 0) > 0
+                else "NO_EVENT_OBSERVED"
+            )
+            outcome_audit = (
+                "CHILD_MISSING" if outcome_id is None
+                else "EVENT_PRESENT" if audit_footprints.get(str(outcome_id), 0) > 0
+                else "NO_EVENT_OBSERVED"
+            )
+        owner_audit_footprint_matrix[
+            overlap_class + "__ASSESSMENT_" + assessment_audit
+            + "__OUTCOME_" + outcome_audit
+        ] += 1
         # No claim of issued status from the presence of a plan reference.
         if (canonical.get("outcome_id") is not None
                 and _present(row.get("decision_reference"))
@@ -811,6 +837,8 @@ def audit_fields(source: dict[int, dict], rows: list[dict], segments: list[dict]
         raise ValueError("BLOCKED=V87_TARGET_SCOPE")
     if sum(owner_evidence_by_visit_storage.values()) != len(source):
         raise ValueError("BLOCKED=V87_VISIT_SCOPE")
+    if sum(owner_audit_footprint_matrix.values()) != len(source):
+        raise ValueError("BLOCKED=V88_FOOTPRINT_SCOPE")
     for cohort, total in cross_owner_joint_evidence.items():
         if sum(n for name, n in owner_target_provenance.items()
                if name == cohort or name.startswith(cohort + "__")) != total:
@@ -818,6 +846,9 @@ def audit_fields(source: dict[int, dict], rows: list[dict], segments: list[dict]
         if sum(n for name, n in owner_evidence_by_visit_storage.items()
                if name == cohort or name.startswith(cohort + "__")) != total:
             raise ValueError("BLOCKED=V87_VISIT_MARGINAL")
+        if sum(n for name, n in owner_audit_footprint_matrix.items()
+               if name == cohort or name.startswith(cohort + "__")) != total:
+            raise ValueError("BLOCKED=V88_FOOTPRINT_MARGINAL")
     for storage, total in visit_storage_shapes.items():
         if sum(n for name, n in owner_evidence_by_visit_storage.items()
                if name.endswith("__" + storage)) != total:
@@ -950,6 +981,7 @@ def audit_fields(source: dict[int, dict], rows: list[dict], segments: list[dict]
         "cross_owner_joint_evidence_disjoint": dict(sorted(cross_owner_joint_evidence.items())),
         "owner_target_provenance_disjoint": dict(sorted(owner_target_provenance.items())),
         "owner_evidence_by_visit_storage_disjoint": dict(sorted(owner_evidence_by_visit_storage.items())),
+        "owner_audit_footprint_disjoint": dict(sorted(owner_audit_footprint_matrix.items())),
         "decision_reference_plan_scope": dict(sorted(decision_reference_plan_scope.items())),
         "decision_plan_reference_profile": dict(sorted(decision_plan_reference_profile.items())),
         "decision_recorded_source_profile": dict(sorted(decision_recorded_source_profile.items())),
@@ -1112,7 +1144,32 @@ def main() -> int:
             """)).mappings()]
             if len(minutes_children) >= 20001:
                 raise ValueError("BLOCKED=V82_MINUTES_CHILD_LIMIT")
-            result = audit_fields(source, rows, segments, minutes_children)
+            # Only the existence of an event for a persisted owner UUID is
+            # observed; no audit payload, user ID, action, or private value
+            # leaves the read-only transaction. This is NOT field-level
+            # historical edit provenance or permission to update.
+            audit_footprint_rows = [dict(x) for x in conn.execute(text("""
+                WITH scoped_owners AS (
+                    SELECT aa.id::text AS owner_id
+                    FROM case_assessment aa
+                    JOIN "case" c ON c.id=aa.case_id
+                    WHERE c.legacy_inspection_id IS NOT NULL
+                    UNION
+                    SELECT o.id::text AS owner_id
+                    FROM inspection_outcome o
+                    JOIN "case" c ON c.id=o.case_id
+                    WHERE c.legacy_inspection_id IS NOT NULL
+                )
+                SELECT e.entity_id, count(*)::integer AS event_count
+                FROM audit_event e
+                JOIN scoped_owners owner ON owner.owner_id=e.entity_id
+                GROUP BY e.entity_id
+                LIMIT 20001
+            """)).mappings()]
+            if len(audit_footprint_rows) >= 20001:
+                raise ValueError("BLOCKED=V88_FOOTPRINT_LIMIT")
+            footprints = {str(x["entity_id"]): x["event_count"] for x in audit_footprint_rows}
+            result = audit_fields(source, rows, segments, minutes_children, footprints)
             conn.rollback()
     finally:
         engine.dispose()

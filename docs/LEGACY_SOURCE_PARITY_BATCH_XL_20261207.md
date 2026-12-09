@@ -1783,3 +1783,14 @@ CI and source-pinned replay must qualify V72 before reporting new counts. Do not
 ### V72 fail-closed blank-reference guard
 
 A plan reference array aggregated from PostgreSQL may contain empty or whitespace-only entries. V72 now ignores those entries when calculating the number of nonempty plan references and when comparing exact or trim-only textual coincidences. An empty/whitespace-only collection is classed `ZERO__NO_REFERENCE_MATCH_REVIEW`, not evidence of another decision. Unexpected nonstring reference values fail closed. The raw database and source text remain unchanged; neither reference matching nor plan record existence is proof of issuance.
+
+
+## V73 — Distinguish scalar QĐKT projection from source-ordered decision records
+
+V72 VM replay at `6aa1760d8dd563ed3a715864d8639208d935d229` passed in a read-only PostgreSQL transaction: all 1,496 cases, zero writes and unchanged active release. All 1,220 source-present/primary-target-empty `Q. định` records have **one nonempty plan reference that does not equal the source string even after trimming** (`ONE__NO_REFERENCE_MATCH_REVIEW=1220`). This does not establish 1,220 missing or misissued decisions.
+
+Source inspection at `backend/app/db/models/phase1.py` confirms `InspectionPlan.decision_reference` is a scalar projection, whereas `InspectionDecision` records `inspection_plan_id`, ordered ordinal, reference and actual decision date. In `backend/app/services/workflow.py` the externally approved QĐKT recording path explicitly writes `InspectionDecision` before updating the scalar projection and records `independently_verified=False` in its issuance event. A plan scalar on its own therefore cannot establish a recorded decision; even a persisted `InspectionDecision` is operator-attested external approval and is not independent documentary verification.
+
+V73 separately aggregates the actual `inspection_decision` rows per Case (via a lateral count and distinct reference array). The 1,220 missing primary-owner reference cases are then partitioned into `ZERO__NO_RECORDED_DECISION_SOURCE`, `ONE__SOURCE_STRING_RECORDED_REVIEW`, `ONE__OTHER_DECISION_SOURCE_RECORDED_REVIEW`, and equivalent MULTIPLE categories. Source-row references are compared exactly, without approving or importing any QĐKT. Count/schema/membership guards fail closed on bad shapes; the partition must cover exactly the primary-owner-gap cohort. Only aggregate categories are printed; neither references nor Case IDs are exported.
+
+This determines whether the plan scalar likely represents a projection without a persisted decision source, while retaining the distinction between **record present**, **operator attestation**, and **externally verified issued decision**. V73 requires exact-head CI and a source-pinned read-only VM audit before any category counts may be claimed. No historical mutation, merge or deploy.

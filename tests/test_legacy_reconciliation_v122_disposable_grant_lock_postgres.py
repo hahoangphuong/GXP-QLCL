@@ -448,10 +448,14 @@ def test_v125_role_membership_insert_blocked_by_actor_fk_lock(pg):
     """Existing subject FOR UPDATE protects FK reference for a new role link."""
     engine, ids, _schema = pg
     new_membership = str(uuid4())
+    # Save the original row identity so this test is fully reversible and
+    # does not modify the identity of a shared module-scoped fixture.
     with engine.begin() as conn:
-        conn.execute(sa.text(
-            "DELETE FROM app_user_role WHERE app_user_id=:user"
-        ), {"user": ids["user"]})
+        original_memberships = conn.execute(sa.text("""
+            DELETE FROM app_user_role WHERE app_user_id=:user
+            RETURNING id,app_user_id,rbac_role_id
+        """), {"user": ids["user"]}).all()
+        assert len(original_memberships) == 1
     try:
         with Session(engine) as assessing:
             with assessing.begin():
@@ -497,12 +501,15 @@ def test_v125_role_membership_insert_blocked_by_actor_fk_lock(pg):
             conn.execute(sa.text(
                 "DELETE FROM app_user_role WHERE id=:id"
             ), {"id": new_membership})
-            conn.execute(sa.text("""
-                INSERT INTO app_user_role (id,app_user_id,rbac_role_id)
-                VALUES (:id,:user,:role) ON CONFLICT(id) DO NOTHING
-            """), {
-                "id": str(uuid4()), "user": ids["user"], "role": ids["role"]
-            })
+            for original in original_memberships:
+                conn.execute(sa.text("""
+                    INSERT INTO app_user_role (id,app_user_id,rbac_role_id)
+                    VALUES (:id,:user,:role)
+                    ON CONFLICT(id) DO NOTHING
+                """), {
+                    "id": original.id, "user": original.app_user_id,
+                    "role": original.rbac_role_id,
+                })
 
 
 def test_v125_missing_permission_catalog_remains_explicit_gap(pg):

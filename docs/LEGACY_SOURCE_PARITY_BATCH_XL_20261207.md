@@ -1680,3 +1680,11 @@ writes or merges/deploys are authorized.
 - This cohort remains sensitive: no case IDs, source strings or private review evidence are exported to CI. No database writes, historical writes, release changes, merge or deploy authorized.
 
 **Verification needed:** run candidate-scoped regression, independently verify the current PostgreSQL schema and query plan on an isolated read-only connection, then replay V66 once against the pinned V1 snapshot. Do not claim changed aggregate counts before that replay.
+
+### V66 direct legacy VBA control-flow cross-check (local operator attachment)
+
+The separately supplied `GXP-VBA code(2).zip` was inspected locally (no upload of the workbook, extracted case records or binary forms to the PR). The exported `RecordForm.frm` declares `ColDB_NgayKtra = 13` (1-based range column) and reads the inspection period through `Rg3.Cells(1, ColDB_NgayKtra)`, applying `StartDateS`, `EndDateS` and a second-pass `StartDateS(iVal, 2) / EndDateS(iVal, 2)`. This is direct VBA evidence that the form distinguishes more than one date span; it is **not** evidence that canonical children were materialized or validated.
+
+For the inspection decision display, `RecordForm.frm` reads `Rg3.Cells(1, ColDB_NgayKtra + 1)`, then splits the raw text on its first and last space (or line break), assigning separately to `QDKT` and `NgayQDKT`. That is a **presentation extraction heuristic**, not a reliable source of issued-decision cardinality or independent proof of a formally signed document. Keep original decision text intact for read-only provenance comparison; never use this VBA display split to create one or more official `inspection_plan` decisions.
+
+The VBA attachment uses legacy character encoding and the workbook is a binary `.xlsb`. The above source-code checks therefore do not establish that its current cell contents are byte-equivalent to the frozen V1 snapshot. Source-version equivalence and edit history remain unproven.

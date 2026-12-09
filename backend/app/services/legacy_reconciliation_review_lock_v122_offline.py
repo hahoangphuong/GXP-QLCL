@@ -88,7 +88,20 @@ def inspect_locked_review_candidate(
             ).with_for_update(of=AppUserRole)
         ).all()
         if not memberships:
-            return _result(parsed["command_kind"], False, False, False, 0)
+            return _result(parsed["command_kind"], False, False, False, 0, 0)
+
+        # Lock known permission catalog owners even when this actor has no
+        # current grant. INSERT of a new role-permission FK referencing one of
+        # these rows must then serialize with the assessment transaction.
+        # Missing catalog rows cannot be locked; never infer authority from
+        # that absence, and never claim serializability of arbitrary inserts.
+        catalog_ids = session.scalars(
+            select(RbacPermission.id).where(
+                RbacPermission.permission_code.in_(
+                    (REVIEW_PERMISSION, SUPERVISOR_PERMISSION)
+                ),
+            ).order_by(RbacPermission.id).with_for_update(of=RbacPermission)
+        ).all()
 
         # Exact explicit grant tuples only; no request-side role/permission
         # strings, hardcoded admin defaults, or inherited role aliases.
@@ -124,10 +137,12 @@ def inspect_locked_review_candidate(
         REVIEW_PERMISSION in grant_names,
         SUPERVISOR_PERMISSION in grant_names,
         len(grant_rows),
+        len(catalog_ids),
     )
 
 
-def _result(kind: str, assigned_role: bool, review: bool, supervisor: bool, locked_grants: int) -> dict:
+def _result(kind: str, assigned_role: bool, review: bool, supervisor: bool,
+            locked_grants: int, locked_catalog: int) -> dict:
     return {
         "schema": SCHEMA,
         "command_kind": kind,
@@ -139,6 +154,8 @@ def _result(kind: str, assigned_role: bool, review: bool, supervisor: bool, lock
         "role_membership_rows_locked_in_caller_transaction": assigned_role,
         "permission_rows_locked_in_caller_transaction": locked_grants > 0,
         "explicit_grant_rows_observed": locked_grants,
+        "known_permission_catalog_rows_locked": locked_catalog,
+        "catalog_insertion_gap_still_possible": True,
         "jwt_signature_verified_by_this_service": False,
         "trusted_request_dependency_verified": False,
         "independent_approval_verified": False,

@@ -39,6 +39,8 @@ def canonical_row():
         "inspection_period_state": "KNOWN",
         "decision_reference": "QĐ-001",
         "outcome_result": "A",
+        "recorded_decision_count": 0,
+        "recorded_decision_references": [],
     }
 
 
@@ -604,3 +606,61 @@ def test_v72_blank_plan_reference_does_not_count_as_issued_or_nonempty(refs):
         "ZERO__NO_REFERENCE_MATCH_REVIEW": 1
     }
     assert report["historical_writes_authorized"] == 0
+
+
+@pytest.mark.parametrize("record_count,references,expected", [
+    (0, [], "ZERO__NO_RECORDED_DECISION_SOURCE"),
+    (1, ["OTHER"], "ONE__OTHER_DECISION_SOURCE_RECORDED_REVIEW"),
+    (1, ["QĐ-001"], "ONE__SOURCE_STRING_RECORDED_REVIEW"),
+    (2, ["OTHER", "QĐ-001"], "MULTIPLE__SOURCE_STRING_RECORDED_REVIEW"),
+    (3, ["OTHER", "ALSO_OTHER"], "MULTIPLE__OTHER_DECISION_SOURCE_RECORDED_REVIEW"),
+])
+def test_v73_decision_source_rows_are_distinct_from_plan_projection(
+    record_count, references, expected
+):
+    canonical = canonical_row()
+    canonical.update(
+        decision_reference=None,
+        plan_decision_references=["OTHER_PLAN_PROJECTION"],
+        recorded_decision_count=record_count,
+        recorded_decision_references=references,
+    )
+    report = audit_fields({1: source_row()}, [canonical], segments_single())
+    assert report["decision_recorded_source_profile"] == {expected: 1}
+    assert report["decision_plan_reference_profile"] == {
+        "ONE__NO_REFERENCE_MATCH_REVIEW": 1
+    }
+    assert report["field_classes"]["decision_reference"] == {
+        "SOURCE_PRESENT_TARGET_EMPTY": 1
+    }
+    assert report["historical_writes_authorized"] == 0
+
+
+@pytest.mark.parametrize("count,references,error", [
+    (None, [], "BLOCKED=V73_RECORDED_DECISION_COUNT"),
+    (-1, [], "BLOCKED=V73_RECORDED_DECISION_COUNT"),
+    (1, ["A", "B"], "BLOCKED=V73_RECORDED_DECISION_CARDINALITY"),
+    (1, [""], "BLOCKED=V73_RECORDED_DECISION_REFERENCE"),
+    (1, [3], "BLOCKED=V73_RECORDED_DECISION_REFERENCE"),
+    (1, "QĐ-001", "BLOCKED=V73_RECORDED_DECISION_SHAPE"),
+])
+def test_v73_recorded_decision_source_malformed_fails_closed(count,references,error):
+    canonical = canonical_row()
+    canonical.update(
+        decision_reference=None,
+        plan_decision_references=["OTHER"],
+        recorded_decision_count=count,
+        recorded_decision_references=references,
+    )
+    with pytest.raises(ValueError, match=error):
+        audit_fields({1: source_row()}, [canonical], segments_single())
+
+
+def test_v73_recorded_decision_not_inferred_from_plan_reference():
+    canonical = canonical_row()
+    canonical.update(decision_reference=None, plan_decision_references=["QĐ-001"])
+    report = audit_fields({1: source_row()}, [canonical], segments_single())
+    assert report["decision_reference_plan_scope"] == {"REFERENCE_MATCH_ONLY":1}
+    assert report["decision_recorded_source_profile"] == {
+        "ZERO__NO_RECORDED_DECISION_SOURCE": 1
+    }

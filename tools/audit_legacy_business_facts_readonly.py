@@ -624,6 +624,38 @@ def classify_v100_document_traceability(
     return decision_class + "__" + minutes_class
 
 
+def classify_v101_storage_locator_evidence(owner: dict) -> str:
+    """Only DB locator metadata; no NAS lookup, binary inspection or absence proof."""
+    names = ("v101_case_storage_binding_count", "v101_case_document_count",
+             "v101_case_document_version_count", "v101_case_version_locator_count",
+             "v101_case_version_checksum_count", "v101_storage_resolution_count")
+    if any(owner.get(k) is None for k in names):
+        return "STORAGE_METADATA_NOT_LOADED"
+    for k in names:
+        n = owner[k]
+        if type(n) is not int or n < 0:
+            raise ValueError("BLOCKED=V101_STORAGE_METADATA_COUNT")
+    binding, docs, versions, located, checked, probes = (owner[k] for k in names)
+    if (located > versions or checked > versions or
+            (versions and not docs)):
+        raise ValueError("BLOCKED=V101_STORAGE_RELATIONSHIP")
+    if binding:
+        folder = "CASE_FOLDER_BINDING_METADATA"
+    elif probes:
+        folder = "LOOKUP_ATTEMPT_METADATA_NO_BINDING"
+    else:
+        folder = "NO_CASE_FOLDER_LOCATOR_OBSERVED"
+    if located:
+        doc = "CASE_DOCUMENT_VERSION_LOCATOR_METADATA"
+    elif versions:
+        doc = "CASE_DOCUMENT_VERSION_WITHOUT_EXACT_LOCATOR"
+    elif docs:
+        doc = "CASE_DOCUMENT_WITHOUT_VERSION"
+    else:
+        doc = "NO_CASE_DOCUMENT_ROW_OBSERVED"
+    return folder + "__" + doc
+
+
 def source_cases(snapshot: dict) -> dict[int, dict]:
     """Reuse V63 FK proof to scope the 1,496 Case cohort."""
     sheets = snapshot.get("sheets", snapshot)
@@ -725,6 +757,8 @@ def audit_fields(source: dict[int, dict], rows: list[dict], segments: list[dict]
     v99_priority_minutes_cross = Counter()
     v100_document_traceability = Counter()
     v100_priority_traceability = Counter()
+    v101_storage_locator = Counter()
+    v101_priority_storage = Counter()
     v96_unloaded_windows = Counter()
     decision_reference_plan_scope = Counter()
     decision_plan_reference_profile = Counter()
@@ -1184,6 +1218,9 @@ def audit_fields(source: dict[int, dict], rows: list[dict], segments: list[dict]
             traceability = classify_v100_document_traceability(canonical, child_records)
             v100_document_traceability[traceability] += 1
             v100_priority_traceability[priority + "__" + traceability] += 1
+            storage = classify_v101_storage_locator_evidence(canonical)
+            v101_storage_locator[storage] += 1
+            v101_priority_storage[priority + "__" + storage] += 1
             if mismatch == "START_EQUALS_SOURCE_END_REVIEW":
                 v97_bbkt_source_end[bbkt_relation] += 1
         if mismatch is not None and mismatch.startswith("START_ONLY_OFFSET_"):
@@ -1420,6 +1457,18 @@ def audit_fields(source: dict[int, dict], rows: list[dict], segments: list[dict]
         raise ValueError("BLOCKED=V94_END_COINCIDENCE_SCOPE")
     if sum(v95_write_footprint.values()) != sum(v94_end_coincidence.values()):
         raise ValueError("BLOCKED=V95_FOOTPRINT_SCOPE")
+    if sum(v101_storage_locator.values()) != sum(v93_scalar_mismatch.values()):
+        raise ValueError("BLOCKED=V101_STORAGE_SCOPE")
+    if sum(v101_priority_storage.values()) != sum(v93_scalar_mismatch.values()):
+        raise ValueError("BLOCKED=V101_PRIORITY_SCOPE")
+    for storage, n in v101_storage_locator.items():
+        if sum(v for k, v in v101_priority_storage.items()
+               if k.endswith("__" + storage)) != n:
+            raise ValueError("BLOCKED=V101_STORAGE_MARGINAL")
+    for priority, n in v99_priority.items():
+        if sum(v for k, v in v101_priority_storage.items()
+               if k.startswith(priority + "__")) != n:
+            raise ValueError("BLOCKED=V101_PRIORITY_MARGINAL")
     if sum(v100_document_traceability.values()) != sum(v93_scalar_mismatch.values()):
         raise ValueError("BLOCKED=V100_TRACEABILITY_SCOPE")
     if sum(v100_priority_traceability.values()) != sum(v93_scalar_mismatch.values()):
@@ -1684,6 +1733,12 @@ def audit_fields(source: dict[int, dict], rows: list[dict], segments: list[dict]
         "v98_document_pointer_presence_disjoint": dict(sorted(v98_review_pointers.items())),
         "v99_minutes_source_end_alignment_disjoint": dict(sorted(v99_minutes_coverage.items())),
         "v100_document_traceability_disjoint": dict(sorted(v100_document_traceability.items())),
+        "v101_case_storage_locator_evidence_disjoint": dict(sorted(v101_storage_locator.items())),
+        "v101_priority_storage_locator_cross_disjoint": dict(sorted(v101_priority_storage.items())),
+        "v101_external_storage_scanned": False,
+        "v101_document_binaries_checked": False,
+        "v101_absent_record_proves_document_missing": False,
+        "v101_physical_paper_inventory_verified": False,
         "v100_priority_document_traceability_cross_disjoint": dict(sorted(v100_priority_traceability.items())),
         "v100_document_version_bytes_verified": False,
         "v100_document_signatures_verified": False,
@@ -1817,7 +1872,13 @@ def main() -> int:
                        ids.decision_references AS recorded_decision_references,
                        ids.single_recorded_decision_date AS single_recorded_decision_date,
                        ids.single_recorded_decision_legacy_raw AS single_recorded_decision_legacy_raw,
-                       bd.document_binding_count AS recorded_decision_document_binding_count
+                       bd.document_binding_count AS recorded_decision_document_binding_count,
+                       loc.case_storage_binding_count AS v101_case_storage_binding_count,
+                       doc.case_document_count AS v101_case_document_count,
+                       doc.case_document_version_count AS v101_case_document_version_count,
+                       doc.case_version_locator_count AS v101_case_version_locator_count,
+                       doc.case_version_checksum_count AS v101_case_version_checksum_count,
+                       res.case_resolution_count AS v101_storage_resolution_count
                 FROM "case" c
                 LEFT JOIN case_application a ON a.case_id=c.id
                 LEFT JOIN case_assessment aa ON aa.case_id=c.id
@@ -1847,6 +1908,29 @@ def main() -> int:
                       ON b.inspection_decision_id=d3.id
                     WHERE p3.case_id=c.id
                 ) bd ON TRUE
+                LEFT JOIN LATERAL (
+                    SELECT count(sb.id)::integer AS case_storage_binding_count
+                    FROM storage_binding sb WHERE sb.case_id=c.id
+                ) loc ON TRUE
+                LEFT JOIN LATERAL (
+                    SELECT count(DISTINCT d.id)::integer AS case_document_count,
+                           count(dv.id)::integer AS case_document_version_count,
+                           count(dv.id) FILTER (
+                               WHERE dv.storage_root IS NOT NULL
+                                 AND dv.storage_relative_path IS NOT NULL
+                           )::integer AS case_version_locator_count,
+                           count(dv.id) FILTER (
+                               WHERE dv.checksum_sha256 IS NOT NULL
+                           )::integer AS case_version_checksum_count
+                    FROM document d
+                    LEFT JOIN document_variant v ON v.document_id=d.id
+                    LEFT JOIN document_version dv ON dv.document_variant_id=v.id
+                    WHERE d.case_id=c.id
+                ) doc ON TRUE
+                LEFT JOIN LATERAL (
+                    SELECT count(sr.id)::integer AS case_resolution_count
+                    FROM storage_resolution_log sr WHERE sr.case_id=c.id
+                ) res ON TRUE
                 LEFT JOIN LATERAL (
                     SELECT count(m.id)::integer AS minutes_child_count
                     FROM inspection_minutes_record m

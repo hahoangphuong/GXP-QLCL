@@ -86,7 +86,7 @@ def test_v111_fresh_migration_creates_empty_intake_only_tables(db):
             "SELECT name FROM sqlite_master WHERE type='trigger' "
             "AND name LIKE 'trg_legacy_reconciliation_%'"
         )).scalars().all()
-        assert len(triggers) == 6
+        assert len(triggers) == 7
 
 
 def test_v111_intake_is_pending_and_append_only(db):

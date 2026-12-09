@@ -1,0 +1,138 @@
+"""V64 positive and negative proof of independent field owners (no DB writes)."""
+from datetime import date, datetime
+from copy import deepcopy
+from collections import Counter
+import json
+from pathlib import Path
+
+import pytest
+
+from tools.audit_legacy_business_facts_readonly import (
+    classify_date, classify_text, classify_visits, audit_fields,
+    source_cases, FACT_OWNERS,
+)
+
+
+def source_row():
+    return {
+        "submitted_at": "2024-04-01",
+        "assessed_at": "2024-04-03",
+        "assessment_result": "Đạt",
+        "inspected_at": "15-17/10/2025",
+        "decision_reference": "QĐ-001",
+        "outcome_result": "A",
+    }
+
+
+def canonical_row():
+    return {
+        "legacy_id": 1,
+        "application_id": "a1",
+        "assessment_id": "aa1",
+        "outcome_id": "o1",
+        "submitted_on": datetime(2024, 4, 1),
+        "assessed_on": datetime(2024, 4, 3),
+        "assessment_result": "Đạt",
+        "inspected_on": date(2025, 10, 15),
+        "inspected_to_on": date(2025, 10, 17),
+        "inspection_period_state": "KNOWN",
+        "decision_reference": "QĐ-001",
+        "outcome_result": "A",
+    }
+
+
+def segments_single():
+    return [{
+        "outcome_id": "o1", "ordinal": 1,
+        "started_on": date(2025, 10, 15),
+        "ended_on": date(2025, 10, 17),
+    }]
+
+
+def test_v64_independent_owners_all_equal():
+    result = audit_fields({1: source_row()}, [canonical_row()], segments_single())
+    for field in FACT_OWNERS:
+        expected = "VISIT_EXACT" if field == "inspection_visits" else (
+            "EXACT_DATE" if field in {"submitted_on", "assessed_on"} else "EXACT_TEXT"
+        )
+        assert result["field_classes"][field] == {expected: 1}
+    assert result["database_writes"] == 0
+
+
+@pytest.mark.parametrize("field,expected", [
+    ("submitted_on", "DATE_DIFFERENT_REVIEW"),
+    ("assessed_on", "DATE_DIFFERENT_REVIEW"),
+    ("assessment_result", "TEXT_DIFFERENT_REVIEW"),
+    ("decision_reference", "TEXT_DIFFERENT_REVIEW"),
+    ("outcome_result", "TEXT_DIFFERENT_REVIEW"),
+])
+def test_v64_one_owner_change_does_not_mask_other_fields(field, expected):
+    row = canonical_row()
+    row[field] = date(2024, 5, 1) if field in {"submitted_on", "assessed_on"} else "DIFFERENT"
+    result = audit_fields({1: source_row()}, [row], segments_single())
+    assert result["field_classes"][field] == {expected: 1}
+    for other in FACT_OWNERS:
+        if other != field:
+            assert list(result["field_classes"][other].values()) == [1]
+            assert expected not in result["field_classes"][other]
+
+
+def test_v64_multivisit_not_collapsed_into_envelope():
+    row = canonical_row()
+    row.update(inspected_on=None, inspected_to_on=None)
+    source = source_row()
+    source["inspected_at"] = "15-17/10/2025; 21/11/2025"
+    segments = segments_single() + [{
+        "outcome_id": "o1", "ordinal": 2,
+        "started_on": date(2025, 11, 21),
+        "ended_on": date(2025, 11, 21),
+    }]
+    assert audit_fields({1: source}, [row], segments)["field_classes"]["inspection_visits"] == {"VISIT_EXACT": 1}
+    row["inspected_on"] = date(2025, 10, 15)
+    assert classify_visits(source["inspected_at"], row, segments) == "VISIT_MULTISEGMENT_SCALAR_PRESENT_REVIEW"
+
+
+@pytest.mark.parametrize("mutate,expected", [
+    (lambda o,s: s.pop(), "VISIT_SEGMENT_COUNT_DIFFERENT"),
+    (lambda o,s: s[0].update(ordinal=2), "VISIT_SEGMENT_CONTENT_DIFFERENT"),
+    (lambda o,s: s[0].update(ended_on=date(2025, 10, 18)), "VISIT_SEGMENT_CONTENT_DIFFERENT"),
+    (lambda o,s: o.update(inspection_period_state="MISSING"), "VISIT_STATE_DIFFERENT_REVIEW"),
+    (lambda o,s: o.update(inspected_to_on=None), "VISIT_SINGLETON_SCALAR_DIFFERENT"),
+])
+def test_v64_fail_closed_visits(mutate, expected):
+    row = canonical_row()
+    segments = segments_single()
+    mutate(row, segments)
+    assert classify_visits(source_row()["inspected_at"], row, segments) == expected
+
+
+def test_v64_missing_canonical_child_and_unknown_date_not_equal():
+    row = canonical_row()
+    row["assessment_id"] = None
+    result = audit_fields({1: source_row()}, [row], segments_single())
+    assert result["field_classes"]["assessment_result"] == {"CHILD_OWNER_MISSING": 1}
+    assert result["field_classes"]["assessed_on"] == {"CHILD_OWNER_MISSING": 1}
+    assert classify_date("unknown", None) == "SOURCE_DATE_UNPARSED"
+    assert classify_date("-", None) == "EMPTY_BOTH"
+    assert classify_date("", date(2024, 4, 1)) == "SOURCE_EMPTY_TARGET_PRESENT_REVIEW"
+    assert classify_text("", "Manual edit") == "SOURCE_EMPTY_TARGET_PRESENT_REVIEW"
+
+
+def test_v64_frozen_1496_scope_and_owner_separation():
+    snap = json.loads(Path("artifacts/phase3c/legacy_snapshot.json").read_text(encoding="utf-8"))
+    cases = source_cases(snap)
+    assert len(cases) == 1496
+    assert source_cases(snap)[1455].get("assessment_result") is not None
+    assert "inspection_visits" in FACT_OWNERS
+    assert FACT_OWNERS["assessment_result"] != FACT_OWNERS["outcome_result"]
+
+
+def test_v64_owner_cardinality_and_orphan_segment_fences():
+    src = {1: source_row()}
+    rows = [canonical_row(), deepcopy(canonical_row())]
+    result = audit_fields(src, rows, [])
+    assert result["source_owner_cardinality"] == {"CANONICAL_CASE_DUPLICATE": 1}
+    for count in result["field_classes"].values():
+        assert count == {"CASE_OWNER_NOT_UNIQUE": 1}
+    with pytest.raises(ValueError, match="V64_ORPHAN_SEGMENT"):
+        audit_fields(src, [canonical_row()], [{"outcome_id": "other", "ordinal": 1}])

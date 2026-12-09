@@ -203,3 +203,94 @@ def test_v122_pg_requires_existing_clean_caller_transaction(pg):
                 )
             assert session.new
             session.rollback()
+
+
+
+def test_v123_actor_deactivation_waits_for_locked_read_then_is_observed(pg):
+    """A stale OIDC-like context cannot outlive committed account deactivation."""
+    engine, ids, _schema = pg
+    with Session(engine) as assessing:
+        with assessing.begin():
+            assessment = inspect_locked_review_candidate(
+                assessing, candidate=_identity(), command=_command()
+            )
+            assert assessment["candidate_active_subject_matched"] is True
+            assert assessment["allow_write"] is False
+            with engine.connect() as competitor:
+                tx = competitor.begin()
+                try:
+                    competitor.exec_driver_sql("SET LOCAL lock_timeout = '250ms'")
+                    with pytest.raises(sa.exc.DBAPIError) as exc:
+                        competitor.execute(sa.text(
+                            "UPDATE app_user SET is_active=false WHERE id=:id"
+                        ), {"id": ids["user"]})
+                    assert getattr(exc.value.orig, "sqlstate", None) == "55P03"
+                finally:
+                    tx.rollback()
+    try:
+        with engine.begin() as conn:
+            result = conn.execute(sa.text(
+                "UPDATE app_user SET is_active=false WHERE id=:id"
+            ), {"id": ids["user"]})
+            assert result.rowcount == 1
+        with Session(engine) as assessing:
+            with assessing.begin():
+                with pytest.raises(
+                    PermissionError, match="BLOCKED=V122_SUBJECT_NOT_UNIQUE_ACTIVE"
+                ):
+                    inspect_locked_review_candidate(
+                        assessing, candidate=_identity(), command=_command()
+                    )
+    finally:
+        with engine.begin() as conn:
+            conn.execute(sa.text(
+                "UPDATE app_user SET is_active=true WHERE id=:id"
+            ), {"id": ids["user"]})
+
+
+def test_v123_membership_revocation_waits_for_locked_read_then_denies_grant(pg):
+    """Role membership delete serializes with the assessment's shared owner."""
+    engine, ids, _schema = pg
+    with engine.connect() as conn:
+        membership = conn.execute(sa.text(
+            "SELECT id FROM app_user_role WHERE app_user_id=:id"
+        ), {"id": ids["user"]}).scalar_one()
+    with Session(engine) as assessing:
+        with assessing.begin():
+            assessment = inspect_locked_review_candidate(
+                assessing, candidate=_identity(), command=_command()
+            )
+            assert assessment["current_rbac_membership_present"] is True
+            assert assessment["allow_write"] is False
+            with engine.connect() as competitor:
+                tx = competitor.begin()
+                try:
+                    competitor.exec_driver_sql("SET LOCAL lock_timeout = '250ms'")
+                    with pytest.raises(sa.exc.DBAPIError) as exc:
+                        competitor.execute(sa.text(
+                            "DELETE FROM app_user_role WHERE id=:id"
+                        ), {"id": membership})
+                    assert getattr(exc.value.orig, "sqlstate", None) == "55P03"
+                finally:
+                    tx.rollback()
+    try:
+        with engine.begin() as conn:
+            result = conn.execute(sa.text(
+                "DELETE FROM app_user_role WHERE id=:id"
+            ), {"id": membership})
+            assert result.rowcount == 1
+        with Session(engine) as assessing:
+            with assessing.begin():
+                output = inspect_locked_review_candidate(
+                    assessing, candidate=_identity(), command=_command()
+                )
+                assert output["current_rbac_membership_present"] is False
+                assert output["explicit_review_grant_observed"] is False
+                assert output["allow_write"] is False
+    finally:
+        with engine.begin() as conn:
+            conn.execute(sa.text("""
+                INSERT INTO app_user_role (id,app_user_id,rbac_role_id)
+                VALUES (:id,:user,:role)
+                ON CONFLICT (id) DO NOTHING
+            """), {"id": membership, "user": ids["user"], "role": ids["role"]})

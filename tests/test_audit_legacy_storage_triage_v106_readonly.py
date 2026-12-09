@@ -14,9 +14,47 @@ from tools.audit_legacy_storage_triage_v106_readonly import (
     visit_relation,
     unknown_kt_source_anchor,
 )
-from tests.test_audit_legacy_storage_triage_v105_readonly import (
-    selected, owners, year_rows,
-)
+def selected():
+    return [{
+        "priority": ("P1_NO_RECORDED_DECISION" if i < 38
+                     else "P2_OTHER_SCALAR_OFFSET_WITH_DECISION"),
+        "site": i + 1,
+        "code": f"KT-{i + 1}",
+        "years": (2026,) if i in {36, 37, 143} else (2025,),
+    } for i in range(144)]
+
+
+def owners():
+    records = [{
+        "legacy_id": i + 1,
+        "site_legacy_id": i + 1,
+        "legacy_inspection_code": f"KT-{i + 1}",
+    } for i in range(1496)]
+    records[500]["legacy_inspection_code"] = "KT-2999"
+    records[500]["site_legacy_id"] = 30
+    records[501]["legacy_inspection_code"] = "KT-2998"
+    records[501]["site_legacy_id"] = 800
+    return records
+
+
+def year_rows(year):
+    if year == 2026:
+        raise FileNotFoundError()
+    assert year == 2025
+    matched = set(range(29)) | set(range(38, 121))
+    rows = [
+        (f"Facility (ID-{i + 1}) (KT-{i + 1})", True)
+        for i in sorted(matched)
+    ]
+    rows.extend([
+        ("Different inspection (ID-30) (KT-2999)", True),
+        ("Other inspection (ID-31) (KT-2998)", True),
+        ("Orphan inspection (ID-122) (KT-77777)", True),
+        ("Site only (ID-123)", True),
+    ])
+    rows.extend((f"unrelated {i}", True) for i in range(25))
+    return iter(rows)
+
 
 
 def owner_rows():

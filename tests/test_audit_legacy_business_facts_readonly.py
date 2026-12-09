@@ -93,7 +93,7 @@ def test_v64_multivisit_not_collapsed_into_envelope():
 
 
 @pytest.mark.parametrize("mutate,expected", [
-    (lambda o,s: s.pop(), "VISIT_SEGMENT_COUNT_DIFFERENT"),
+    (lambda o,s: s.pop(), "VISIT_SEGMENTS_MISSING_WITH_SCALAR_REVIEW"),
     (lambda o,s: s[0].update(ordinal=2), "VISIT_SEGMENT_CONTENT_DIFFERENT"),
     (lambda o,s: s[0].update(ended_on=date(2025, 10, 18)), "VISIT_SEGMENT_CONTENT_DIFFERENT"),
     (lambda o,s: o.update(inspection_period_state="MISSING"), "VISIT_STATE_DIFFERENT_REVIEW"),

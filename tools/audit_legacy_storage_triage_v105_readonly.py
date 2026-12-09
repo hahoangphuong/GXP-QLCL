@@ -18,7 +18,7 @@ SCHEMA = "gxp-legacy-v105-legacy-kt-owner-crosscheck/v1"
 
 
 def classify_site_only_owner(tokens: set[str], site: int,
-                             by_code: dict[str, set[int]]) -> str:
+                             by_code: dict[str, set[tuple[int, int]]]) -> str:
     """Classification is a review hint, not proof of folder ownership."""
     if not tokens:
         return "NO_KT_STYLE_TOKEN_REVIEW"
@@ -29,7 +29,7 @@ def classify_site_only_owner(tokens: set[str], site: int,
         return "KT_TOKEN_NOT_IN_REHEARSAL_CASES_REVIEW"
     if len(owners) > 1:
         return "KT_TOKEN_MULTIPLE_CASE_OWNERS_REVIEW"
-    if site in owners:
+    if next(iter(owners))[1] == site:
         return "KT_TOKEN_OTHER_CASE_SAME_SITE_REVIEW"
     return "KT_TOKEN_OTHER_SITE_REVIEW"
 
@@ -49,7 +49,7 @@ class OwnerEvidenceProbe(CachedEvidenceProbe):
             if type(site) is int and site > 0 and isinstance(code, str):
                 code = code.strip()
                 if v102.CODE.fullmatch(code):
-                    by_code[code.casefold()].add(site)
+                    by_code[code.casefold()].add((ident, site))
         self._v105_by_code = dict(by_code)
 
     def probe(self, selected: list[dict]) -> dict:

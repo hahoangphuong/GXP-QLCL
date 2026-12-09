@@ -80,7 +80,7 @@ with engine.begin() as conn:
     assert len(conn.execute(sa.text(
         "SELECT name FROM sqlite_master WHERE type='trigger' AND "
         "name LIKE 'trg_legacy_reconciliation_%'"
-    )).all())==6
+    )).all())==7
     conn.execute(sa.text("""
       INSERT INTO legacy_reconciliation_review
       (id,case_id,site_id,source_snapshot_sha256,evidence_route,opened_by_user_id)

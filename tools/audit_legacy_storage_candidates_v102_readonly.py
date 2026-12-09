@@ -393,6 +393,11 @@ def main(*, probe_cls=BoundedProbe) -> int:
     if owner_hook is not None:
         require(callable(owner_hook), "OWNER_HOOK_SHAPE")
         owner_hook(owners)
+    source_hook = getattr(probe, "set_readonly_source", None)
+    if source_hook is not None:
+        require(callable(source_hook), "SOURCE_HOOK_SHAPE")
+        # The exact same pinned db.ktra snapshot already loaded for V93.
+        source_hook(source)
     report = probe.probe(selected)
     print(json.dumps(report, sort_keys=True))
     return 0

@@ -282,6 +282,7 @@ def audit_fields(source: dict[int, dict], rows: list[dict], segments: list[dict]
     final_evaluation_overlap = Counter()
     decision_reference_plan_scope = Counter()
     decision_plan_reference_profile = Counter()
+    decision_recorded_source_profile = Counter()
     # Do not treat case_application.dossier_reference as independent evidence:
     # the prospective importer populates it from the same db.ktra Q. định cell.
     alternative_columns = {
@@ -403,6 +404,30 @@ def audit_fields(source: dict[int, dict], rows: list[dict], segments: list[dict]
             band = ("ZERO" if number == 0 else "ONE" if number == 1
                     else "TWO" if number == 2 else "THREE_OR_MORE")
             decision_plan_reference_profile[band + "__" + comparison] += 1
+            # The plan reference is a projection; source-ordered inspection
+            # decisions require separately persisted decision records.
+            recorded = canonical.get("recorded_decision_references")
+            if recorded is None:
+                recorded = []
+            if not isinstance(recorded, (list, tuple)):
+                raise ValueError("BLOCKED=V73_RECORDED_DECISION_SHAPE")
+            if any(not isinstance(item, str) or not item.strip() for item in recorded):
+                raise ValueError("BLOCKED=V73_RECORDED_DECISION_REFERENCE")
+            recorded_count = canonical.get("recorded_decision_count")
+            if type(recorded_count) is not int or recorded_count < 0:
+                raise ValueError("BLOCKED=V73_RECORDED_DECISION_COUNT")
+            if len(recorded) > recorded_count:
+                raise ValueError("BLOCKED=V73_RECORDED_DECISION_CARDINALITY")
+            record_band = ("ZERO" if recorded_count == 0
+                           else "ONE" if recorded_count == 1
+                           else "MULTIPLE")
+            if reference in recorded:
+                record_cmp = "SOURCE_STRING_RECORDED_REVIEW"
+            elif recorded_count:
+                record_cmp = "OTHER_DECISION_SOURCE_RECORDED_REVIEW"
+            else:
+                record_cmp = "NO_RECORDED_DECISION_SOURCE"
+            decision_recorded_source_profile[record_band + "__" + record_cmp] += 1
         for field, counter in counts.items():
             owner_key = ROW_OWNER[field]
             if canonical.get(owner_key) is None:
@@ -470,6 +495,10 @@ def audit_fields(source: dict[int, dict], rows: list[dict], segments: list[dict]
         decision_reference_plan_scope.values()
     ):
         raise ValueError("BLOCKED=V72_PLAN_REFERENCE_PROFILE_SCOPE")
+    if sum(decision_recorded_source_profile.values()) != sum(
+        decision_reference_plan_scope.values()
+    ):
+        raise ValueError("BLOCKED=V73_RECORDED_DECISION_PROFILE_SCOPE")
     if sum(v for k, v in decision_plan_reference_profile.items()
            if k.endswith("__EXACT_STRING_ONLY")) != decision_reference_plan_scope.get(
                "REFERENCE_MATCH_ONLY", 0
@@ -507,6 +536,7 @@ def audit_fields(source: dict[int, dict], rows: list[dict], segments: list[dict]
         "final_evaluation_alternate_owner_classes": dict(sorted(final_evaluation_overlap.items())),
         "decision_reference_plan_scope": dict(sorted(decision_reference_plan_scope.items())),
         "decision_plan_reference_profile": dict(sorted(decision_plan_reference_profile.items())),
+        "decision_recorded_source_profile": dict(sorted(decision_recorded_source_profile.items())),
         "legacy_case_ids_exported": 0,
         "source_values_exported": False,
         "historical_edits_reviewed": False,
@@ -555,7 +585,9 @@ def main() -> int:
                        o.decision_reference AS decision_reference,
                        o.outcome_result AS outcome_result,
                        o.final_evaluation AS final_evaluation,
-                       ip.decision_references AS plan_decision_references
+                       ip.decision_references AS plan_decision_references,
+                       ids.decision_count AS recorded_decision_count,
+                       ids.decision_references AS recorded_decision_references
                 FROM "case" c
                 LEFT JOIN case_application a ON a.case_id=c.id
                 LEFT JOIN case_assessment aa ON aa.case_id=c.id
@@ -565,6 +597,14 @@ def main() -> int:
                            AS decision_references
                     FROM inspection_plan p WHERE p.case_id=c.id
                 ) ip ON TRUE
+                LEFT JOIN LATERAL (
+                    SELECT count(d.id)::integer AS decision_count,
+                           array_remove(array_agg(DISTINCT d.reference), NULL)
+                               AS decision_references
+                    FROM inspection_plan p2
+                    JOIN inspection_decision d ON d.inspection_plan_id=p2.id
+                    WHERE p2.case_id=c.id
+                ) ids ON TRUE
                 WHERE c.legacy_inspection_id IS NOT NULL
                 ORDER BY c.legacy_inspection_id, c.id
                 LIMIT 20001

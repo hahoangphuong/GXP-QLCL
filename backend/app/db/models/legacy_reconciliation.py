@@ -13,7 +13,7 @@ from sqlalchemy import (
 )
 from sqlalchemy.orm import Mapped, mapped_column
 
-from backend.app.db.base import Base, UUIDPrimaryKeyMixin, UUID_TEXT_SAFE
+from backend.app.db.base import Base, UUIDPrimaryKeyMixin
 
 
 REVIEW_ROUTE_CODES = (
@@ -101,8 +101,7 @@ class LegacyReconciliationEvidence(UUIDPrimaryKeyMixin, Base):
             name="legacy_evidence_kind_known",
         ),
         CheckConstraint(
-            "length(claimed_content_sha256) = 64 AND "
-            "claimed_content_sha256 NOT GLOB '*[^0-9a-f]*'",
+            "length(claimed_content_sha256) = 64",
             name="legacy_evidence_claimed_digest_shape",
         ),
         CheckConstraint("length(trim(source_system)) > 0",

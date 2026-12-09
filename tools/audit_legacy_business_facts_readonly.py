@@ -288,6 +288,7 @@ def audit_fields(source: dict[int, dict], rows: list[dict], segments: list[dict]
     decision_projection_integrity = Counter()
     decision_projection_difference_dimensions = Counter()
     decision_raw_source_projection_cross = Counter()
+    decision_all_case_source_record_profile = Counter()
     # Do not treat case_application.dossier_reference as independent evidence:
     # the prospective importer populates it from the same db.ktra Q. định cell.
     alternative_columns = {
@@ -303,10 +304,25 @@ def audit_fields(source: dict[int, dict], rows: list[dict], segments: list[dict]
             # Preserve the source cohort count even when a canonical owner is
             # missing/duplicated. Do not infer any source-field cross match.
             visit_assessment_provenance["CASE_OWNER_NOT_UNIQUE"] += 1
+            decision_all_case_source_record_profile["CASE_OWNER_NOT_UNIQUE"] += 1
             for field in counts:
                 counts[field]["CASE_OWNER_NOT_UNIQUE"] += 1
             continue
         canonical = matches[0]
+        # V77: whole-cohort, disjoint owner/reference/record profile.
+        # The preexisting V73-V76 detailed diagnostics cover only the
+        # 1,220 source-present/primary-target-empty subcohort.
+        owner_ref = classify_text(row.get("decision_reference"), canonical.get("decision_reference"))
+        if owner_ref not in {
+            "EMPTY_BOTH", "EXACT_TEXT", "SOURCE_PRESENT_TARGET_EMPTY",
+            "SOURCE_EMPTY_TARGET_PRESENT_REVIEW", "TEXT_DIFFERENT_REVIEW",
+        }:
+            raise ValueError("BLOCKED=V77_SOURCE_OWNER_CLASS")
+        record_count = canonical.get("recorded_decision_count")
+        if type(record_count) is not int or record_count < 0:
+            raise ValueError("BLOCKED=V77_RECORDED_DECISION_COUNT")
+        record_band = "NONE" if record_count == 0 else "ONE" if record_count == 1 else "MULTIPLE"
+        decision_all_case_source_record_profile[owner_ref + "__" + record_band] += 1
         source_visit_state = parse_legacy_inspection_periods(row.get("inspected_at")).state.value
         actual_visit_state = canonical.get("inspection_period_state")
         visit_state_source[source_visit_state] += 1
@@ -596,6 +612,15 @@ def audit_fields(source: dict[int, dict], rows: list[dict], segments: list[dict]
         "INCOMPLETE_OR_DIFFERENT_PROJECTION_REVIEW", 0
     ):
         raise ValueError("BLOCKED=V76_PROJECTION_DIFFERENCE_SCOPE")
+    if sum(decision_all_case_source_record_profile.values()) != len(source):
+        raise ValueError("BLOCKED=V77_ALL_CASE_DECISION_SCOPE")
+    for owner_class, counts_per_class in counts.items():
+        if owner_class != "decision_reference":
+            continue
+        for category, expected_count in counts_per_class.items():
+            if sum(v for k, v in decision_all_case_source_record_profile.items()
+                   if k.startswith(category + "__")) != expected_count:
+                raise ValueError("BLOCKED=V77_DECISION_OWNER_MARGINAL")
     if sum(decision_raw_source_projection_cross.values()) != sum(
         v for k, v in decision_projection_integrity.items()
         if k != "NON_SINGLE_DECISION_NOT_COMPARED"
@@ -653,6 +678,9 @@ def audit_fields(source: dict[int, dict], rows: list[dict], segments: list[dict]
         ),
         "decision_raw_source_projection_cross": dict(
             sorted(decision_raw_source_projection_cross.items())
+        ),
+        "decision_all_case_source_record_profile": dict(
+            sorted(decision_all_case_source_record_profile.items())
         ),
         "legacy_case_ids_exported": 0,
         "source_values_exported": False,

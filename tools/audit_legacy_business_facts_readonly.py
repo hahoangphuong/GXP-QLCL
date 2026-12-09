@@ -169,9 +169,11 @@ def audit_fields(source: dict[int, dict], rows: list[dict], segments: list[dict]
     text_source_kind_by_field = {name: Counter() for name in
         ("assessment_result", "decision_reference", "outcome_result")}
     alternate_owner_matches = {name: Counter() for name in text_source_kind_by_field}
+    # Do not treat case_application.dossier_reference as independent evidence:
+    # the prospective importer populates it from the same db.ktra Q. định cell.
     alternative_columns = {
         "assessment_result": ("outcome_result",),
-        "decision_reference": ("application_dossier_reference", "plan_decision_references"),
+        "decision_reference": ("plan_decision_references",),
         "outcome_result": ("assessment_result", "final_evaluation"),
     }
     owner_discrepancies = Counter()

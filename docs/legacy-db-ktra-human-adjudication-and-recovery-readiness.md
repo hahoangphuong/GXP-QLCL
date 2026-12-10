@@ -140,4 +140,11 @@ V182 chạy VM trên chính xác candidate `bd8f7e795307e5968146d32eb3d1ba39ca93
 
 Chỉ có 2 thay đổi canonical token hiện diện trong snapshot: Legacy ID 507 `c → C`, ID 1387 `2 → B`. Không có quyền thay đổi trực tiếp dữ liệu cũ, không gán CAPA từ văn bản.
 
-**Việc cần xác minh tiếp:** 553 `PRESERVE_LITERAL` bao gồm 442 non-A–D đã xác minh trong V178/V180 và **111 giá trị còn lại** ngoài tập review đó. Chưa suy ra 111 dòng này là bất thường hay cần UPDATE; phân tích nguồn và độ phủ trước khi đưa ra kết luận.
+**Việc cần xác minh tiếp:** 553 `PRESERVE_LITERAL` bao gồm 442 non-A–D đã xác minh trong V178/V180 và **113 giá trị còn lại** ngoài tập review đó. Chưa suy ra 113 dòng này là bất thường hay cần UPDATE; phân tích nguồn và độ phủ trước khi đưa ra kết luận.
+
+
+## 11. V183 — phân ranh dữ liệu chưa nằm trong hồ sơ review
+
+**Làm rõ phép giao:** Trong 442 dòng source non-A–D của V178, có chính 2 token `c` và `2` nay được chuẩn hóa bởi V182. Vì vậy, chỉ 440 dòng trong tập V178 vẫn thuộc 553 `PRESERVE_LITERAL`. Nhóm bên ngoài tập V178 có **553 − 440 = 113 dòng**, không phải 111.
+
+`tools/audit_legacy_grade_source_coverage_v183.py` sẽ kiểm kê toàn bộ 1.533 Legacy ID dựa trên nguồn đã khóa SHA256, đối chiếu chính xác V178, và lưu giá trị 113 dòng ngoài review vào JSON riêng tư trên VM. Terminal chỉ hiển thị giá trị trong danh sách sentinel không nhạy cảm, các giá trị khác được gộp thành `[REDACTED_OTHER]`. Không tạo quyết định hoặc lệnh UPDATE. **V183 đang chờ qualification VM.**

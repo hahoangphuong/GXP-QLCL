@@ -89,6 +89,18 @@ class V183SourceCoverageTests(unittest.TestCase):
         with self.assertRaises(TypeError):
             categorize(True)
 
+    def test_all_unsupported_raw_types_fail_before_stringification(self):
+        for value in (False, 1.0, 2.0, [], {}, (), set()):
+            with self.subTest(value=repr(value)):
+                with self.assertRaises(TypeError):
+                    categorize(value)
+
+    def test_raw_integer_grades_remain_supported(self):
+        self.assertEqual(categorize(1), ("CANONICALIZED", "A"))
+        self.assertEqual(categorize(2), ("CANONICALIZED", "B"))
+        self.assertEqual(categorize(3), ("CANONICALIZED", "C"))
+        self.assertEqual(categorize(4), ("CANONICALIZED", "D"))
+
     def test_rejects_wrong_source_token_in_manifest(self):
         s, p = fixture()
         p["fields"][0]["source_normalized_value"] = "X"

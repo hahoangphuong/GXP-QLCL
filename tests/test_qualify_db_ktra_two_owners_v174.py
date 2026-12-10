@@ -56,7 +56,7 @@ class TwoOwnerTests(unittest.TestCase):
 
     def test_rejects_mismatched_assessment_source(self):
         a, b, c = data()
-        a["db.ktra"][640 - 1]["Kết quả"] = "Sai"
+        a["db.ktra"][1195 - 1]["Kết quả"] = "Sai"
         with self.assertRaisesRegex(ValueError, "ASSESSMENT_SOURCE"):
             combine(a, b, c)
 

@@ -87,3 +87,24 @@ V181 tạo báo cáo tư nhân riêng cho đúng 15 hồ sơ; kết quả ra ter
 | Số `2` | 1387 | Không có cột khác trùng chính xác `Đ. giá` | Chưa rõ ý nghĩa; không coi là mã A–D |
 
 **Giới hạn:** kiểm tra bằng nhau không chứng minh ý định nhập liệu; không tìm thấy cột khác trùng không chứng minh giá trị đúng. Chưa có phê duyệt owner, không có UPDATE/merge/deploy. Trong bản phát hành tài liệu công khai, **không đưa giá trị dạng tên người** vào PR.
+
+## 8. V181C — đối chiếu ba cột nghiệp vụ của 15 hồ sơ (read-only)
+
+Đối chiếu trên báo cáo riêng tư V181B SHA256 `0f68fc81cdcc0110dfd321f650b83de4aa9f129cc68aa122921c0b54fe71edcf` (không truy vấn lại database). Các giá trị dưới đây lấy từ bản ghi nguồn, không chứng minh ý nghĩa cuối cùng hoặc trạng thái hiện tại trong hệ thống.
+
+| Nhóm | Legacy ID | Số |
+| --- | --- | ---: |
+| `Đ. giá` thuộc nhóm khắc phục; `Kết quả=Đạt`; `ĐÁNH GIÁ CUỐI=Đạt` | 1275, 1277 | 2 |
+| `Đ. giá` thuộc nhóm khắc phục; `Kết quả=Đạt`; đánh giá cuối rỗng hoặc `-` | 1241, 1304, 1319, 1328, 1351 | 5 |
+| `Đ. giá` thuộc nhóm khắc phục; `Kết quả` rỗng; đánh giá cuối `Đạt` | 1318 | 1 |
+| `Đ. giá` thuộc nhóm khắc phục; cả `Kết quả` và đánh giá cuối rỗng | 1314, 1329, 1330, 1352 | 4 |
+| **Tổng** | | **12** |
+
+Tổng 12: 7 `Kết quả=Đạt`, 5 `Kết quả` rỗng; 3 đánh giá cuối `Đạt`, 9 đánh giá cuối rỗng hoặc `-`. **Không tự động ghi đè `Đ. giá` bằng `Kết quả` hoặc kết luận đánh giá cuối**; không tạo/trạng thái hóa CAPA dựa duy nhất trên chuỗi khắc phục.
+
+Ngoại lệ:
+- ID 507: `Đ. giá=c`, `Kết quả=-`, đánh giá cuối `Đạt`. Chưa phê duyệt quy đổi chữ thường `c` sang mã C.
+- ID 1146: `Đ. giá` trùng chính xác `B. bản`; `Kết quả=Đạt`, đánh giá cuối `Đạt`. Nghi vấn nhập nhầm cột/copy, chưa có kết luận. Không công bố raw value dạng tên người.
+- ID 1387: `Đ. giá=2`; `Kết quả=Đạt`, đánh giá cuối `Đạt`. Không suy đoán ý nghĩa số 2 nếu thiếu chứng cứ.
+
+**Quyết định tạm thời:** giữ nguyên nguyên văn 427 kết luận dạng chữ; giữ 12 hồ sơ khắc phục và 3 bất thường ở trạng thái review-only. Duy trì 0 field approvals, 0 database writes; PR Draft, chưa merge/deploy. Kết luận cuối cần kiểm tra biên bản gốc và người có thẩm quyền xác nhận.

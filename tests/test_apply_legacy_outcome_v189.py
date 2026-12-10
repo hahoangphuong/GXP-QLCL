@@ -1,7 +1,7 @@
 """V189 isolated no-database recovery contract tests."""
 import copy
 import unittest
-from tools.apply_legacy_outcome_v189 import check_packet, check_post
+from tools.apply_legacy_outcome_v189 import check_packet, check_post, UPDATE_SQL
 
 def packet():
     rows=[]
@@ -19,6 +19,13 @@ def packet():
         "held_for_review":561,"candidate_rows":rows,"hold_rows":[{}]*561}
 
 class V189Tests(unittest.TestCase):
+    def test_sql_old_value_is_typed_and_null_safe(self):
+        self.assertIn("outcome_result IS NOT DISTINCT FROM CAST(:old_value AS text)", UPDATE_SQL)
+        self.assertNotIn(":old_value IS NULL", UPDATE_SQL)
+    def test_sql_guard_keeps_version_and_identity(self):
+        self.assertIn("row_version=:old_version", UPDATE_SQL)
+        self.assertIn("id=CAST(:outcome_id AS uuid)", UPDATE_SQL)
+        self.assertIn("case_id=CAST(:case_id AS uuid)", UPDATE_SQL)
     def test_valid_packet(self):
         self.assertEqual(len(check_packet(packet())),633)
     def test_duplicate_key_rejected(self):

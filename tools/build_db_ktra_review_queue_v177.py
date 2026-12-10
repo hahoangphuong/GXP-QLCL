@@ -16,7 +16,7 @@ import stat
 from typing import Any
 
 from tools.qualify_db_ktra_grade_owner_v173 import (
-    SOURCE_SHA, MANIFEST_SHA, pinned_json, require, source_index, digest,
+    SOURCE_SHA, MANIFEST_SHA, pinned_json, require, source_index, digest, norm,
 )
 from tools.qualify_db_ktra_two_owners_v174 import (
     ASSESSMENT_SHA, combine,
@@ -108,9 +108,8 @@ def prepare_queue(
                 and a["assessment_id"] == b["assessment_id"]
                 and a["outcome_id"] == b["outcome_id"]
                 and a["assessment_row_version"] == b["assessment_version"]
-                and digest(a["assessment_proposed_value"]) ==
-                    digest(str(a["assessment_proposed_value"]))
-                and a["assessment_proposed_value"] == source_index_value(source, key),
+                and norm(a["assessment_proposed_value"]) == norm(ids[key]["Kết quả"])
+                and norm(a["assessment_proposed_value"]) is not None,
                 "ASSESSMENT_BASELINE_LINK",
             )
             owner_records.append({
@@ -188,11 +187,6 @@ def prepare_queue(
         "database_writes": 0,
         "historical_writes_authorized": False,
     }
-
-
-def source_index_value(source: dict[str, Any], key: int) -> str | None:
-    from tools.qualify_db_ktra_grade_owner_v173 import norm
-    return norm(source_index(source)[key]["Kết quả"])
 
 
 def main(argv=None):

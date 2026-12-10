@@ -21,7 +21,7 @@ from tools.audit_legacy_post_recovery_v187 import (
     REQUEST as V186_REQUEST
 )
 from tools.audit_legacy_post_outcome_v190 import (
-    V187_SHA, V188_SHA, V189_REQUEST
+    V187_SHA, V188_SHA, V189_REQUEST, inspect as inspect_v190
 )
 from tools.triage_legacy_outcome_evidence_v191 import evidence as recheck_v191
 from tools.qualify_db_ktra_live_v175 import db_url
@@ -170,8 +170,11 @@ def main():
                       {"req":V186_REQUEST}).mappings()]
                 a189=[dict(x) for x in con.execute(text(AUDIT),
                       {"req":V189_REQUEST}).mappings()]
-                # inspect_v190 check is embedded in V191; cross-verify stable live
-                # owner fields directly against every frozen V191 protected row.
+                # Re-run the complete post-V189 1,397-field integrity proof.
+                fresh_v190=inspect_v190(
+                    source,v185,v187,v188,live,a186,a189)
+                gate(fresh_v190==v190,"V190_LIVE_DRIFT")
+                # Cross-verify the frozen protected cohort independently.
                 by_id={r["legacy_inspection_id"]:r for r in live}
                 gate(len(live)==1496 and len(by_id)==1496,"LIVE_COUNT")
                 for r in v191["rows"]:

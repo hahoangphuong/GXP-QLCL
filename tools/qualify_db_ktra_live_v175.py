@@ -150,6 +150,8 @@ def verify_live(
                 and norm(x["assessment_result"]) is None,
                 "CONTROL_ASSESSMENT_DRIFT",
             )
+            require(x["assessment_result"] is None or x["assessment_result"] == "-", "CONTROL_STORAGE_DRIFT")
+            counts["CONTROL_ASSESSMENT_NULL" if x["assessment_result"] is None else "CONTROL_ASSESSMENT_DASH"] += 1
             counts["CONTROL_ASSESSMENT_EMPTY"] += 1
         if gr is not None:
             require(
@@ -180,6 +182,8 @@ def verify_live(
     expected_counts = {
         "PROTECTED_ASSESSMENT_SQL_NULL": 764,
         "CONTROL_ASSESSMENT_EMPTY": 732,
+        "CONTROL_ASSESSMENT_NULL": 319,
+        "CONTROL_ASSESSMENT_DASH": 413,
         "SQL_NULL_REVIEW": 236,
         "SENTINEL_REVIEW": 403,
         "REPLACE_EXISTING_PROTECTED_REVIEW": 555,

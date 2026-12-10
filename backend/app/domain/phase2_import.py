@@ -43,6 +43,7 @@ from backend.app.db.models.phase1 import (
     InspectionEvent,
     InspectionOutcome,
     InspectionPeriodSegment,
+    InspectionMinutesRecord,
     LegacyIdMap,
     MigrationAnomaly,
     Site,
@@ -50,6 +51,7 @@ from backend.app.db.models.phase1 import (
 from backend.app.domain.legacy_snapshot import read_core_sheet_rows
 from backend.app.domain.evaluation_scope import parse_legacy_evaluation_scope, validate_taxonomy_integrity
 from backend.app.domain.inspection_periods import InspectionPeriodSourceState, parse_legacy_inspection_periods
+from backend.app.domain.inspection_minutes_source import parse_source_minutes
 
 CONFIRMED_BLANKED_ROWS_PATH = Path(__file__).resolve().parents[3] / "artifacts" / "phase3q" / "confirmed_blanked_rows.json"
 CONFIRMED_BLANKED_RESURRECTIONS_PATH = (
@@ -96,6 +98,7 @@ FIELD_ALIASES = {
     "assessed_at": {"NgÃƒÂ y thÃ¡ÂºÂ©m Ã„â€˜Ã¡Â»â€¹nh", "NgÃƒÆ’Ã‚Â y thÃƒÂ¡Ã‚ÂºÃ‚Â©m Ãƒâ€žÃ¢â‚¬ËœÃƒÂ¡Ã‚Â»Ã¢â‚¬Â¹nh", "NgÃ y tháº©m Ä‘á»‹nh", "Ngày thẩm định"},
     "assessor_name": {"NgÃ†Â°Ã¡Â»Âi thÃ¡ÂºÂ©m Ã„â€˜Ã¡Â»â€¹nh", "NgÃƒâ€ Ã‚Â°ÃƒÂ¡Ã‚Â»Ã‚Âi thÃƒÂ¡Ã‚ÂºÃ‚Â©m Ãƒâ€žÃ¢â‚¬ËœÃƒÂ¡Ã‚Â»Ã¢â‚¬Â¹nh", "NgÆ°á»i tháº©m Ä‘á»‹nh", "Người thẩm định"},
     "assessment_result": {"KÃ¡ÂºÂ¿t quÃ¡ÂºÂ£", "KÃƒÂ¡Ã‚ÂºÃ‚Â¿t quÃƒÂ¡Ã‚ÂºÃ‚Â£", "Káº¿t quáº£", "Kết quả"},
+    "outcome_result": {"Đ. giá"},
     "inspected_at": {"NgÃƒÂ y K.tra", "NgÃƒÆ’Ã‚Â y K.tra", "NgÃ y K.tra", "Ngày K.tra"},
     "decision_reference": {"Q. Ã„â€˜Ã¡Â»â€¹nh", "Q. Ãƒâ€žÃ¢â‚¬ËœÃƒÂ¡Ã‚Â»Ã¢â‚¬Â¹nh", "Q. Ä‘á»‹nh", "Q. định"},
     "bbkt_reference": {"B. bÃ¡ÂºÂ£n", "B. bÃƒÂ¡Ã‚ÂºÃ‚Â£n", "B. báº£n", "B. bản"},
@@ -261,7 +264,7 @@ LENGTH_AUDIT_RULES: tuple[LengthAuditRule, ...] = (
     LengthAuditRule("db.ktra", "Kết quả", CaseAssessment, "assessment_result", "narrative", lambda row: row.get("assessment_result")),
     LengthAuditRule("db.ktra", "Q. định", InspectionOutcome, "decision_reference", "reference", lambda row: row.get("decision_reference")),
     LengthAuditRule("db.ktra", "B. bản", InspectionOutcome, "bbkt_reference", "reference", lambda row: row.get("bbkt_reference")),
-    LengthAuditRule("db.ktra", "Kết quả", InspectionOutcome, "outcome_result", "narrative", lambda row: row.get("assessment_result")),
+    LengthAuditRule("db.ktra", "Đ. giá", InspectionOutcome, "outcome_result", "narrative", lambda row: row.get("outcome_result")),
     LengthAuditRule("db.cc", "LOẠI CC", Certificate, "certificate_type", "short_label", lambda row: row.get("certificate_type")),
     LengthAuditRule("db.cc", "MÃ DC", Certificate, "line_code", "identifier", lambda row: row.get("scope_code")),
     LengthAuditRule("db.cc", "Mã số CC", CertificateVersion, "certificate_number", "identifier", lambda row: row.get("certificate_number")),
@@ -691,6 +694,7 @@ def _ensure_inspection_period_segments(
     inspection_outcome_id: str,
     segments: tuple[Any, ...],
     options: ImportExecutionOptions,
+    outcome_was_existing: bool,
 ) -> None:
     """Persist the source sequence exactly; a rerun may not silently reshape it."""
     existing = list(
@@ -709,6 +713,11 @@ def _ensure_inspection_period_segments(
             )
         stats.record_existing("inspection_period_segment")
         return
+    if outcome_was_existing and expected:
+        raise ImportCollisionError(
+            "existing inspection_outcome has no source-proven inspection_period_segment children; "
+            "historical backfill requires separate authorization"
+        )
     for ordinal, started_on, ended_on in expected:
         session.add(
             InspectionPeriodSegment(
@@ -976,6 +985,8 @@ def _reset_import_tables(session: Session) -> None:
         CertificateVersion,
         Certificate,
         InspectionEvent,
+        InspectionMinutesRecord,
+        InspectionPeriodSegment,
         InspectionOutcome,
         CaseAssessment,
         CaseApplication,
@@ -1805,7 +1816,12 @@ def import_snapshot(
             "scope_code": row.get("scope_code") or None,
             "applicable_standard": row.get("applicable_standard") or None,
             "inspection_type": row.get("inspection_type") or None,
-            "state": CaseState.CERTIFIED if row.get("assessment_result") or row.get("bbkt_reference") else CaseState.APPLICATION_RECEIVED,
+            # db.ktra.Kết quả and B. bản are not issuance evidence. Even
+            # a subsequently imported db.cc certificate must be evaluated by
+            # its Certificate owner, not by a guessed initial Case state.
+            # Preserve APPLICATION_RECEIVED as the import-safe starting state;
+            # historical lifecycle reconciliation requires dated source evidence.
+            "state": CaseState.APPLICATION_RECEIVED,
             "opened_year": submitted_at.year if submitted_at else None,
         }
         entity = _ensure_entity(
@@ -1862,6 +1878,7 @@ def import_snapshot(
                 "case_id": entity.id,
                 "assessed_on": assessed_at,
                 "assessor_name": row.get("assessor_name") or None,
+                # db.ktra.Kết quả is the dossier assessment, distinct from Đ. giá.
                 "assessment_result": row.get("assessment_result") or None,
                 "notes": None,
             },
@@ -1873,6 +1890,15 @@ def import_snapshot(
             ),
             options=resolved_options,
         )
+        minutes_raw = row.get("bbkt_reference") or None
+        minutes_records = parse_source_minutes(minutes_raw)
+        minutes_scalar = minutes_records[0] if len(minutes_records) == 1 else {}
+        minutes_fields = {
+            "minutes_recorded_on": minutes_scalar.get("recorded_on"),
+            "minutes_recorded_time": minutes_scalar.get("recorded_time"),
+            "minutes_legacy_raw": minutes_raw,
+        }
+        existing_outcome = session.scalar(select(InspectionOutcome).filter_by(case_id=entity.id))
         outcome = _ensure_single_child(
             session,
             stats,
@@ -1886,7 +1912,8 @@ def import_snapshot(
                 "inspection_period_state": inspection_period_result.state.value,
                 "decision_reference": row.get("decision_reference") or None,
                 "bbkt_reference": row.get("bbkt_reference") or None,
-                "outcome_result": row.get("assessment_result") or None,
+                **minutes_fields,
+                "outcome_result": row.get("outcome_result") or None,
             },
             build_entity=lambda: InspectionOutcome(
                 case_id=entity.id,
@@ -1895,16 +1922,37 @@ def import_snapshot(
                 inspection_period_state=inspection_period_result.state.value,
                 decision_reference=row.get("decision_reference") or None,
                 bbkt_reference=row.get("bbkt_reference") or None,
-                outcome_result=row.get("assessment_result") or None,
+                **minutes_fields,
+                outcome_result=row.get("outcome_result") or None,
             ),
             options=resolved_options,
         )
+        existing_minutes = list(session.scalars(
+            select(InspectionMinutesRecord)
+            .where(InspectionMinutesRecord.inspection_outcome_id == outcome.id)
+            .order_by(InspectionMinutesRecord.ordinal)
+        ))
+        if existing_outcome is not None:
+            actual_minutes = [
+                {key: getattr(record, key) for key in (
+                    "ordinal", "recorded_on", "recorded_time", "precision",
+                    "source_format", "legacy_raw",
+                )} for record in existing_minutes
+            ]
+            if actual_minutes != minutes_records:
+                raise ImportCollisionError("inspection_minutes_record source sequence differs; historical repair not authorized")
+        else:
+            for record in minutes_records:
+                session.add(InspectionMinutesRecord(inspection_outcome_id=outcome.id, **record))
+                stats.record_inserted("inspection_minutes_record")
+            session.flush()
         _ensure_inspection_period_segments(
             session,
             stats,
             inspection_outcome_id=outcome.id,
             segments=inspection_segments,
             options=resolved_options,
+            outcome_was_existing=existing_outcome is not None,
         )
         if submitted_at:
             _ensure_inspection_event(

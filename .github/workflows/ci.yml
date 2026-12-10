@@ -63,6 +63,350 @@ jobs:
       - name: Validate Alembic upgrade
         run: python -m alembic upgrade head
 
+      - name: Validate V118 draft intake deny-all contract (no skips)
+        run: |
+          set -euo pipefail
+          python -m pytest -q -p no:cacheprovider -rA \
+            tests/test_legacy_reconciliation_intake_v118_offline.py \
+            | tee "${RUNNER_TEMP}/v118-draft-contract.log"
+          python - <<'PY'
+          import os
+          import re
+          from pathlib import Path
+          raw=(Path(os.environ["RUNNER_TEMP"]) / "v118-draft-contract.log").read_text()
+          assert re.search(r"(?m)^70 passed in [0-9.]+s\s*$", raw), (
+              "V118 requires all 70 synthetic cases, no skips or failures"
+          )
+          assert not re.search(r"(?mi)^\d+ (skipped|failed|deselected|error)s?\b", raw)
+          print("V118_DRAFT_DENY_ALL_CONTRACT=PASS")
+          PY
+
+      - name: Validate V142 safe source export (6 additional regression cases)
+        run: |
+          set -euo pipefail
+          python -m pytest -q -p no:cacheprovider tests/test_export_legacy_snapshot.py
+
+      - name: Validate V145 source-owner date and ordered visits (41 no-skip cases)
+        run: |
+          set -euo pipefail
+          python -m pytest -q -p no:cacheprovider tests/test_audit_db_ktra_source_owner_v143.py
+
+      - name: Validate V141 source coordinate parity (11 no-skip cases)
+        run: |
+          set -euo pipefail
+          python -m pytest -q -p no:cacheprovider tests/test_audit_db_ktra_duplicate_columns_v141.py
+
+      - name: Validate V140 actual PostgreSQL transaction races (14 no-skip cases)
+        env:
+          GXP_V112_DISPOSABLE_POSTGRES: "1"
+        run: |
+          set -euo pipefail
+          test "${DATABASE_URL}" = "postgresql+psycopg://postgres:postgres@127.0.0.1:5432/gxp_qlcl_test"
+          python -m pytest -q -p no:cacheprovider \
+            tests/test_legacy_reconciliation_v140_transaction_races.py \
+            | tee "${RUNNER_TEMP}/v140-transaction-races.log"
+          python - <<'PY'
+          import os,re
+          from pathlib import Path
+          raw=(Path(os.environ["RUNNER_TEMP"])/"v140-transaction-races.log").read_text()
+          assert re.search(r"(?m)^14 passed in [0-9.]+s\s*$",raw)
+          assert not re.search(r"(?mi)^\d+ (skipped|failed|deselected|error)s?\b",raw)
+          print("V140_REAL_PG_TRANSACTION_RACES=PASS")
+          PY
+
+      - name: Validate V139 Case-Site integrity (23 no-skip cases)
+        run: |
+          set -euo pipefail
+          python -m pytest -q -p no:cacheprovider \
+            tests/test_legacy_reconciliation_v139_case_site.py \
+            | tee "${RUNNER_TEMP}/v139-case-site.log"
+          python - <<'PY'
+          import os,re
+          from pathlib import Path
+          raw=(Path(os.environ["RUNNER_TEMP"])/"v139-case-site.log").read_text()
+          assert re.search(r"(?m)^23 passed in [0-9.]+s\s*$",raw)
+          print("V139_CASE_SITE_INTEGRITY=PASS")
+          PY
+
+      - name: Validate V138 migration and runtime isolation (70 no-skip cases)
+        run: |
+          set -euo pipefail
+          python -m pytest -q -p no:cacheprovider \
+            tests/test_legacy_reconciliation_v138_runtime_isolation.py \
+            | tee "${RUNNER_TEMP}/v138-runtime-isolation.log"
+          python - <<'PY'
+          import os,re
+          from pathlib import Path
+          raw=(Path(os.environ["RUNNER_TEMP"])/"v138-runtime-isolation.log").read_text()
+          assert re.search(r"(?m)^70 passed in [0-9.]+s\s*$",raw)
+          print("V138_RUNTIME_ISOLATION=PASS")
+          PY
+
+      - name: Validate V137 trust-boundary quarantine (96 no-skip cases)
+        run: |
+          set -euo pipefail
+          python -m pytest -q -p no:cacheprovider \
+            tests/test_legacy_reconciliation_v137_trust_boundary.py \
+            | tee "${RUNNER_TEMP}/v137-trust-boundary.log"
+          python - <<'PY'
+          import os,re
+          from pathlib import Path
+          raw=(Path(os.environ["RUNNER_TEMP"])/"v137-trust-boundary.log").read_text()
+          assert re.search(r"(?m)^96 passed in [0-9.]+s\s*$",raw),(
+              "V137 requires exactly 96 deny-only tests with no skips"
+          )
+          assert not re.search(r"(?mi)^\d+ (skipped|failed|deselected|error)s?\b",raw)
+          print("V137_TRUST_BOUNDARY_DENY_ONLY=PASS")
+          PY
+
+      - name: Validate V136 synthetic Ed25519 rotation and revocation (104 no-skip cases)
+        run: |
+          set -euo pipefail
+          python -m pytest -q -p no:cacheprovider \
+            tests/test_legacy_reconciliation_v136_synthetic_key_lifecycle.py \
+            | tee "${RUNNER_TEMP}/v136-key-lifecycle.log"
+          python - <<'PY'
+          import os,re
+          from pathlib import Path
+          raw=(Path(os.environ["RUNNER_TEMP"])/"v136-key-lifecycle.log").read_text()
+          assert re.search(r"(?m)^104 passed in [0-9.]+s\s*$",raw),(
+              "V136 requires all 104 synthetic key-lifecycle tests with zero skips"
+          )
+          assert not re.search(r"(?mi)^\d+ (skipped|failed|deselected|error)s?\b",raw)
+          print("V136_SYNTHETIC_KEY_ROTATION_DENY_ALL=PASS")
+          PY
+
+      - name: Validate V135 public Ed25519 fixture-only verifier (100 no-skip cases)
+        run: |
+          set -euo pipefail
+          python -m pytest -q -p no:cacheprovider \
+            tests/test_legacy_reconciliation_v135_synthetic_ed25519_fixture.py \
+            | tee "${RUNNER_TEMP}/v135-synthetic-ed25519.log"
+          python - <<'PY'
+          import os,re
+          from pathlib import Path
+          raw=(Path(os.environ["RUNNER_TEMP"])/"v135-synthetic-ed25519.log").read_text()
+          assert re.search(r"(?m)^100 passed in [0-9.]+s\s*$",raw),(
+              "V135 requires 100 fixture-only real crypto tests, zero skips"
+          )
+          assert not re.search(r"(?mi)^\d+ (skipped|failed|deselected|error)s?\b",raw)
+          print("V135_FIXTURE_ED25519_CRYPTO_DENY_ALL=PASS")
+          PY
+
+      - name: Validate V134 untrusted directory source receipt (100 no-skip cases)
+        run: |
+          set -euo pipefail
+          python -m pytest -q -p no:cacheprovider \
+            tests/test_legacy_reconciliation_v134_untrusted_directory_receipt.py \
+            | tee "${RUNNER_TEMP}/v134-directory-receipt.log"
+          python - <<'PY'
+          import os,re
+          from pathlib import Path
+          raw=(Path(os.environ["RUNNER_TEMP"])/"v134-directory-receipt.log").read_text()
+          assert re.search(r"(?m)^100 passed in [0-9.]+s\s*$",raw),(
+              "V134 requires 100 source-receipt denial tests without skips"
+          )
+          assert not re.search(r"(?mi)^\d+ (skipped|failed|deselected|error)s?\b",raw)
+          print("V134_UNTRUSTED_DIRECTORY_RECEIPT_DENY_ALL=PASS")
+          PY
+
+      - name: Validate V133 untrusted account-link graph (100 no-skip cases)
+        run: |
+          set -euo pipefail
+          python -m pytest -q -p no:cacheprovider \
+            tests/test_legacy_reconciliation_v133_account_link_graph.py \
+            | tee "${RUNNER_TEMP}/v133-account-link-graph.log"
+          python - <<'PY'
+          import os,re
+          from pathlib import Path
+          raw=(Path(os.environ["RUNNER_TEMP"])/"v133-account-link-graph.log").read_text()
+          assert re.search(r"(?m)^100 passed in [0-9.]+s\s*$",raw),(
+              "V133 requires 100 synthetic link-graph denial tests, zero skips"
+          )
+          assert not re.search(r"(?mi)^\d+ (skipped|failed|deselected|error)s?\b",raw)
+          print("V133_UNTRUSTED_ACCOUNT_LINK_GRAPH_DENY_ALL=PASS")
+          PY
+
+      - name: Validate V132 in-memory cross-account alias signal matrix (46 no-skip cases)
+        run: |
+          set -euo pipefail
+          python -m pytest -q -p no:cacheprovider \
+            tests/test_legacy_reconciliation_v132_memory_alias_audit.py \
+            | tee "${RUNNER_TEMP}/v132-memory-account-alias.log"
+          python - <<'PY'
+          import os,re
+          from pathlib import Path
+          raw=(Path(os.environ["RUNNER_TEMP"])/"v132-memory-account-alias.log").read_text()
+          assert re.search(r"(?m)^46 passed in [0-9.]+s\s*$",raw),(
+              "V132 requires 46 deny-only account alias tests with zero skips"
+          )
+          assert not re.search(r"(?mi)^\d+ (skipped|failed|deselected|error)s?\b",raw)
+          print("V132_MEMORY_ACCOUNT_ALIAS_DENY_ALL=PASS")
+          PY
+
+      - name: Validate V131 in-memory canonical four-role RBAC matrix (32 no-skip cases)
+        run: |
+          set -euo pipefail
+          python -m pytest -q -p no:cacheprovider \
+            tests/test_legacy_reconciliation_v131_four_actor_memory_db.py \
+            | tee "${RUNNER_TEMP}/v131-four-actor-memory-rbac.log"
+          python - <<'PY'
+          import os,re
+          from pathlib import Path
+          raw=(Path(os.environ["RUNNER_TEMP"])/"v131-four-actor-memory-rbac.log").read_text()
+          assert re.search(r"(?m)^32 passed in [0-9.]+s\s*$",raw),(
+              "V131 requires all 32 synthetic canonical four-actor RBAC tests, no skips"
+          )
+          assert not re.search(r"(?mi)^\d+ (skipped|failed|deselected|error)s?\b",raw)
+          print("V131_FOUR_ACTOR_MEMORY_RBAC_DENY_ALL=PASS")
+          PY
+
+      - name: Validate V130 complete four-role alias matrix (286 no-skip cases)
+        run: |
+          set -euo pipefail
+          python -m pytest -q -p no:cacheprovider \
+            tests/test_legacy_reconciliation_v130_complete_role_collision_matrix.py \
+            | tee "${RUNNER_TEMP}/v130-four-role-alias-matrix.log"
+          python - <<'PY'
+          from pathlib import Path
+          import os,re
+          raw=(Path(os.environ["RUNNER_TEMP"])/"v130-four-role-alias-matrix.log").read_text()
+          assert re.search(r"(?m)^286 passed in [0-9.]+s\s*$",raw),(
+              "V130 requires all 286 complete four-role alias checks, no skips"
+          )
+          assert not re.search(r"(?mi)^\d+ (skipped|failed|deselected|error)s?\b",raw)
+          print("V130_COMPLETE_FOUR_ROLE_ALIAS_MATRIX=PASS")
+          PY
+
+      - name: Validate V129 four-role untrusted separation boundary (86 no-skip cases)
+        run: |
+          set -euo pipefail
+          python -m pytest -q -p no:cacheprovider \
+            tests/test_legacy_reconciliation_v129_untrusted_separation.py \
+            | tee "${RUNNER_TEMP}/v129-four-role-separation.log"
+          python - <<'PY'
+          import os,re
+          from pathlib import Path
+          raw=(Path(os.environ["RUNNER_TEMP"])/"v129-four-role-separation.log").read_text()
+          assert re.search(r"(?m)^86 passed in [0-9.]+s\s*$",raw),(
+              "V129 requires all 86 synthetic four-role separation cases without skips"
+          )
+          assert not re.search(r"(?mi)^\d+ (skipped|failed|deselected|error)s?\b",raw)
+          print("V129_FOUR_ROLE_SEPARATION_DENY_ALL=PASS")
+          PY
+
+      - name: Validate V128 untrusted release-admission matrix (79 no-skip cases)
+        run: |
+          set -euo pipefail
+          python -m pytest -q -p no:cacheprovider \
+            tests/test_legacy_reconciliation_v128_release_matrix_offline.py \
+            | tee "${RUNNER_TEMP}/v128-release-admission.log"
+          python - <<'PY'
+          from pathlib import Path
+          import os,re
+          raw=(Path(os.environ["RUNNER_TEMP"])/"v128-release-admission.log").read_text()
+          assert re.search(r"(?m)^79 passed in [0-9.]+s\s*$",raw),(
+              "V128 requires all 79 deny-only synthetic admissions, no skips"
+          )
+          assert not re.search(r"(?mi)^\d+ (skipped|failed|deselected|error)s?\b",raw)
+          print("V128_OFFLINE_RELEASE_ADMISSION_DENY_ALL=PASS")
+          PY
+
+      - name: Validate V120 OIDC claim denial boundary offline (no skips)
+        run: |
+          set -euo pipefail
+          python -m pytest -q -p no:cacheprovider \
+            tests/test_legacy_reconciliation_identity_v120_offline.py \
+            | tee "${RUNNER_TEMP}/v120-identity-claims.log"
+          python - <<'PY'
+          import os,re
+          from pathlib import Path
+          raw=(Path(os.environ["RUNNER_TEMP"])/"v120-identity-claims.log").read_text()
+          assert re.search(r"(?m)^38 passed in [0-9.]+s\s*$",raw), (
+              "V120 requires all 38 forged-OIDC no-write tests, zero skips"
+          )
+          assert not re.search(r"(?mi)^\d+ (skipped|failed|deselected|error)s?\b",raw)
+          print("V120_OIDC_CLAIM_DENIAL=PASS")
+          PY
+
+      - name: Validate V121 read-only OIDC to canonical DB RBAC mapping (no skips)
+        run: |
+          set -euo pipefail
+          python -m pytest -q -p no:cacheprovider \
+            tests/test_legacy_reconciliation_review_auth_v121_readonly.py \
+            | tee "${RUNNER_TEMP}/v121-subject-rbac.log"
+          python - <<'PY'
+          import os,re
+          from pathlib import Path
+          raw=(Path(os.environ["RUNNER_TEMP"])/"v121-subject-rbac.log").read_text()
+          assert re.search(r"(?m)^21 passed in [0-9.]+s\s*$",raw), (
+              "V121 requires all 21 read-only identity/RBAC scenarios without skips"
+          )
+          assert not re.search(r"(?mi)^\d+ (skipped|failed|deselected|error)s?\b",raw)
+          print("V121_READONLY_SUBJECT_RBAC=PASS")
+          PY
+
+      - name: Validate V111 ledger integrity on disposable PostgreSQL only
+        env:
+          GXP_V112_DISPOSABLE_POSTGRES: "1"
+        run: |
+          set -euo pipefail
+          test "${DATABASE_URL}" = "postgresql+psycopg://postgres:postgres@127.0.0.1:5432/gxp_qlcl_test"
+          python -m pytest tests/test_legacy_reconciliation_ledger_v112_postgres.py \
+            -q -p no:cacheprovider -rA \
+            | tee "${RUNNER_TEMP}/v112-disposable-pg.log"
+          python - <<'PY'
+          import os
+          import re
+          from pathlib import Path
+          raw = (Path(os.environ["RUNNER_TEMP"]) / "v112-disposable-pg.log").read_text()
+          assert re.search(r"(?m)^5 passed in [0-9.]+s\s*$", raw), (
+              "V117 PostgreSQL ledger integrity and role tests must execute all five cases without skips"
+          )
+          assert not re.search(r"(?mi)^\d+ (skipped|failed|deselected|error)s?\b", raw)
+          print("V112_DISPOSABLE_POSTGRES_INTEGRITY=PASS")
+          PY
+
+      - name: Validate V119 actor-scoped idempotency on disposable PostgreSQL only
+        env:
+          GXP_V119_DISPOSABLE_POSTGRES: "1"
+        run: |
+          set -euo pipefail
+          test "${DATABASE_URL}" = "postgresql+psycopg://postgres:postgres@127.0.0.1:5432/gxp_qlcl_test"
+          python -m pytest -q -p no:cacheprovider \
+            tests/test_legacy_reconciliation_v119_disposable_idempotency_postgres.py \
+            | tee "${RUNNER_TEMP}/v119-idempotency-pg.log"
+          python - <<'PY'
+          from pathlib import Path
+          import os,re
+          raw=(Path(os.environ["RUNNER_TEMP"])/"v119-idempotency-pg.log").read_text()
+          assert re.search(r"(?m)^2 passed in [0-9.]+s\s*$",raw),(
+              "V119 requires two real disposable PostgreSQL tests with no skip"
+          )
+          assert not re.search(r"(?mi)^\d+ (skipped|failed|deselected|error)s?\b",raw)
+          print("V119_DISPOSABLE_IDEMPOTENCY=PASS")
+          PY
+
+      - name: Validate V122 PostgreSQL role/grant locks on disposable schema
+        env:
+          GXP_V122_DISPOSABLE_POSTGRES: "1"
+        run: |
+          set -euo pipefail
+          test "${DATABASE_URL}" = "postgresql+psycopg://postgres:postgres@127.0.0.1:5432/gxp_qlcl_test"
+          python -m pytest -q -p no:cacheprovider \
+            tests/test_legacy_reconciliation_v122_disposable_grant_lock_postgres.py \
+            | tee "${RUNNER_TEMP}/v122-disposable-grant-lock.log"
+          python - <<'PY'
+          import os,re
+          from pathlib import Path
+          raw=(Path(os.environ["RUNNER_TEMP"])/"v122-disposable-grant-lock.log").read_text()
+          assert re.search(r"(?m)^12 passed in [0-9.]+s\s*$",raw),(
+              "V127 requires 12 real PostgreSQL RBAC, identity and isolation scenarios with no skip"
+          )
+          assert not re.search(r"(?mi)^\d+ (skipped|failed|deselected|error)s?\b",raw)
+          print("V122_DISPOSABLE_GRANT_LOCK=PASS")
+          PY
+
       - name: Validate PostgreSQL migration downgrade and re-upgrade
         env:
           A3_POSTGRES_MIGRATION_INTEGRATION: "1"

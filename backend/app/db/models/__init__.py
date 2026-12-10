@@ -1,4 +1,9 @@
 from backend.app.db.base import Base
+from backend.app.db.models.legacy_reconciliation import (
+    LegacyReconciliationReview,
+    LegacyReconciliationEvidence,
+    LegacyReconciliationReviewEvent,
+)
 from backend.app.db.models.phase1 import (
     AppUser,
     AppUserRole,
@@ -74,6 +79,9 @@ from backend.app.db.models.phase1 import (
 )
 
 __all__ = [
+    "LegacyReconciliationReview",
+    "LegacyReconciliationEvidence",
+    "LegacyReconciliationReviewEvent",
     "AppUser",
     "AppUserRole",
     "AuditEvent",

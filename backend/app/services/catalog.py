@@ -76,7 +76,11 @@ from backend.app.db.models.phase1 import (
     EvaluationScopeTaxonomyNode,
 )
 from backend.app.db.enums import InspectionEventType
-from backend.app.services.workflow import CaseWorkflowService, inspection_team_existing_identity_state
+from backend.app.services.workflow import (
+    CaseWorkflowService,
+    FINAL_EVALUATION_ELIGIBLE_CASE_STATES,
+    inspection_team_existing_identity_state,
+)
 
 ACTIVE_CASE_STATES = [
     CaseState.DRAFT,
@@ -4264,6 +4268,8 @@ class CatalogReadService:
             final_evaluation_reason = "missing_permission"
         elif terminal_case:
             final_evaluation_reason = "terminal_case"
+        elif case.state not in FINAL_EVALUATION_ELIGIBLE_CASE_STATES:
+            final_evaluation_reason = "invalid_case_state"
         elif outcome is None:
             final_evaluation_reason = "outcome_missing"
         elif outcome.final_evaluation is not None:

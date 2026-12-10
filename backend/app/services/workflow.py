@@ -121,6 +121,12 @@ ALLOWED_CHANGE_REQUEST_TRANSITIONS: dict[ChangeRequestState, set[ChangeRequestSt
 }
 REASSESSMENT_INSPECTION_TYPE = "Tái"
 TERMINAL_CASE_STATES = frozenset({CaseState.CLOSED, CaseState.CANCELLED})
+# Final evaluation belongs to a completed inspection, never to dossier intake
+# or a Case already certified. Historic values are left unchanged.
+FINAL_EVALUATION_ELIGIBLE_CASE_STATES = frozenset({
+    CaseState.INSPECTION_COMPLETED,
+    CaseState.AWAITING_CERTIFICATE_DECISION,
+})
 BUSINESS_ELIGIBILITY_SUCCESSOR_COPY_FIELDS = (
     "certificate_number",
     "issued_on",
@@ -5673,6 +5679,11 @@ class CaseWorkflowService:
                 )
             row = self._lock_case(session, case_id)
             self._assert_case_not_terminal(row, operation="inspection final evaluation")
+            if row.state not in FINAL_EVALUATION_ELIGIBLE_CASE_STATES:
+                raise HTTPException(
+                    status_code=409,
+                    detail="Case state is not eligible for inspection final evaluation.",
+                )
             for cached in tuple(session.dirty):
                 if (
                     isinstance(cached, InspectionOutcome)

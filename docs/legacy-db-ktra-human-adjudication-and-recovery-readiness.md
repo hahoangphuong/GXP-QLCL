@@ -20,7 +20,30 @@ PR #755 có importer theo quy tắc dự kiến; Batch 4 tháng 9/2026 chứa lo
 
 Không suy ra rằng toàn bộ 1.958 sai lệch đều được sửa, hoặc rằng 1.403 Case cần các thao tác cấp Case.
 
-## 3. Trình tự ra quyết định đề xuất
+## 3. V180 — chứng cứ thực tế về 442 giá trị `Đ. giá` không thuộc mã A–D
+
+V180 đọc file V178 có SHA256 `22a2946821058d83432a9a402aa9ea0a32555075841115ab7b37ff4bace04a10`. Nhóm 442 bản ghi bao gồm **11 giá trị nguồn phân biệt**:
+
+| Dạng dữ liệu nguồn | Số lượng | Cách xử lý hiện tại |
+| --- | ---: | --- |
+| `Đạt` | 375 | Giữ nguyên văn, không suy thành A |
+| `Kh. Đạt` | 50 | Chưa tự mở rộng thành `Không đạt` |
+| `Kh. đạt` | 1 | Giữ nguyên chữ hoa/thường |
+| `Kh. Đạt (Chờ báo cáo khắc phục)` | 1 | Giữ điều kiện, không cắt lấy kết luận |
+| `Khắc phục` | 6 | Không suy diễn trạng thái CAPA |
+| `khắc phục` | 4 | Bảo toàn nguyên văn |
+| `Khắc phục (Mức độ 2)` | 1 | Giữ thông tin mức độ |
+| `Báo cáo khắc phục` | 1 | Giữ nguyên, không tự động gán kết quả |
+| `c` | 1 | Mã có thể là C, phải đối chiếu thêm |
+| Chuỗi giống tên người | 1 | Chặn tự động; không công bố giá trị định danh |
+| `2` | 1 | Chưa rõ ý nghĩa; chặn tự động |
+| **Tổng** | **442** | **Không có quyền cập nhật** |
+
+Tổng cộng **427 trường hợp dạng kết luận**, **12 trường hợp liên quan khắc phục** và **3 trường hợp bất thường**. Các loại này chỉ là **phân tích mô tả**, không phải chuẩn hóa nghiệp vụ được duyệt. `Đ. giá` không thể bị ràng buộc sai rằng chỉ có mã A–D. Không chuyển `Đạt` → `A`, `Kh. Đạt` → `C/D`, hoặc `c` → `C` khi chưa có quyết định rõ.
+
+**Ghi chú kiểm tra:** `RESULT_TEXT_REVIEW` do script V180 quy tắc từ khóa phát hiện 427 dòng và `OTHER_TEXT_REVIEW` 14 dòng; không đồng nghĩa 427 dòng đều chắc chắn đã được cơ quan có thẩm quyền phê duyệt là kết luận cuối. 60 mẫu yêu cầu trong script thực tế chỉ in ra 21 dòng vì lấy tối đa 10 mỗi nhóm; dữ liệu tổng hợp vẫn đủ 442/11 giá trị nguồn.
+
+## 4. Trình tự ra quyết định đề xuất
 
 1. **Phê duyệt chính sách:** người phụ trách nghiệp vụ quyết định ngữ nghĩa ba trường nguồn và ngoại lệ, kèm người phê duyệt, thời điểm, phạm vi, phiên bản nguồn.
 2. **Phân xử dữ liệu:** dùng V179 CSV private để đọc, tìm kiếm và đối chiếu; quyết định riêng từng trường; giữ nguyên 555 giá trị Outcome đang khác nguồn nếu chưa có chứng cứ phù hợp.
@@ -29,7 +52,7 @@ Không suy ra rằng toàn bộ 1.958 sai lệch đều được sửa, hoặc r
 5. **Thẩm định độc lập:** reviewer khác người triển khai xác nhận các mục được phép sửa. Không dùng CSV/V179 làm input trực tiếp cho UPDATE.
 6. **Triển khai từng đợt sau khi được phép:** kiểm tra lại toàn bộ owner và nguồn trong transaction, áp dụng đúng tập phê duyệt, đối chiếu hậu triển khai, lưu audit trail và bằng chứng rollback.
 
-## 4. Những điều chưa đủ điều kiện
+## 5. Những điều chưa đủ điều kiện
 
 - [ ] Chữ ký/phê duyệt owner về ba ánh xạ nguồn.
 - [ ] Chứng cứ phiên bản nguồn tại đúng thời điểm import gốc.
@@ -38,4 +61,4 @@ Không suy ra rằng toàn bộ 1.958 sai lệch đều được sửa, hoặc r
 - [ ] Mã apply mới, tách khỏi Batch 4, qua kiểm thử dương/âm, idempotency, concurrency, abort-on-drift.
 - [ ] Phê duyệt triển khai trên database thử nghiệm.
 
-**Tính đến V178:** 0 phê duyệt; 0 UPDATE; các PR #755 và #756 còn Draft. V179 tạo CSV/Markdown riêng tư để review, không ghi database. Nội dung CSV cần giữ trong khu vực hạn chế, không đưa lên GitHub hoặc nhật ký công khai.
+**Tính đến V180:** 0 phê duyệt; 0 UPDATE; các PR #755 và #756 còn Draft. V179 đã xuất CSV/Markdown riêng tư để review, không ghi database. Nội dung CSV cần giữ trong khu vực hạn chế, không đưa lên GitHub hoặc nhật ký công khai.

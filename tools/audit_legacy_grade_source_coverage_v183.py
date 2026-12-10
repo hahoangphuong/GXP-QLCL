@@ -39,10 +39,16 @@ REQUIRED_REVIEW_COHORT = {
 
 
 def categorize(value: Any) -> tuple[str, str | None]:
-    if value is None or str(value).strip() == "":
+    if value is None:
         return "EMPTY", None
+    # Validate the raw type *before* str() can turn booleans or floats
+    # into seemingly legitimate free-text values.
+    if isinstance(value, bool) or not isinstance(value, (str, int)):
+        raise TypeError("Unexpected legacy inspection grade source type")
     before = str(value)
-    canonical = normalize_legacy_inspection_grade(before)
+    if before.strip() == "":
+        return "EMPTY", None
+    canonical = normalize_legacy_inspection_grade(value)
     if before != canonical:
         return "CANONICALIZED", canonical
     if canonical in ("A", "B", "C", "D"):

@@ -49,13 +49,22 @@ def require(ok, code):
         raise RuntimeError("BLOCKED=V188_" + code)
 
 def classify(v187_report, source):
-    require(v187_report["schema"]=="gxp-v187-post-v186/read-only/v1","V187_SCHEMA")
-    require(v187_report["assessment_verified"]==764
-            and v187_report["audit_verified"]==764
-            and v187_report["database_writes"]==0
-            and v187_report["v186_request_id"]==REQUEST,"V187_INTEGRITY")
+    require(isinstance(v187_report,dict) and
+            v187_report.get("schema")=="gxp-v187-post-v186/read-only/v1",
+            "V187_SCHEMA")
+    require(type(v187_report.get("assessment_verified")) is int
+            and v187_report.get("assessment_verified")==764
+            and type(v187_report.get("audit_verified")) is int
+            and v187_report.get("audit_verified")==764
+            and type(v187_report.get("database_writes")) is int
+            and v187_report.get("database_writes")==0
+            and v187_report.get("v186_request_id")==REQUEST,
+            "V187_INTEGRITY")
+    require(isinstance(source,dict) and isinstance(source.get("db.ktra"),list),
+            "SOURCE_SCHEMA")
     ids={}
     for src in source["db.ktra"]:
+        require(isinstance(src,dict),"SOURCE_ROW")
         raw=str(src.get("ID") or "").strip()
         if raw.isdecimal():
             key=int(raw)
@@ -66,25 +75,39 @@ def classify(v187_report, source):
     hold=[]
     safe_counts=Counter()
     hold_counts=Counter()
-    rows=v187_report["private_outcome_rows"]
-    require(len(rows)==1194,"OUTCOME_ROWS")
+    rows=v187_report.get("private_outcome_rows")
+    require(isinstance(rows,list) and len(rows)==1194,"OUTCOME_ROWS")
     seen=set()
     for r in rows:
+        require(isinstance(r,dict),"OUTCOME_ROW")
+        require(all(x in r for x in ("legacy_id","source_grade","source_shape",
+                    "category","current_outcome","case_id","outcome_id",
+                    "outcome_version")),"OUTCOME_FIELDS")
+        require(isinstance(r["case_id"],str) and bool(r["case_id"])
+                and isinstance(r["outcome_id"],str) and bool(r["outcome_id"])
+                and type(r["outcome_version"]) is int
+                and r["outcome_version"]>=1,"OUTCOME_OWNER")
         k=r["legacy_id"]
         require(type(k) is int and k in ids and k not in seen,"ROW_ID")
         seen.add(k)
         src=ids[k]
+        require("Đ. giá" in src,"SOURCE_GRADE_FIELD")
         raw=src["Đ. giá"]
+        require(isinstance(raw,(str,int)) and type(raw) is not bool,
+                "SOURCE_GRADE_TYPE")
         require(r["source_grade"]==raw and r["source_shape"]==shape(raw),
                 "SOURCE_VALUE")
         require(norm(raw) is not None,"SOURCE_EMPTY")
         category=r["category"]
+        require(isinstance(category,str) and isinstance(r["source_shape"],str),
+                "OUTCOME_CATEGORY_TYPE")
         key=(category,r["source_shape"])
         require(category in ("OUTCOME_DASH_REVIEW","OUTCOME_NULL_REVIEW",
                 "OUTCOME_CONFLICT_REVIEW"),"CATEGORY")
         if key in CANDIDATE_COUNTS:
-            require(r["current_outcome"] is None if category=="OUTCOME_NULL_REVIEW"
-                    else r["current_outcome"]=="-","OLD_PLACEHOLDER")
+            require((r["current_outcome"] is None)
+                    if category=="OUTCOME_NULL_REVIEW"
+                    else (r["current_outcome"]=="-"),"OLD_PLACEHOLDER")
             # Textual outcomes are valid text and not grades; do not coerce.
             value=(normalize_legacy_inspection_grade(raw)
                    if r["source_shape"]=="GRADE" else raw)

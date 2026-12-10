@@ -74,3 +74,16 @@ V180 từ V178 xác nhận chính xác **442 bản ghi ngoài mã A–D / 11 gi�
 **Bằng chứng cần chốt để phân xử:** tên trường gốc; văn bản ở các trường lân cận; Case/Outcome owner và `row_version`; nguồn workbook/phiên bản VBA; thời điểm và người có thẩm quyền cập nhật; đặc biệt không coi sự trùng giá trị giữa hai cột là bằng chứng nhập nhầm tự động.
 
 V181 tạo báo cáo tư nhân riêng cho đúng 15 hồ sơ; kết quả ra terminal phải được ẩn giá trị giống tên người. **Dữ liệu V181 không thể trực tiếp làm lệnh UPDATE.**
+
+## 7. V181B — kết quả kiểm tra 15 hồ sơ (đã qualification)
+
+**VM qualification:** chính xác 72/72 `unittest` PASS; chương trình V181 kiểm tra nguồn thực tế PASS. Candidate `f6fc557a746a0581af4b3aed128a21cfc56f9f3d`, báo cáo riêng tư `v181b-source-context-20261210T085952Z-1798452.json`, SHA256 `0f68fc81cdcc0110dfd321f650b83de4aa9f129cc68aa122921c0b54fe71edcf`. Tập nguồn: 442 non-A–D, 11 giá trị nguồn, 427 dạng kết luận, 12 liên quan khắc phục, 3 bất thường.
+
+| Nhóm | Legacy ID | Quan sát nguồn được xác minh | Trạng thái quyết định |
+| --- | --- | --- | --- |
+| Chữ thường `c` | 507 | Không có cột nguồn khác trùng `Đ. giá` | Xem hồ sơ gốc; không tự đổi `C` |
+| Chuỗi giống tên người | 1146 | `Đ. giá` **trùng chính xác cột `B. bản`** ở cùng hàng | Nghi vấn sao chép/nhập sai cột; không kết luận chắc chắn, giữ nguyên dữ liệu nguồn |
+| Khắc phục | 1241, 1275, 1277, 1304, 1314, 1318, 1319, 1328, 1329, 1330, 1351, 1352 | Không có cột khác trùng chính xác `Đ. giá` | Đối chiếu `Kết quả`, `ĐÁNH GIÁ CUỐI`, hồ sơ CAPA/BBKT; không tự suy CAPA trạng thái |
+| Số `2` | 1387 | Không có cột khác trùng chính xác `Đ. giá` | Chưa rõ ý nghĩa; không coi là mã A–D |
+
+**Giới hạn:** kiểm tra bằng nhau không chứng minh ý định nhập liệu; không tìm thấy cột khác trùng không chứng minh giá trị đúng. Chưa có phê duyệt owner, không có UPDATE/merge/deploy. Trong bản phát hành tài liệu công khai, **không đưa giá trị dạng tên người** vào PR.

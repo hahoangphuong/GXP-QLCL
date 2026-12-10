@@ -90,7 +90,7 @@ def timeline(rows, protected):
 def git_history(repo):
     # These are source-code commits, NOT attested database import executions.
     path="backend/app/domain/phase2_import.py"
-    args=["git","-C",str(repo),"log","--all",
+    args=["git","-c","safe.directory="+str(repo),"-C",str(repo),"log","--all",
           "--since=2026-08-01","--until=2026-11-01",
           "--format=%H%x09%aI%x09%s","--",path]
     p=subprocess.run(args,capture_output=True,text=True,timeout=90,check=False)
@@ -103,8 +103,15 @@ def git_history(repo):
         gate(len(hash_)==40 and all(c in "0123456789abcdef" for c in hash_),
              "GIT_HASH")
         commits.append({"commit":hash_,"author_date":when,"subject":title})
-    # Head history is the repository's code timeline, not enough to prove data provenance.
-    return {"path":path,"window":"2026-08-01..2026-10-31",
+    shallow=subprocess.run(
+        ["git","-c","safe.directory="+str(repo),"-C",str(repo),
+         "rev-parse","--is-shallow-repository"],
+        capture_output=True,text=True,timeout=30,check=False)
+    gate(shallow.returncode==0 and shallow.stdout.strip() in ("true","false"),
+         "GIT_REPOSITORY_STATE")
+    # Source-code commit history cannot attest database migration execution.
+    return {"is_shallow_repository":shallow.stdout.strip()=="true",
+            "path":path,"window":"2026-08-01..2026-10-31",
             "commits":commits,"historical_import_execution_attested":False,
             "source_code_sha_pins_not_database_write_receipts":True}
 

@@ -25,7 +25,7 @@ def fixture():
             else a["outcome_current_value"] if a is not None
             else None
         )
-        old_assessment = None if a is not None else "-"
+        old_assessment = None if a is not None or key <= 319 else "-"
         row = {
             "legacy_inspection_id": key, "case_id": str(key),
             "legacy_site_id": key, "assessment_id": "assessment-" + str(key),
@@ -100,6 +100,24 @@ class LiveFences(unittest.TestCase):
         f = list(fixture())
         f[0][1495]["assessment_result"] = "Đạt"
         with self.assertRaisesRegex(ValueError, "CONTROL_ASSESSMENT_DRIFT"):
+            verify_live(*f)
+
+    def test_rejects_control_marker_replacement(self):
+        f = list(fixture())
+        f[0][319]["assessment_result"] = "???"
+        with self.assertRaisesRegex(ValueError, "CONTROL_STORAGE_DRIFT"):
+            verify_live(*f)
+
+    def test_rejects_control_null_replacement(self):
+        f = list(fixture())
+        f[0][0]["assessment_result"] = "-"
+        with self.assertRaisesRegex(ValueError, "LIVE_COHORT_DRIFT"):
+            verify_live(*f)
+
+    def test_rejects_control_dash_whitespace(self):
+        f = list(fixture())
+        f[0][319]["assessment_result"] = " "
+        with self.assertRaisesRegex(ValueError, "CONTROL_STORAGE_DRIFT"):
             verify_live(*f)
 
     def test_rejects_wrong_v174_evidence(self):

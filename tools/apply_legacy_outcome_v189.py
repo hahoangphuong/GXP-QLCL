@@ -45,10 +45,7 @@ SET outcome_result=:new_value, row_version=row_version+1, updated_at=now()
 WHERE id=CAST(:outcome_id AS uuid)
 AND case_id=CAST(:case_id AS uuid)
 AND row_version=:old_version
-AND (
-    (:old_value IS NULL AND outcome_result IS NULL)
-    OR (:old_value='-' AND outcome_result='-')
-)
+AND outcome_result IS NOT DISTINCT FROM CAST(:old_value AS text)
 RETURNING id::text
 """
 AUDIT_SQL = """

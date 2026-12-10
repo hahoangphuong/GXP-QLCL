@@ -108,3 +108,20 @@ Ngoại lệ:
 - ID 1387: `Đ. giá=2`; `Kết quả=Đạt`, đánh giá cuối `Đạt`. Không suy đoán ý nghĩa số 2 nếu thiếu chứng cứ.
 
 **Quyết định tạm thời:** giữ nguyên nguyên văn 427 kết luận dạng chữ; giữ 12 hồ sơ khắc phục và 3 bất thường ở trạng thái review-only. Duy trì 0 field approvals, 0 database writes; PR Draft, chưa merge/deploy. Kết luận cuối cần kiểm tra biên bản gốc và người có thẩm quyền xác nhận.
+
+## 9. V182 — người phụ trách nghiệp vụ xác nhận xếp loại A–D và 1–4
+
+**Quy tắc nghiệp vụ đã được người sử dụng xác nhận (2026-12-10):** xếp loại đánh giá có bốn mức `A/B/C/D`, tương ứng `1/2/3/4`. Có thể chuẩn hóa về `A/B/C/D`.
+
+| Giá trị nguồn đứng độc lập | Giá trị chuẩn |
+| --- | --- |
+| `A`, `a`, `1` | `A` |
+| `B`, `b`, `2` | `B` |
+| `C`, `c`, `3` | `C` |
+| `D`, `d`, `4` | `D` |
+
+**Giới hạn chặt:** chỉ áp dụng cho token đứng độc lập sau khi loại bỏ whitespace hai đầu, tại owner `InspectionOutcome.outcome_result` nhận `db.ktra.Đ. giá`. `Đạt`, `Kh. Đạt`, `Khắc phục (Mức độ 2)`, văn bản tự do và `Kết quả`/đánh giá cuối **không tự động chuyển thành mã**. Không gán trạng thái CAPA từ chuỗi đánh giá.
+
+Đã cập nhật **đường import mới** để ánh xạ mã đơn về A–D ở cả expected-fields và entity-create, với utility đơn chức năng `backend/app/domain/inspection_grade.py`. Giữ nguyên dữ liệu Legacy gốc. Khi import vào database có bản ghi hiện hữu, kiểm tra collision vẫn chặn việc ghi đè trái phép. Quy tắc này **không mở quyền sửa lịch sử**. ID 507 `c` → `C` và ID 1387 `2` → `B` **chỉ là kết quả quy tắc chuẩn hóa của nguồn**, không phải xác nhận đã thực hiện UPDATE.
+
+**Trạng thái kỹ thuật:** V182 chưa kiểm thử VM exact-head. Sau khi kiểm thử, cần đo số bản ghi nguồn mã 1–4/a–d và ảnh hưởng thực tế trước khi thiết kế migration riêng. Việc chuẩn hóa mã không thay thế phê duyệt phục hồi 1.958 sai lệch lịch sử.

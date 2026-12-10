@@ -1,6 +1,6 @@
 """V183 complete source coverage for legacy inspection grade, strictly offline.
 
-Reconcile all 1,533 valid source IDs with V178's 442 text-review source IDs.
+Reconcile all 1,533 valid source IDs with V178's 442 non-simple source IDs (including 2 now-convertible tokens).
 Disclose no raw personal names to stdout; store detailed residual only under
 private 0600 path. This is an audit, not a data restoration proposal.
 """
@@ -114,13 +114,13 @@ def audit(source: dict[str, Any], packet: dict[str, Any]) -> dict[str, Any]:
                     "human_approval": False,
                 })
         elif key in covered_nonstandard:
-            require(False, "NONSTANDARD_CROSS_GROUP")
+            require(bucket == "CANONICALIZED", "NONSTANDARD_CROSS_GROUP")
         if bucket == "ALREADY_CANONICAL":
             already.append(key)
         elif bucket == "CANONICALIZED":
             changed.append({"legacy_inspection_id": key, "normalized": normalized})
     require(dict(groups) == EXPECTED_GROUPS, "SOURCE_COHORT_DRIFT")
-    require(len(residual) == 111, "RESIDUAL_111_COUNT")
+    require(len(residual) == 113, "RESIDUAL_113_COUNT")
     require(
         [(x["legacy_inspection_id"], x["normalized"]) for x in changed] == [(507, "C"), (1387, "B")],
         "SOURCE_2_CONVERSIONS",
@@ -135,7 +135,7 @@ def audit(source: dict[str, Any], packet: dict[str, Any]) -> dict[str, Any]:
         count for value, count in residual_counts.items()
         if value not in SAFE_PRINT_VALUES
     )
-    require(sum(safe_counts.values()) == 111, "REDACTION_COUNT")
+    require(sum(safe_counts.values()) == 113, "REDACTION_COUNT")
     return {
         "schema": SCHEMA,
         "source_snapshot_sha256": SOURCE_SHA,
@@ -143,7 +143,7 @@ def audit(source: dict[str, Any], packet: dict[str, Any]) -> dict[str, Any]:
         "source_valid_ids": 1533,
         "groups": dict(sorted(groups.items())),
         "reviewed_nonstandard_442": 442,
-        "not_in_v178_review_preserve_literal_111": 111,
+        "not_in_v178_review_preserve_literal_113": 113,
         "residual_private_rows": residual,
         "residual_safe_distribution": dict(sorted(safe_counts.items())),
         "changed_id_normalized": changed,
@@ -179,7 +179,7 @@ def main(argv=None):
     print("V183_SOURCE_COVERAGE=PASS")
     print("SOURCE_VALID_IDS=1533")
     print("GROUPS=" + json.dumps(report["groups"], sort_keys=True))
-    print("REVIEWED_NONSTANDARD_442=442 RESIDUAL_111=111")
+    print("REVIEWED_NONSTANDARD_442=442 RESIDUAL_113=113")
     print("RESIDUAL_SAFE_DISTRIBUTION=" + json.dumps(
         report["residual_safe_distribution"], ensure_ascii=False, sort_keys=True))
     print("PRIVATE_REPORT=" + str(args.output))

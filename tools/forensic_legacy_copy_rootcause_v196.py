@@ -131,7 +131,7 @@ def analyze_copy(v192):
         gate(r.get("source_at_original_import_proven") is False
              and r.get("overwrite_authorized") is False,
              "WRITE_DENIAL")
-        gate(r.get("legacy_assessment")==r.get("current_outcome")
+        gate(norm(r.get("legacy_assessment"))==norm(r.get("current_outcome"))
              and r.get("current_assessment")==r.get("current_outcome"),
              "COPY_SIGNATURE")
         gate(norm(r.get("legacy_grade"))!=norm(r.get("current_outcome")),
@@ -204,7 +204,7 @@ def main():
                          cur["outcome_id"]==r["outcome_id"] and
                          cur["outcome_result"]==r["current_outcome"] and
                          cur["outcome_version"]==r["outcome_version"] and
-                         cur["assessment_result"]==r["legacy_assessment"],
+                         norm(cur["assessment_result"])==norm(r["legacy_assessment"]),
                          "CURRENT_OWNER_DRIFT")
             finally: con.rollback()
     finally: engine.dispose()

@@ -125,3 +125,19 @@ Ngoại lệ:
 Đã cập nhật **đường import mới** để ánh xạ mã đơn về A–D ở cả expected-fields và entity-create, với utility đơn chức năng `backend/app/domain/inspection_grade.py`. Giữ nguyên dữ liệu Legacy gốc. Khi import vào database có bản ghi hiện hữu, kiểm tra collision vẫn chặn việc ghi đè trái phép. Quy tắc này **không mở quyền sửa lịch sử**. ID 507 `c` → `C` và ID 1387 `2` → `B` **chỉ là kết quả quy tắc chuẩn hóa của nguồn**, không phải xác nhận đã thực hiện UPDATE.
 
 **Trạng thái kỹ thuật:** V182 chưa kiểm thử VM exact-head. Sau khi kiểm thử, cần đo số bản ghi nguồn mã 1–4/a–d và ảnh hưởng thực tế trước khi thiết kế migration riêng. Việc chuẩn hóa mã không thay thế phê duyệt phục hồi 1.958 sai lệch lịch sử.
+
+## 10. V182 — qualification mã chuẩn trên 1.533 Legacy ID (đã PASS)
+
+V182 chạy VM trên chính xác candidate `bd8f7e795307e5968146d32eb3d1ba39ca9323fb`: **82/82 unittest PASS**; SHA-pinned source kiểm kê đủ **1.533** ID hợp lệ. Tập kết quả:
+
+| Nhóm | Số |
+| --- | ---: |
+| Giá trị đã đúng chuẩn A–D | 752 |
+| Cần chuẩn hóa mã | 2 |
+| Giá trị trống | 226 |
+| Giữ nguyên nguyên văn các giá trị khác | 553 |
+| **Tổng** | **1.533** |
+
+Chỉ có 2 thay đổi canonical token hiện diện trong snapshot: Legacy ID 507 `c → C`, ID 1387 `2 → B`. Không có quyền thay đổi trực tiếp dữ liệu cũ, không gán CAPA từ văn bản.
+
+**Việc cần xác minh tiếp:** 553 `PRESERVE_LITERAL` bao gồm 442 non-A–D đã xác minh trong V178/V180 và **111 giá trị còn lại** ngoài tập review đó. Chưa suy ra 111 dòng này là bất thường hay cần UPDATE; phân tích nguồn và độ phủ trước khi đưa ra kết luận.

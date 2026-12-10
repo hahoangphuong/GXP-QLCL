@@ -52,6 +52,7 @@ from backend.app.domain.legacy_snapshot import read_core_sheet_rows
 from backend.app.domain.evaluation_scope import parse_legacy_evaluation_scope, validate_taxonomy_integrity
 from backend.app.domain.inspection_periods import InspectionPeriodSourceState, parse_legacy_inspection_periods
 from backend.app.domain.inspection_minutes_source import parse_source_minutes
+from backend.app.domain.inspection_grade import normalize_legacy_inspection_grade
 
 CONFIRMED_BLANKED_ROWS_PATH = Path(__file__).resolve().parents[3] / "artifacts" / "phase3q" / "confirmed_blanked_rows.json"
 CONFIRMED_BLANKED_RESURRECTIONS_PATH = (
@@ -1913,7 +1914,7 @@ def import_snapshot(
                 "decision_reference": row.get("decision_reference") or None,
                 "bbkt_reference": row.get("bbkt_reference") or None,
                 **minutes_fields,
-                "outcome_result": row.get("outcome_result") or None,
+                "outcome_result": normalize_legacy_inspection_grade(row.get("outcome_result")) or None,
             },
             build_entity=lambda: InspectionOutcome(
                 case_id=entity.id,
@@ -1923,7 +1924,7 @@ def import_snapshot(
                 decision_reference=row.get("decision_reference") or None,
                 bbkt_reference=row.get("bbkt_reference") or None,
                 **minutes_fields,
-                outcome_result=row.get("outcome_result") or None,
+                outcome_result=normalize_legacy_inspection_grade(row.get("outcome_result")) or None,
             ),
             options=resolved_options,
         )

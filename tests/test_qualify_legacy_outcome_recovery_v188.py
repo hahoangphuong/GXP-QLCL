@@ -29,6 +29,27 @@ class V188Tests(unittest.TestCase):
     def test_reject_incomplete_v187(self):
         with self.assertRaisesRegex(RuntimeError,"BLOCKED=V188_V187_INTEGRITY"):
             classify({"schema":"gxp-v187-post-v186/read-only/v1"}, {"db.ktra":[]})
+    def test_reject_non_mapping_v187(self):
+        with self.assertRaisesRegex(RuntimeError,"BLOCKED=V188_V187_SCHEMA"):
+            classify(None,{"db.ktra":[]})
+    def test_reject_boolean_integrity_fields(self):
+        doc={"schema":"gxp-v187-post-v186/read-only/v1",
+             "assessment_verified":True,"audit_verified":764,
+             "database_writes":0,"v186_request_id":"v186-0ecc526d2e86429690882009d085c086"}
+        with self.assertRaisesRegex(RuntimeError,"BLOCKED=V188_V187_INTEGRITY"):
+            classify(doc,{"db.ktra":[]})
+    def test_reject_missing_source_rows(self):
+        doc={"schema":"gxp-v187-post-v186/read-only/v1",
+             "assessment_verified":764,"audit_verified":764,
+             "database_writes":0,"v186_request_id":"v186-0ecc526d2e86429690882009d085c086"}
+        with self.assertRaisesRegex(RuntimeError,"BLOCKED=V188_SOURCE_SCHEMA"):
+            classify(doc,{})
+    def test_reject_malformed_source_row(self):
+        doc={"schema":"gxp-v187-post-v186/read-only/v1",
+             "assessment_verified":764,"audit_verified":764,
+             "database_writes":0,"v186_request_id":"v186-0ecc526d2e86429690882009d085c086"}
+        with self.assertRaisesRegex(RuntimeError,"BLOCKED=V188_SOURCE_ROW"):
+            classify(doc,{"db.ktra":[None]})
     def test_require_fail_closed(self):
         with self.assertRaisesRegex(RuntimeError,"BLOCKED=V188_EXAMPLE"):
             require(False,"EXAMPLE")

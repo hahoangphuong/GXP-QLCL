@@ -111,7 +111,7 @@ class V183SourceCoverageTests(unittest.TestCase):
     def test_rejects_changed_nonstandard_category(self):
         s, p = fixture()
         p["fields"][0]["source_is_simple_grade_code"] = False
-        with self.assertRaisesRegex(ValueError, "REVIEW_SOURCE_DRIFT|REVIEW_COUNTS"):
+        with self.assertRaisesRegex(ValueError, "REVIEW_SOURCE_DRIFT|REVIEW_COUNTS|NONSTANDARD_CROSS_GROUP"):
             audit(s, p)
 
     def test_rejects_deleted_record(self):

@@ -68,7 +68,7 @@ def qualification_contract(importer: str, planner: str, apply: str,
     require(
         '"Kết quả": "CaseAssessment.assessment_result"' not in planner
         and 'REPEATABLE READ READ ONLY' in live
-        and 'UPDATE inspection_outcome' not in live.upper()
+        and 'UPDATE INSPECTION_OUTCOME' not in live.upper()
         and 'DELETE FROM' not in live.upper(),
         "READ_ONLY_SOURCE_POLICY",
     )

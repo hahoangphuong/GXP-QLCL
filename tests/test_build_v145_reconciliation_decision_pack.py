@@ -19,7 +19,9 @@ class V145DecisionPackTests(unittest.TestCase):
         self.assertEqual(decision("inspection_children","CHILDREN_MISSING"),
                          "ORDERED_SEGMENTS_ABSENT_REVIEW")
         self.assertEqual(decision("inspection_period","MULTIVISIT_SCALARS_EMPTY"),
-                         "SOURCE_TARGET_PARITY_OBSERVED")
+                         "MULTIVISIT_EMPTY_SCALARS_CHILDREN_ABSENT")
+        self.assertEqual(decision("inspection_period","EXACT_SINGLE_PERIOD"),
+                         "SINGLE_VISIT_SCALARS_COMPATIBLE_CHILDREN_ABSENT")
         self.assertEqual(decision("inspection_period","SOURCE_UNRESOLVED"),
                          "SOURCE_AMBIGUOUS_REVIEW")
         self.assertEqual(decision("inspection_period","not-a-state"),
@@ -49,6 +51,14 @@ class V145DecisionPackTests(unittest.TestCase):
         for _ in range(37):
             records.append({"legacy_inspection_id":ident,"status":"CASE_MISSING"})
             ident+=1
+        # P199 already contains 199 single-visit scalar-compatible cases.
+        # Add 70 OTHER single-visit and 6 OTHER multivisit scalar-empty
+        # cases, for the V145 totals 269 and 6 respectively.
+        other_start = 390+199+197+128
+        for x in records[other_start:other_start+70]:
+            x["comparisons"]["inspection_period"]="EXACT_SINGLE_PERIOD"
+        for x in records[other_start+70:other_start+76]:
+            x["comparisons"]["inspection_period"]="MULTIVISIT_SCALARS_EMPTY"
         return {"schema":"gxp-source-owner-private-review/v143",
                 "migration_authorized":False,
                 "summary":{"source_ids":1533,"canonical_cases":1496,
@@ -65,6 +75,8 @@ class V145DecisionPackTests(unittest.TestCase):
         self.assertEqual(out["summary"]["missing_cases"],37)
         self.assertEqual(out["summary"]["cohorts"]["P390"],390)
         self.assertEqual(len(out["records"]),1533)
+        self.assertEqual(out["summary"]["verified_complete_visit_parity_cases"],0)
+        self.assertEqual(out["summary"]["scalar_compatibility_without_ordered_children"],275)
         self.assertFalse(any(x["approved_for_write"] for x in out["records"]))
         self.assertFalse(any(d["authorized"] for x in out["records"]
                              for d in x["field_decisions"].values()))
@@ -79,6 +91,18 @@ class V145DecisionPackTests(unittest.TestCase):
             build(bad,source_digest=SOURCE_SHA)
         with self.assertRaisesRegex(ValueError,"SOURCE_HASH"):
             build(f,source_digest="wrong")
+        bad=self.fixture()
+        bad["records"][1]["case_id"]=bad["records"][0]["case_id"]
+        with self.assertRaisesRegex(ValueError,"DUPLICATE_CASE_ID"):
+            build(bad,source_digest=SOURCE_SHA)
+        bad=self.fixture()
+        bad["summary"]["classifications"]={"submitted_on:EMPTY_BOTH":999999}
+        with self.assertRaisesRegex(ValueError,"CLASSIFICATION_SUMMARY"):
+            build(bad,source_digest=SOURCE_SHA)
+        bad=self.fixture()
+        bad["records"][914]["comparisons"]["inspection_period"]="SOURCE_UNRESOLVED"
+        with self.assertRaisesRegex(ValueError,"EXACT_SINGLE_SOURCE_COUNT"):
+            build(bad,source_digest=SOURCE_SHA)
 
 if __name__=="__main__":
     unittest.main()

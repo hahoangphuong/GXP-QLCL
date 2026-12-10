@@ -16,8 +16,7 @@ FIELDS = ("submitted_on", "dossier_code", "assessed_on", "assessment_result",
           "outcome_result", "inspection_period", "inspection_children")
 MISSING = "SOURCE_PRESENT_CANONICAL_MISSING"
 END_AS_START = "SOURCE_END_AS_SCALAR_START_REVIEW"
-EXACT = {"EXACT", "EXACT_SINGLE_PERIOD", "ORDERED_CHILDREN_EXACT",
-         "MULTIVISIT_SCALARS_EMPTY"}
+EXACT = {"EXACT", "ORDERED_CHILDREN_EXACT"}
 BOTH_EMPTY = {"EMPTY_BOTH"}
 EXPECTED_COHORTS = {"P390":390,"P199":199,"P197":197,"P128":128,"OTHER":582}
 
@@ -39,6 +38,11 @@ def cohort(comparisons):
     return "OTHER"
 
 def decision(field, category):
+    # Scalar equality is not visit parity while ALL ordered children are absent.
+    if field == "inspection_period" and category == "EXACT_SINGLE_PERIOD":
+        return "SINGLE_VISIT_SCALARS_COMPATIBLE_CHILDREN_ABSENT"
+    if field == "inspection_period" and category == "MULTIVISIT_SCALARS_EMPTY":
+        return "MULTIVISIT_EMPTY_SCALARS_CHILDREN_ABSENT"
     if category in EXACT:
         return "SOURCE_TARGET_PARITY_OBSERVED"
     if category in BOTH_EMPTY:
@@ -73,7 +77,9 @@ def build(payload, *, source_digest):
     records = payload.get("records")
     require(isinstance(records, list) and len(records) == 1533, "RECORD_COUNT")
     seen = set()
+    seen_case_ids = set()
     counts = Counter()
+    actual_classifications = Counter()
     cohorts = Counter()
     category_counts = Counter()
     output_rows = []
@@ -100,6 +106,8 @@ def build(payload, *, source_digest):
         group = cohort(comparisons)
         cohorts[group] += 1
         counts["JOIN_MATCH"] += 1
+        require(rec["case_id"] not in seen_case_ids, "DUPLICATE_CASE_ID")
+        seen_case_ids.add(rec["case_id"])
         out["case_id"] = rec["case_id"]
         out["source_row"] = rec["source_row"]
         out["cohort"] = group
@@ -118,6 +126,7 @@ def build(payload, *, source_digest):
                 "authorized":False
             }
             category_counts[field+":"+disposition] += 1
+            actual_classifications[field+":"+classification] += 1
         # A scalar match never overrides absence of ordered child records.
         require(out["field_decisions"]["inspection_children"]["disposition"]
                 == "ORDERED_SEGMENTS_ABSENT_REVIEW", "MISSING_CHILD_PROTECTION")
@@ -126,6 +135,19 @@ def build(payload, *, source_digest):
     require(dict(cohorts) == EXPECTED_COHORTS, "COHORT_COUNTS")
     require(sum(v for k,v in category_counts.items() if k.startswith("inspection_children:"))
             == 1496, "CHILD_ACCOUNTING")
+    reported = summary.get("classifications")
+    if reported is not None:
+        require(isinstance(reported, dict), "CLASSIFICATIONS_TYPE")
+        for key, count in actual_classifications.items():
+            require(reported.get(key) == count, "CLASSIFICATION_SUMMARY_MISMATCH")
+        for key, count in reported.items():
+            if key.startswith(tuple(f+":" for f in FIELDS)):
+                require(actual_classifications.get(key, 0) == count,
+                        "CLASSIFICATION_SUMMARY_EXTRA")
+    require(category_counts["inspection_period:SINGLE_VISIT_SCALARS_COMPATIBLE_CHILDREN_ABSENT"]
+            == 269, "EXACT_SINGLE_SOURCE_COUNT")
+    require(category_counts["inspection_period:MULTIVISIT_EMPTY_SCALARS_CHILDREN_ABSENT"]
+            == 6, "MULTIVISIT_EMPTY_COUNT")
     return {
         "schema":"gxp-v145-private-reconciliation-decision-pack/v1",
         "source_projection_sha256":SOURCE_SHA,
@@ -136,6 +158,8 @@ def build(payload, *, source_digest):
                     "field_level_provenance_proven":False},
         "summary":{"source_ids":1533,"matched_cases":1496,"missing_cases":37,
                    "cohorts":dict(sorted(cohorts.items())),
+                   "scalar_compatibility_without_ordered_children":275,
+                   "verified_complete_visit_parity_cases":0,
                    "field_dispositions":dict(sorted(category_counts.items()))},
         "records":output_rows
     }

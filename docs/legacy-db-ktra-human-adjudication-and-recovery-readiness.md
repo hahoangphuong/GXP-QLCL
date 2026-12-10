@@ -62,3 +62,15 @@ Tổng cộng **427 trường hợp dạng kết luận**, **12 trường hợp 
 - [ ] Phê duyệt triển khai trên database thử nghiệm.
 
 **Tính đến V180:** 0 phê duyệt; 0 UPDATE; các PR #755 và #756 còn Draft. V179 đã xuất CSV/Markdown riêng tư để review, không ghi database. Nội dung CSV cần giữ trong khu vực hạn chế, không đưa lên GitHub hoặc nhật ký công khai.
+
+## 6. V181 — kiểm tra ngữ cảnh nguồn cho 15 hồ sơ chưa rõ (chưa có quyết định)
+
+V180 từ V178 xác nhận chính xác **442 bản ghi ngoài mã A–D / 11 giá trị nguồn**. V181 dự kiến ghép với snapshot `db.ktra` và V178 đã khóa SHA; không tự chuẩn hóa, không ghi database:
+
+- **427 trường hợp kết luận dạng chữ:** giữ nguyên `Đạt`, `Kh. Đạt`, `Kh. đạt` và chuỗi điều kiện, không biến đổi A–D và không cắt thông tin chờ khắc phục.
+- **12 trường hợp khắc phục:** đối chiếu `Kết quả`, `Đ. giá`, `ĐÁNH GIÁ CUỐI`, tên biểu mẫu, biên bản và cột liên quan. `Khắc phục` không mặc nhiên là CAPA đã đạt hoặc chưa đạt.
+- **3 trường hợp bất thường:** giá trị chữ thường `c`, một chuỗi giống tên người, và `2`. Phải kiểm tra ngữ cảnh gốc, cột trùng nội dung, bằng chứng nhập liệu và hồ sơ giấy trước khi quyết định. Không công bố giá trị giống tên người trong tệp version control.
+
+**Bằng chứng cần chốt để phân xử:** tên trường gốc; văn bản ở các trường lân cận; Case/Outcome owner và `row_version`; nguồn workbook/phiên bản VBA; thời điểm và người có thẩm quyền cập nhật; đặc biệt không coi sự trùng giá trị giữa hai cột là bằng chứng nhập nhầm tự động.
+
+V181 tạo báo cáo tư nhân riêng cho đúng 15 hồ sơ; kết quả ra terminal phải được ẩn giá trị giống tên người. **Dữ liệu V181 không thể trực tiếp làm lệnh UPDATE.**

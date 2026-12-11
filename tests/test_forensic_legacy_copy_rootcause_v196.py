@@ -82,7 +82,7 @@ class V196Tests(unittest.TestCase):
         wrong=BUGGY_CODE.replace(
             'model=InspectionOutcome,expected_fields=',
             'model=CaseAssessment,expected_fields=')
-        with self.assertRaisesRegex(RuntimeError,"V196_ASSESSMENT_EXPECTED_FIELDS"):
+        with self.assertRaisesRegex(RuntimeError,"V196_EXPECTED_FIELD_COUNT"):
             extract_writer(wrong)
     def test_555_match_historical_writer(self):
         r=analyze_copy(report192())

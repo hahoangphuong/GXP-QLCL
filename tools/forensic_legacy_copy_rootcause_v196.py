@@ -95,17 +95,30 @@ def extract_writer(code):
             and isinstance(node.args[0].value,str)):
             return node.args[0].value
         return None
-    expected_sources={"assessment_result":[],"outcome_result":[]}
+    # Only the expected_fields keyword of _ensure_single_child for a
+    # particular SQLAlchemy model is authoritative. Other dictionaries
+    # (especially FIELD_ALIASES) are not write-path evidence.
+    expected_sources={"CaseAssessment":[],"InspectionOutcome":[]}
     for node in ast.walk(tree):
-        if not isinstance(node,ast.Dict):
+        if not (isinstance(node,ast.Call)
+                and isinstance(node.func,ast.Name)
+                and node.func.id=="_ensure_single_child"):
             continue
-        for key,value in zip(node.keys,node.values):
-            if (isinstance(key,ast.Constant) and isinstance(key.value,str)
-                    and key.value in expected_sources):
-                expected_sources[key.value].append(row_get_key(value))
-    gate(expected_sources["assessment_result"]==["assessment_result"],
+        kws={kw.arg:kw.value for kw in node.keywords if kw.arg is not None}
+        model=kws.get("model")
+        if not isinstance(model,ast.Name) or model.id not in expected_sources:
+            continue
+        fields=kws.get("expected_fields")
+        gate(isinstance(fields,ast.Dict),"EXPECTED_FIELDS_DICT")
+        target=("assessment_result" if model.id=="CaseAssessment"
+                else "outcome_result")
+        matching=[row_get_key(v) for k,v in zip(fields.keys,fields.values)
+                  if isinstance(k,ast.Constant) and k.value==target]
+        gate(len(matching)==1,"EXPECTED_FIELD_COUNT")
+        expected_sources[model.id].extend(matching)
+    gate(expected_sources["CaseAssessment"]==["assessment_result"],
          "ASSESSMENT_EXPECTED_FIELDS")
-    gate(expected_sources["outcome_result"]==["assessment_result"],
+    gate(expected_sources["InspectionOutcome"]==["assessment_result"],
          "OUTCOME_EXPECTED_FIELDS")
     gate(outcome_alias is None,"NO_HISTORICAL_OUTCOME_ALIAS")
     gate(constructor_sources.get("CaseAssessment")==["assessment_result"],

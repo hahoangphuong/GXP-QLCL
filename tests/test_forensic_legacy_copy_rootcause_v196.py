@@ -7,16 +7,16 @@ from tools.forensic_legacy_copy_rootcause_v196 import (
 BUGGY_CODE='''
 FIELD_ALIASES = {"assessment_result":{"Kết quả","Káº¿t quáº£"}}
 def import_case(row):
-    a_expected={"assessment_result":row.get("assessment_result") or None}
-    o_expected={"outcome_result":row.get("assessment_result") or None}
+    a_expected=_ensure_single_child(model=CaseAssessment,expected_fields={"assessment_result":row.get("assessment_result") or None})
+    o_expected=_ensure_single_child(model=InspectionOutcome,expected_fields={"outcome_result":row.get("assessment_result") or None})
     aa=CaseAssessment(assessment_result=row.get("assessment_result") or None)
     oo=InspectionOutcome(outcome_result=row.get("assessment_result") or None)
 '''
 FIXED_CODE='''
 FIELD_ALIASES = {"assessment_result":{"Kết quả"},"outcome_result":{"Đ. giá"}}
 def import_case(row):
-    a_expected={"assessment_result":row.get("assessment_result") or None}
-    o_expected={"outcome_result":row.get("outcome_result") or None}
+    a_expected=_ensure_single_child(model=CaseAssessment,expected_fields={"assessment_result":row.get("assessment_result") or None})
+    o_expected=_ensure_single_child(model=InspectionOutcome,expected_fields={"outcome_result":row.get("outcome_result") or None})
     aa=CaseAssessment(assessment_result=row.get("assessment_result") or None)
     oo=InspectionOutcome(outcome_result=row.get("outcome_result") or None)
 '''

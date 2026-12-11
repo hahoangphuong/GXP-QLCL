@@ -49,7 +49,7 @@ class V196Tests(unittest.TestCase):
         self.assertTrue(x["shared_field_to_both_models"])
         self.assertFalse(x["legacy_outcome_alias_present"])
     def test_corrected_outcome_writer_must_fail(self):
-        with self.assertRaisesRegex(RuntimeError,"V196_INSPECTION_OUTCOME_WRITER"):
+        with self.assertRaisesRegex(RuntimeError,"V196_OUTCOME_EXPECTED_FIELDS"):
             extract_writer(FIXED_CODE)
     def test_missing_case_assessment_writer_fails(self):
         with self.assertRaisesRegex(RuntimeError,"V196_CASE_ASSESSMENT_WRITER"):

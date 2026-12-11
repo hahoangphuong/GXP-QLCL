@@ -7,12 +7,16 @@ from tools.forensic_legacy_copy_rootcause_v196 import (
 BUGGY_CODE='''
 FIELD_ALIASES = {"assessment_result":{"Kết quả","Káº¿t quáº£"}}
 def import_case(row):
+    a_expected={"assessment_result":row.get("assessment_result") or None}
+    o_expected={"outcome_result":row.get("assessment_result") or None}
     aa=CaseAssessment(assessment_result=row.get("assessment_result") or None)
     oo=InspectionOutcome(outcome_result=row.get("assessment_result") or None)
 '''
 FIXED_CODE='''
 FIELD_ALIASES = {"assessment_result":{"Kết quả"},"outcome_result":{"Đ. giá"}}
 def import_case(row):
+    a_expected={"assessment_result":row.get("assessment_result") or None}
+    o_expected={"outcome_result":row.get("outcome_result") or None}
     aa=CaseAssessment(assessment_result=row.get("assessment_result") or None)
     oo=InspectionOutcome(outcome_result=row.get("outcome_result") or None)
 '''
@@ -55,6 +59,21 @@ class V196Tests(unittest.TestCase):
     def test_missing_source_alias_fails(self):
         with self.assertRaisesRegex(RuntimeError,"V196_KET_QUA_ALIAS"):
             extract_writer(BUGGY_CODE.replace('"Kết quả"','"Wrong"'))
+    def test_expected_fields_also_copies_wrong_owner(self):
+        x=extract_writer(BUGGY_CODE)
+        self.assertTrue(x["both_existing_and_new_paths_verified"])
+    def test_mixed_new_and_existing_paths_block(self):
+        wrong=BUGGY_CODE.replace(
+            '"outcome_result":row.get("assessment_result") or None',
+            '"outcome_result":row.get("outcome_result") or None')
+        with self.assertRaisesRegex(RuntimeError,"V196_OUTCOME_EXPECTED_FIELDS"):
+            extract_writer(wrong)
+    def test_duplicate_owner_paths_block(self):
+        wrong=BUGGY_CODE.replace(
+            '    o_expected={"outcome_result":row.get("assessment_result") or None}',
+            '    o_expected={"outcome_result":row.get("assessment_result") or None}\n    other={"outcome_result":row.get("assessment_result") or None}')
+        with self.assertRaisesRegex(RuntimeError,"V196_OUTCOME_EXPECTED_FIELDS"):
+            extract_writer(wrong)
     def test_555_match_historical_writer(self):
         r=analyze_copy(report192())
         self.assertEqual(r["copy_signature_count"],555)

@@ -72,3 +72,24 @@ Giữ nguyên **1.397 trường đã phục hồi** theo V186/V189; trong đó *
 **PROPOSED_DIRECTION=A_WITH_DIRECT_VBA_VERIFICATION_PENDING**.
 
 Không ban hành quyết định chính thức thay người phụ trách nghiệp vụ; không kết luận phương án B đã bị bác bỏ bằng chứng thực nghiệm; không khởi chạy migration/repair. Mục tiêu là tránh lặp lại các vòng điều tra một thông tin đã có dấu vết trực tiếp, trong khi vẫn giữ nguyên rào chắn bảo vệ dữ liệu.
+
+
+## 7. Addendum 2026-12-11 — đã kiểm tra trực tiếp bản VBA do người dùng cung cấp (V204+)
+
+Trong lượt VM V204, six VBA candidates chỉ là test fixtures `tests/fixtures/c5e_certificate_detail`, không chứa ba control. Đây chỉ là giới hạn của VM và **không có nghĩa nguồn VBA gốc không tồn tại**. Bộ `GXP-VBA code(7).zip` đã được tìm lại từ tệp đính kèm của người dùng và kiểm tra trực tiếp trong môi trường phân tích, **không copy byte nội dung VBA lên Git**.
+
+- ZIP SHA256 `6227fb0a6b3d74fa0f4cc655b94b021a40d65a508c2f2eefc62f1724c7b89ff7`.
+- `MainForm.frm`: 281,199 bytes, SHA256 `f6d8138658cfcdd3999abbb1d6b08b552efd607df78fda8a10257291386c36b4`.
+- `RecordForm.frm`: 153,143 bytes, SHA256 `9c656a194839c5847789f4c12fcae67d392ed64f7053e241426865e527089b1d`.
+
+Đã đối chiếu **hai assignment cụ thể** thay vì chỉ dò tên control:
+
+| Trường | `MainForm.frm` control assignment | Column assignment | Hằng số | Cột tính được (1-based) |
+|---|---|---|---|---:|
+| `Kết quả` | dòng 862 `DataKT(4)=edDKKetqua` | dòng 877 `DataKTCl(4)=ColDB_HSDK_Ktra+4` | `ColDB_HSDK_Ktra=8` | **12** |
+| `Đ. giá` | dòng 863 `DataKT(9)=edKTKetqua` | dòng 878 `DataKTCl(9)=ColDB_NgayKtra+4` | `ColDB_NgayKtra=13` | **17** |
+| `ĐÁNH GIÁ CUỐI` | dòng 865 `DataKT(16)=edDanhgiaCuoi` | dòng 880 `DataKTCl(16)=ColDB_DGiaC_Ktra` | `ColDB_DGiaC_Ktra=28` | **28** |
+
+`RecordForm.frm` independently contains the same three baseline constants. The 1-based columns 12/17/28 are therefore **DIRECT_VBA_BINDING_VERIFIED** for this exact user-supplied archive. This replaces earlier limitation "V203 chưa tự kiểm lại bytes VBA" **for this particular archive only**.
+
+Remaining gate **SOURCE_VERSION_AT_ORIGINAL_IMPORT_UNPROVEN**: chưa chứng minh ZIP này là phiên bản VBA/workbook thực tế đã chạy khi import hoặc đã được dùng để ghi các Case trên DB. Việc ghép các control vào semantics người dùng vẫn là kết luận theo vùng màn hình + tài liệu nghiệp vụ; cần owner ký xác nhận. Không thay đổi trạng thái `PROPOSED_DIRECTION=A`, không phê duyệt UPDATE/rollback, không động tới 764 Assessment hay 561 Outcome.

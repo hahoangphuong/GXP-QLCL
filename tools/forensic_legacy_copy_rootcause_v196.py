@@ -83,6 +83,31 @@ def extract_writer(code):
                     isinstance(value.args[0].value,str)):
                     src=value.args[0].value
                 constructor_sources.setdefault(name,[]).append(src)
+    # A historical importer may route existing rows through expected_fields
+    # and new rows through the constructor. Both must carry the same owner bug.
+    def row_get_key(node):
+        if isinstance(node,ast.BoolOp) and isinstance(node.op,ast.Or):
+            node=node.values[0]
+        if (isinstance(node,ast.Call) and isinstance(node.func,ast.Attribute)
+            and node.func.attr=="get" and isinstance(node.func.value,ast.Name)
+            and node.func.value.id=="row" and node.args
+            and isinstance(node.args[0],ast.Constant)
+            and isinstance(node.args[0].value,str)):
+            return node.args[0].value
+        return None
+    expected_sources={"assessment_result":[],"outcome_result":[]}
+    for node in ast.walk(tree):
+        if not isinstance(node,ast.Dict):
+            continue
+        for key,value in zip(node.keys,node.values):
+            if (isinstance(key,ast.Constant) and isinstance(key.value,str)
+                    and key.value in expected_sources):
+                expected_sources[key.value].append(row_get_key(value))
+    gate(expected_sources["assessment_result"]==["assessment_result"],
+         "ASSESSMENT_EXPECTED_FIELDS")
+    gate(expected_sources["outcome_result"]==["assessment_result"],
+         "OUTCOME_EXPECTED_FIELDS")
+    gate(outcome_alias is None,"NO_HISTORICAL_OUTCOME_ALIAS")
     gate(constructor_sources.get("CaseAssessment")==["assessment_result"],
          "CASE_ASSESSMENT_WRITER")
     gate(constructor_sources.get("InspectionOutcome")==["assessment_result"],
@@ -93,6 +118,7 @@ def extract_writer(code):
       "case_assessment_writer_field":"assessment_result",
       "inspection_outcome_writer_field":"assessment_result",
       "shared_field_to_both_models":True,
+      "both_existing_and_new_paths_verified":True,
       "source_sha256":sha256(code.encode("utf-8")).hexdigest(),
       "historical_code_is_not_execution_receipt":True
     }

@@ -70,9 +70,19 @@ class V196Tests(unittest.TestCase):
             extract_writer(wrong)
     def test_duplicate_owner_paths_block(self):
         wrong=BUGGY_CODE.replace(
-            '    o_expected={"outcome_result":row.get("assessment_result") or None}',
-            '    o_expected={"outcome_result":row.get("assessment_result") or None}\n    other={"outcome_result":row.get("assessment_result") or None}')
+            '    oo=InspectionOutcome(outcome_result=row.get("assessment_result") or None)',
+            '    extra=_ensure_single_child(model=InspectionOutcome,expected_fields={"outcome_result":row.get("assessment_result") or None})\n    oo=InspectionOutcome(outcome_result=row.get("assessment_result") or None)')
         with self.assertRaisesRegex(RuntimeError,"V196_OUTCOME_EXPECTED_FIELDS"):
+            extract_writer(wrong)
+    def test_unrelated_dict_does_not_count_as_expected_fields(self):
+        extra=BUGGY_CODE.replace("def import_case(row):",
+            'OTHER_MAP={"outcome_result":"anything","assessment_result":"anything"}\ndef import_case(row):')
+        self.assertTrue(extract_writer(extra)["both_existing_and_new_paths_verified"])
+    def test_wrong_model_expected_fields_rejected(self):
+        wrong=BUGGY_CODE.replace(
+            'model=InspectionOutcome,expected_fields=',
+            'model=CaseAssessment,expected_fields=')
+        with self.assertRaisesRegex(RuntimeError,"V196_ASSESSMENT_EXPECTED_FIELDS"):
             extract_writer(wrong)
     def test_555_match_historical_writer(self):
         r=analyze_copy(report192())

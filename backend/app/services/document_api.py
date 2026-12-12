@@ -114,6 +114,27 @@ DocumentBinaryParentScope = Literal["case", "capa_cycle"]
 
 
 class DocumentWorkflowService:
+    @staticmethod
+    def _assert_generation_session_clean(session: Session, *, operation: str) -> None:
+        """A document command must not flush another unsubmitted operator intent.
+
+        Admission precedes actor lookup, KHKT owner locks, and all generation
+        persistence/storage work. No-op ORM dirty markers are not mutations.
+        """
+        with session.no_autoflush:
+            if (
+                session.new
+                or session.deleted
+                or any(
+                    session.is_modified(item, include_collections=True)
+                    for item in session.dirty
+                )
+            ):
+                raise HTTPException(
+                    status_code=409,
+                    detail=f"Session has uncommitted changes; resolve drafts before document {operation}.",
+                )
+
     def _get_or_create_app_user(self, session: Session, user: AuthenticatedUser) -> AppUser:
         stmt = select(AppUser).where(AppUser.username == user.username)
         row = session.scalars(stmt).first()
@@ -798,6 +819,7 @@ class DocumentWorkflowService:
         payload: dict[str, Any],
         user: AuthenticatedUser,
     ) -> dict[str, Any]:
+        self._assert_generation_session_clean(session, operation="preparation")
         if payload.get("family_code") == INSPECTION_KE_HOACH_KT_FAMILY:
             # Generic PREPARE is also a KHKT create entrypoint: it persists a
             # document shell and generation run even without rendering Word.
@@ -1022,6 +1044,7 @@ class DocumentWorkflowService:
         payload: dict[str, Any],
         user: AuthenticatedUser,
     ) -> dict[str, Any]:
+        self._assert_generation_session_clean(session, operation="rendering")
         if storage is None:
             raise HTTPException(status_code=503, detail="StorageService is unavailable for document rendering.")
         render_payload = dict(payload)

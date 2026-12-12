@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from contextlib import nullcontext
 from datetime import date, datetime, timezone
 from types import SimpleNamespace
 
@@ -294,8 +295,14 @@ def test_khkt_render_rejects_output_filename_drift_before_readiness_and_allocati
     class CanonicalCaseSession:
         # The render owner now performs its Case row-lock and current-version
         # guard before checking filename drift. Keep this test isolated from
-        # the DB while exercising those exact session operations.
+        # the DB while exercising those exact session operations. Model an
+        # empty, clean Session at document-command admission: a real SQLAlchemy
+        # Session exposes no_autoflush/new/dirty/deleted before actor lookup.
         is_active = True
+        no_autoflush = nullcontext()
+        new = ()
+        dirty = ()
+        deleted = ()
 
         def scalar(self, statement):
             entity = statement.column_descriptions[0]["entity"]

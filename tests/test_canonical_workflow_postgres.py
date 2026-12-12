@@ -7532,3 +7532,116 @@ def test_case_transition_refuses_pending_nonissuance_before_autoflush(pg_engine)
         finally:
             event.remove(session, "before_flush", forbid_flush)
             session.rollback()
+
+
+@pytest.mark.parametrize(
+    "draft_kind",
+    [
+        "other_case_pending_capa",
+        "other_case_pending_nonissuance",
+        "other_case_pending_approval",
+        "other_case_dirty",
+        "other_case_deleted",
+    ],
+)
+def test_case_transition_rejects_unrelated_session_drafts_before_autoflush(pg_engine, draft_kind):
+    """A Case transition cannot implicitly persist drafts for a different Case.
+
+    The transition's eligibility SELECT is autoflush-capable. Its Session-wide
+    mutation gate must reject unrelated intents before any flush or Case audit.
+    """
+    case_id, _site_id = seed(pg_engine)
+    other_case_id, _other_site = seed(pg_engine)
+    transition(pg_engine, case_id, "inspection_completed")
+    with Session(pg_engine) as session:
+        case = session.get(Case, case_id)
+        other = session.get(Case, other_case_id)
+        version = case.row_version
+        audit_before = session.scalar(select(func.count()).select_from(AuditEvent))
+        original_other_scope = other.scope_code
+
+        if draft_kind == "other_case_pending_capa":
+            staged = CapaCycle(
+                case_id=other_case_id, round_no=1, status="requested",
+                requested_on=DAY, incoming_reference="UNSAVED-OTHER-CAPA",
+            )
+            session.add(staged)
+        elif draft_kind == "other_case_pending_nonissuance":
+            actor_id = session.scalar(
+                select(AuditEvent.actor_user_id)
+                .where(AuditEvent.actor_user_id.is_not(None)).limit(1)
+            )
+            assert actor_id is not None
+            staged = CaseCertificateNonissuanceDecision(
+                case_id=other_case_id, decided_on=DAY,
+                decision_reference="UNSAVED-OTHER-REFUSAL",
+                explanation="Synthetic unrelated legal refusal",
+                recorded_by_user_id=actor_id,
+            )
+            session.add(staged)
+        elif draft_kind == "other_case_pending_approval":
+            staged = InspectionApprovalSubmission(
+                case_id=other_case_id, stage="PCT", round_no=1,
+                reference="UNSAVED-OTHER-PCT", submitted_on=DAY,
+            )
+            session.add(staged)
+        elif draft_kind == "other_case_dirty":
+            staged = other
+            other.scope_code = "UNSAVED-OTHER-CASE-CHANGE"
+        else:
+            staged = other
+            session.delete(other)
+
+        flushes = []
+
+        def forbid_flush(*_args):
+            flushes.append(True)
+            raise AssertionError("Case transition autoflushed an unrelated draft")
+
+        event.listen(session, "before_flush", forbid_flush)
+        try:
+            with pytest.raises(HTTPException) as blocked:
+                SERVICE.transition_case(
+                    session, case_id=case_id,
+                    target_state=CaseState.AWAITING_CERTIFICATE_DECISION.value,
+                    expected_version=version,
+                    reason="synthetic unrelated Session draft",
+                    user=USER,
+                )
+            assert blocked.value.status_code == 409
+            assert "uncommitted" in str(blocked.value.detail).lower()
+            assert not flushes
+            assert case.state == CaseState.INSPECTION_COMPLETED
+            if draft_kind.startswith("other_case_pending"):
+                assert staged in session.new
+            elif draft_kind == "other_case_dirty":
+                assert other in session.dirty
+                assert other.scope_code == "UNSAVED-OTHER-CASE-CHANGE"
+            else:
+                assert other in session.deleted
+            with session.no_autoflush:
+                assert session.scalar(
+                    select(Case.state).where(Case.id == case_id)
+                ) == CaseState.INSPECTION_COMPLETED
+                assert session.scalar(
+                    select(Case.scope_code).where(Case.id == other_case_id)
+                ) == original_other_scope
+                assert session.scalar(select(func.count()).select_from(AuditEvent)) == audit_before
+                if draft_kind == "other_case_pending_capa":
+                    assert session.scalar(
+                        select(func.count()).select_from(CapaCycle)
+                        .where(CapaCycle.case_id == other_case_id)
+                    ) == 0
+                elif draft_kind == "other_case_pending_nonissuance":
+                    assert session.scalar(
+                        select(func.count()).select_from(CaseCertificateNonissuanceDecision)
+                        .where(CaseCertificateNonissuanceDecision.case_id == other_case_id)
+                    ) == 0
+                elif draft_kind == "other_case_pending_approval":
+                    assert session.scalar(
+                        select(func.count()).select_from(InspectionApprovalSubmission)
+                        .where(InspectionApprovalSubmission.case_id == other_case_id)
+                    ) == 0
+        finally:
+            event.remove(session, "before_flush", forbid_flush)
+            session.rollback()

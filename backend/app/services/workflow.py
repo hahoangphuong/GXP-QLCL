@@ -4109,6 +4109,11 @@ class CaseWorkflowService:
                         status_code=409,
                         detail="Non-issuance decision has uncommitted changes; resolve draft before Case transition.",
                     )
+            # The next CAPA/decision SELECT and eventual transition/audit flush
+            # operate on the entire Session, not only this Case. Reject any
+            # other staged/dirty/deleted owner after the same-Case domain
+            # diagnostics and before the first autoflush-capable query.
+            self._assert_mutation_session_clean(session, operation="Case transition")
         try:
             parsed_target_state = CaseState(target_state)
         except ValueError as exc:

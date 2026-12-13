@@ -684,6 +684,7 @@ def test_final_evaluation_rejects_pending_capa_round_before_audit_or_flush(pg_en
     """An unsaved CAPA request cannot disappear from final-evaluation eligibility."""
     case_id, _site_id = seed(pg_engine)
     with Session(pg_engine) as setup:
+        setup.get(Case, case_id).state = CaseState.INSPECTION_COMPLETED
         stage = InspectionOutcome(
             case_id=case_id, outcome_result="Synthetic inspection result",
         )
@@ -3911,6 +3912,7 @@ def test_legal_outcome_mutation_refuses_foreign_session_draft(pg_engine, operati
     foreign_case_id, _ = seed(pg_engine)
     with Session(pg_engine) as setup:
         if operation == "finalize":
+            setup.get(Case, case_id).state = CaseState.INSPECTION_COMPLETED
             setup.add(InspectionOutcome(
                 case_id=case_id, outcome_result="Synthetic completed inspection",
             ))
@@ -3986,6 +3988,7 @@ def test_legal_outcome_mutation_accepts_foreign_noop_dirty_marker(pg_engine, ope
     foreign_case_id, _ = seed(pg_engine)
     with Session(pg_engine) as setup:
         if operation == "finalize":
+            setup.get(Case, case_id).state = CaseState.INSPECTION_COMPLETED
             setup.add(InspectionOutcome(
                 case_id=case_id, outcome_result="Synthetic completed inspection",
             ))

@@ -235,11 +235,13 @@ def test_document_binding_waits_for_concurrent_document_owner_transaction(
     factory, ids = owner_db
     writer = observer = None
     started = Event()
+    binder_pid = []
     user = build_authenticated_user("synthetic-document-lock", "manager", permissions={"inspection.edit", "document.read"})
 
     def attempt_bind():
         with factory() as binder:
             pid = binder.scalar(text("SELECT pg_backend_pid()"))
+            binder_pid.append(pid)
             started.set()
             try:
                 result = CaseWorkflowService().bind_approval_document(
@@ -272,19 +274,21 @@ def test_document_binding_waits_for_concurrent_document_owner_transaction(
         with ThreadPoolExecutor(max_workers=1) as pool:
             future = pool.submit(attempt_bind)
             assert started.wait(8), "Binder did not start."
-            # The worker has its own backend PID. Identify its wait through
-            # pg_stat_activity while it is blocked on Document FOR UPDATE.
+            assert len(binder_pid) == 1 and binder_pid[0] != writer_pid
+            # Use exact worker PID: matching query SQL text may miss blocked
+            # statements if their text is prepared, normalized or renamed.
+            # Require a real PostgreSQL lock wait caused by this writer.
             deadline = time.monotonic() + 8
             blocked = False
             while time.monotonic() < deadline:
                 contenders = list(observer.execute(text(
                     "SELECT pid FROM pg_stat_activity "
-                    "WHERE datname = current_database() AND pid <> pg_backend_pid() "
-                    "AND pid <> :writer_pid AND query LIKE :query_hint "
+                    "WHERE datname = current_database() AND pid = :binder_pid "
+                    "AND wait_event_type = 'Lock' "
                     "AND :writer_pid = ANY(pg_blocking_pids(pid))"
                 ), {
                     "writer_pid": writer_pid,
-                    "query_hint": "%document%",
+                    "binder_pid": binder_pid[0],
                 }).scalars())
                 if contenders:
                     blocked = True

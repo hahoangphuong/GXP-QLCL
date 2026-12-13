@@ -405,6 +405,33 @@ def test_import_snapshot_loads_primary_entities():
         assert reconciliation["mismatches"] == {}
 
 
+@pytest.mark.parametrize("assessment_result,minutes_reference", [
+    ("Đạt", ""),
+    ("", "2025-10-17 00:00:00"),
+    ("Đạt", "2025-10-17 00:00:00"),
+    ("", ""),
+])
+def test_import_does_not_infer_certified_from_ktra_non_issuance_fields(
+    assessment_result, minutes_reference
+):
+    # A real db.cc row in this fixture proves only its own certificate record,
+    # not a complete historic Case-state timeline for the imported db.ktra.
+    from backend.app.db.enums import CaseState
+
+    snapshot = sample_snapshot()
+    snapshot["db.ktra"][0]["Kết quả"] = assessment_result
+    snapshot["db.ktra"][0]["B. bản"] = minutes_reference
+    snapshot["db.ktra"][0]["Đ. giá"] = "A"
+    engine = create_engine("sqlite:///:memory:", future=True)
+    with Session(engine) as session:
+        import_snapshot(session, snapshot)
+        case = session.scalars(select(Case)).one()
+        assert case.state == CaseState.APPLICATION_RECEIVED
+        assert session.scalar(select(Certificate).where(Certificate.case_id == case.id)) is not None
+        assert session.scalars(select(InspectionOutcome)).one().outcome_result == "A"
+        assert session.scalars(select(CaseAssessment)).one().assessment_result == (assessment_result or None)
+
+
 def test_legacy_inspection_period_parser_is_deterministic_and_fail_closed():
     assert parse_legacy_inspection_period("20/10/2011") is not None
     assert tuple(value.isoformat() for value in parse_legacy_inspection_period("20/10/2011")) == ("2011-10-20", "2011-10-20")
@@ -1612,13 +1639,14 @@ def test_real_snapshot_clean_checkout_contract_excludes_all_confirmed_blanked_ro
         } == {}
 
 
-def test_import_snapshot_preserves_long_unicode_assessment_narratives_without_truncation():
+def test_db_ktra_result_and_inspection_grade_use_distinct_source_columns():
     snapshot = sample_snapshot()
     long_result = (
         "Đây là nhận xét chuyên môn rất dài. " * 12
         + "Kết luận cuối cùng vẫn phải được giữ nguyên từng ký tự tiếng Việt."
     )
     snapshot["db.ktra"][0]["Kết quả"] = long_result
+    snapshot["db.ktra"][0]["Đ. giá"] = "A"
     engine = create_engine("sqlite:///:memory:", future=True)
     with Session(engine) as session:
         import_snapshot(session, snapshot)
@@ -1626,7 +1654,20 @@ def test_import_snapshot_preserves_long_unicode_assessment_narratives_without_tr
         assessment = session.scalars(select(CaseAssessment)).one()
         outcome = session.scalars(select(InspectionOutcome)).one()
         assert assessment.assessment_result == long_result
-        assert outcome.outcome_result == long_result
+        assert outcome.outcome_result == "A"
+
+
+def test_original_legacy_snapshot_468_tt47_has_independent_assessment_and_inspection_grade():
+    source = json.loads(Path("artifacts/phase3c/legacy_snapshot.json").read_text(encoding="utf-8"))
+    row, = (item for item in source["db.ktra"] if item.get("Mã hồ sơ") == "468/TT47")
+    assert row["ID"] == "1455"
+    assert row["MÃ DC"] == "B"
+    assert row["Kết quả"] == "Đạt"
+    assert row["Đ. giá"] == "A"
+    assert row["Ngày K.tra"] == "15-17/10/2025"
+    # This committed snapshot does NOT contain the submission date shown by
+    # the operator's VBA screenshot; neither value is silently inferred.
+    assert row["Ngày nộp"] == ""
 
 
 def test_import_preserves_disconnected_inspection_segments_without_a_fake_envelope():
@@ -2107,3 +2148,230 @@ def test_approved_administrative_certificate_with_site_only_remediation_keeps_nu
         certificate = session.scalars(select(Certificate)).one()
         assert certificate.case_id is None
         assert certificate.issuance_basis == "administrative_no_inspection"
+
+
+@pytest.mark.parametrize("raw,days,scalar", [
+    ("2016-09-01 00:00:00+00:00", ["2016-09-01"], "2016-09-01"),
+    ("24-6/2015", ["2015-06-24"], "2015-06-24"),
+    ("21-06-2019; 15/02/2020", ["2019-06-21", "2020-02-15"], None),
+    ("09-12-2021 & 03/4/2024", ["2021-12-09", "2024-04-03"], None),
+    ("15-10-2022 và 02/8/2023", ["2022-10-15", "2023-08-02"], None),
+    ("31/02/2025", [], None),
+    ("text 01/01/2025", [], None),
+    ("01/01/2025; unknown", [], None),
+    ("-", [], None),
+    ("", [], None),
+])
+def test_v28_prospective_minutes_import_is_independent(raw, days, scalar):
+    from backend.app.db.models.phase1 import InspectionMinutesRecord
+    snapshot = sample_snapshot()
+    snapshot["db.ktra"][0]["B. bản"] = raw
+    engine = create_engine("sqlite:///:memory:", future=True)
+    with Session(engine) as session:
+        import_snapshot(session, snapshot)
+        outcome = session.scalars(select(InspectionOutcome)).one()
+        assert str(outcome.inspected_on) == "2016-08-26"
+        assert str(outcome.inspected_to_on) == "2016-08-27"
+        assert outcome.minutes_legacy_raw == (raw or None)
+        assert (str(outcome.minutes_recorded_on) if outcome.minutes_recorded_on else None) == scalar
+        records = session.scalars(select(InspectionMinutesRecord).order_by(InspectionMinutesRecord.ordinal)).all()
+        assert [str(record.recorded_on) for record in records] == days
+        assert [record.ordinal for record in records] == list(range(1, len(days) + 1))
+
+
+def test_v29_existing_outcome_minutes_replay_idempotent_and_refuses_missing_children():
+    from backend.app.db.models.phase1 import InspectionMinutesRecord
+
+    snapshot = sample_snapshot()
+    snapshot["db.ktra"][0]["B. bản"] = "21-06-2019; 15/02/2020"
+    engine = create_engine("sqlite:///:memory:", future=True)
+    replay_options = ImportExecutionOptions(
+        ensure_schema=False,
+        reset_existing_data=False,
+        allow_existing_records=True,
+        persist_audit_event=False,
+    )
+    with Session(engine) as session:
+        import_snapshot(session, snapshot)
+        session.commit()
+        before = session.scalars(
+            select(InspectionMinutesRecord).order_by(InspectionMinutesRecord.ordinal)
+        ).all()
+        assert len(before) == 2
+        before_ids = [item.id for item in before]
+
+        import_snapshot(session, snapshot, options=replay_options)
+        session.commit()
+        after = session.scalars(
+            select(InspectionMinutesRecord).order_by(InspectionMinutesRecord.ordinal)
+        ).all()
+        assert [item.id for item in after] == before_ids
+
+        session.delete(after[1])
+        session.commit()
+        with pytest.raises(ImportCollisionError, match="inspection_minutes_record source sequence"):
+            import_snapshot(session, snapshot, options=replay_options)
+        session.rollback()
+        assert session.scalar(select(func.count()).select_from(InspectionMinutesRecord)) == 1
+
+
+def test_v29_existing_outcome_missing_visit_segments_is_not_silently_backfilled():
+    snapshot = sample_snapshot()
+    engine = create_engine("sqlite:///:memory:", future=True)
+    with Session(engine) as session:
+        import_snapshot(session, snapshot)
+        session.commit()
+        segments = session.scalars(select(InspectionPeriodSegment)).all()
+        assert len(segments) == 1
+        session.delete(segments[0])
+        session.commit()
+        with pytest.raises(ImportCollisionError, match="historical backfill requires separate authorization"):
+            import_snapshot(
+                session,
+                snapshot,
+                options=ImportExecutionOptions(
+                    ensure_schema=False,
+                    reset_existing_data=False,
+                    allow_existing_records=True,
+                    persist_audit_event=False,
+                ),
+            )
+        session.rollback()
+        assert session.scalar(select(func.count()).select_from(InspectionPeriodSegment)) == 0
+
+
+def test_v29_source_minutes_snapshot_full_cohort_is_parsed_without_inference():
+    from backend.app.domain.inspection_minutes_source import parse_source_minutes
+
+    source = json.loads(
+        (Path(__file__).resolve().parents[1] / "artifacts/phase3c/legacy_snapshot.json")
+        .read_text(encoding="utf-8")
+    )
+    rows = source["db.ktra"]
+    assert len(rows) == 1543
+    counts = {"singleton": 0, "repeatable": 0, "raw_only": 0, "absent": 0}
+    for row in rows:
+        raw = str(row.get("B. bản") or "").strip()
+        occurrences = parse_source_minutes(raw)
+        if not raw or raw == "-":
+            assert not occurrences
+            counts["absent"] += 1
+        elif not occurrences:
+            counts["raw_only"] += 1
+        elif len(occurrences) == 1:
+            counts["singleton"] += 1
+        else:
+            assert len(occurrences) == 2
+            counts["repeatable"] += 1
+        assert [item["ordinal"] for item in occurrences] == list(range(1, len(occurrences) + 1))
+    assert counts == {
+        "singleton": 1150,
+        "repeatable": 6,
+        "raw_only": 3,
+        "absent": 384,
+    }
+
+
+@pytest.mark.parametrize("raw", [
+    "01/01/2025;", ";01/01/2025", "01/01/2025 &", "01/01/2025 và unknown",
+    "01/01/2025 12:99", "01/01/2025 (đã ký)", "1/1/2025, 2/1/2025",
+])
+def test_v29_minutes_parser_rejects_ambiguous_and_partial_expressions(raw):
+    from backend.app.domain.inspection_minutes_source import parse_source_minutes
+
+    assert parse_source_minutes(raw) == []
+
+
+def test_v30_repeatable_minutes_reset_reimport_has_no_orphan_children():
+    from backend.app.db.models.phase1 import InspectionMinutesRecord
+    snapshot = sample_snapshot()
+    snapshot["db.ktra"][0]["B. bản"] = "21-06-2019; 15/02/2020"
+    engine = create_engine("sqlite:///:memory:", future=True)
+    with Session(engine) as session:
+        import_snapshot(session, snapshot)
+        session.commit()
+        first_outcome = session.scalars(select(InspectionOutcome)).one()
+        first_id = first_outcome.id
+        assert session.scalar(select(func.count()).select_from(InspectionMinutesRecord)) == 2
+        assert session.scalar(select(func.count()).select_from(InspectionPeriodSegment)) == 1
+
+        import_snapshot(session, snapshot)
+        session.commit()
+        current_outcome = session.scalars(select(InspectionOutcome)).one()
+        assert current_outcome.id != first_id
+        assert session.scalar(select(func.count()).select_from(InspectionMinutesRecord)) == 2
+        assert session.scalar(select(func.count()).select_from(InspectionPeriodSegment)) == 1
+
+
+def test_v30_historical_outcome_scalar_change_fails_without_backfill():
+    from datetime import date
+    from backend.app.db.models.phase1 import InspectionMinutesRecord
+    snapshot = sample_snapshot()
+    engine = create_engine("sqlite:///:memory:", future=True)
+    options = ImportExecutionOptions(
+        ensure_schema=False, reset_existing_data=False,
+        allow_existing_records=True, persist_audit_event=False,
+    )
+    with Session(engine) as session:
+        import_snapshot(session, snapshot)
+        session.commit()
+        outcome = session.scalars(select(InspectionOutcome)).one()
+        outcome.minutes_recorded_on = date(2016, 8, 28)
+        session.commit()
+        with pytest.raises(ImportCollisionError, match="minutes_recorded_on"):
+            import_snapshot(session, snapshot, options=options)
+        session.rollback()
+        assert session.scalars(select(InspectionOutcome)).one().minutes_recorded_on == date(2016, 8, 28)
+        assert session.scalar(select(func.count()).select_from(InspectionMinutesRecord)) == 1
+
+
+@pytest.mark.parametrize("source_minutes,expected_count", [
+    ("21-06-2019; 15/02/2020", 2),
+    ("09-12-2021 & 03/4/2024", 2),
+    ("15-10-2022 và 02/8/2023", 2),
+    ("03-11-2022 & 19/8/2024", 2),
+    ("18-11-2022; 22-6/2023", 2),
+    ("22-08-2023 & 15/08/2024", 2),
+    ("Nguyễn Đức Toàn", 0),
+    ("Nguyễn Thị Lan Hương", 0),
+    ("Lê Thị Quỳnh Nga", 0),
+])
+def test_v30_complex_source_evidence_never_collapses_occurrences(source_minutes, expected_count):
+    from backend.app.domain.inspection_minutes_source import parse_source_minutes
+    items = parse_source_minutes(source_minutes)
+    assert len(items) == expected_count
+    assert [i["ordinal"] for i in items] == list(range(1, expected_count + 1))
+
+
+@pytest.mark.parametrize("inspection_raw,minutes_raw,expected_inspected,expected_end,expected_minutes", [
+    ("26-27/8/2016", "2016-09-03 00:00:00+00:00", "2016-08-26", "2016-08-27", "2016-09-03"),
+    ("26-27/8/2016", "2016-08-25 00:00:00+00:00", "2016-08-26", "2016-08-27", "2016-08-25"),
+    ("26-27/8/2016", "2016-08-27 00:00:00+00:00", "2016-08-26", "2016-08-27", "2016-08-27"),
+    ("", "2016-08-27 00:00:00+00:00", None, None, "2016-08-27"),
+])
+def test_v31_historical_bbkt_precedence_defect_cannot_regress(
+    inspection_raw, minutes_raw, expected_inspected, expected_end, expected_minutes,
+):
+    from backend.app.db.models.phase1 import InspectionEvent
+    from backend.app.db.enums import InspectionEventType
+
+    snapshot = sample_snapshot()
+    snapshot["db.ktra"][0]["Ngày K.tra"] = inspection_raw
+    snapshot["db.ktra"][0]["B. bản"] = minutes_raw
+    engine = create_engine("sqlite:///:memory:", future=True)
+    with Session(engine) as session:
+        import_snapshot(session, snapshot)
+        outcome = session.scalars(select(InspectionOutcome)).one()
+        assert (str(outcome.inspected_on) if outcome.inspected_on else None) == expected_inspected
+        assert (str(outcome.inspected_to_on) if outcome.inspected_to_on else None) == expected_end
+        assert str(outcome.minutes_recorded_on) == expected_minutes
+        inspected_events = session.scalars(
+            select(InspectionEvent).where(
+                InspectionEvent.event_type == InspectionEventType.INSPECTION_EXECUTED
+            )
+        ).all()
+        if expected_inspected is None:
+            assert inspected_events == []
+        else:
+            assert len(inspected_events) == 1
+            assert inspected_events[0].occurred_at.date().isoformat() == expected_inspected

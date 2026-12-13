@@ -74,6 +74,9 @@ def test_finalization_and_approval_parent_contracts():
     with Session(engine) as session:
         case_id = seed_case(session)
     with Session(engine) as session:
+        # This test covers CAPA admission after inspection has completed.
+        session.get(Case, case_id).state = CaseState.INSPECTION_COMPLETED
+        session.flush()
         user = build_authenticated_user("manager01", "manager", permissions={"inspection.edit"})
         outcome = service.upsert_inspection_outcome(session, case_id=case_id, inspected_on=None, inspected_to_on=None, decision_reference=None, bbkt_reference=None, outcome_result="Dat", reason="outcome", user=user)
         session.add(CapaCycle(case_id=case_id, round_no=1, status="submitted"))

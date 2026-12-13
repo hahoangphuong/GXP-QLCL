@@ -174,6 +174,10 @@ class Case(UUIDPrimaryKeyMixin, TimestampMixin, VersionedMixin, Base):
     state: Mapped[CaseState] = mapped_column(Enum(CaseState, name="case_state"), nullable=False, index=True)
     opened_year: Mapped[int | None] = mapped_column(Integer)
 
+    __table_args__ = (
+        Index("uq_case_id_site_legacy_review", "id", "site_id", unique=True),
+    )
+
 
 class CaseCertificateNonissuanceDecision(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     """Explicit, immutable no-certificate decision; never inferred from missing GCN.

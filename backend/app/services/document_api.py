@@ -609,16 +609,36 @@ class DocumentWorkflowService:
         return bool(session.info.pop(cls._RENDER_FAILURE_COMMIT_KEY, None))
 
     def _serialize_generation_status(self, session: Session, generation_run_id: str) -> dict[str, Any]:
-        row = session.get(DocumentGenerationRun, generation_run_id)
-        if row is None:
-            raise HTTPException(status_code=404, detail="Document generation run not found.")
-        dependencies = list(
-            session.scalars(
-                select(DocumentSourceDependency).where(
+        # Scalar SQL reads the persisted run and dependency owner, avoiding
+        # locally dirty cached ORM identities and all implicit autoflush.
+        with session.no_autoflush:
+            row = session.execute(
+                select(
+                    DocumentGenerationRun.id, DocumentGenerationRun.document_id,
+                    DocumentGenerationRun.template_binding_id,
+                    DocumentGenerationRun.template_definition_id,
+                    DocumentGenerationRun.output_document_version_id,
+                    DocumentGenerationRun.status, DocumentGenerationRun.source_application,
+                    DocumentGenerationRun.requested_by_user_id,
+                    DocumentGenerationRun.input_payload_redacted,
+                    DocumentGenerationRun.error_summary, DocumentGenerationRun.idempotency_key,
+                ).where(DocumentGenerationRun.id == generation_run_id)
+            ).one_or_none()
+            if row is None:
+                raise HTTPException(status_code=404, detail="Document generation run not found.")
+            dependencies = session.execute(
+                select(
+                    DocumentSourceDependency.dependency_type,
+                    DocumentSourceDependency.source_bookmarks,
+                    DocumentSourceDependency.notes,
+                    Document.family_code,
+                ).select_from(DocumentSourceDependency)
+                .outerjoin(
+                    Document, Document.id == DocumentSourceDependency.source_document_id,
+                ).where(
                     DocumentSourceDependency.document_generation_run_id == row.id
                 )
-            )
-        )
+            ).all()
         return {
             "generation_run_id": row.id,
             "document_id": row.document_id,
@@ -633,11 +653,9 @@ class DocumentWorkflowService:
             "idempotency_key": row.idempotency_key,
             "source_dependencies": [
                 {
-                    "source_family_code": self._source_dependency_family_code(session, item.source_document_id),
+                    "source_family_code": item.family_code or "unknown",
                     "dependency_type": item.dependency_type,
-                    "required_bookmarks": []
-                    if item.source_bookmarks is None
-                    else list(json.loads(item.source_bookmarks)),
+                    "required_bookmarks": [] if item.source_bookmarks is None else list(json.loads(item.source_bookmarks)),
                     "condition": item.notes,
                 }
                 for item in dependencies
@@ -645,8 +663,11 @@ class DocumentWorkflowService:
         }
 
     def _source_dependency_family_code(self, session: Session, source_document_id: str) -> str:
-        row = session.get(Document, source_document_id)
-        return "unknown" if row is None else row.family_code
+        with session.no_autoflush:
+            family_code = session.scalar(
+                select(Document.family_code).where(Document.id == source_document_id)
+            )
+        return family_code or "unknown"
 
     def get_owner_document_metadata(
         self,
@@ -774,11 +795,49 @@ class DocumentWorkflowService:
         }
 
     def _serialize_document_detail(self, session: Session, document_id: str) -> dict[str, Any]:
-        row = session.get(Document, document_id)
-        if row is None:
-            raise HTTPException(status_code=404, detail="Document not found.")
-        variants = list(session.scalars(select(DocumentVariant).where(DocumentVariant.document_id == row.id)))
-        runs = list(session.scalars(select(DocumentGenerationRun).where(DocumentGenerationRun.document_id == row.id)))
+        # A GET must report persisted business ownership and version metadata,
+        # not unsaved or stale values from the Session identity map.
+        with session.no_autoflush:
+            row = session.execute(
+                select(
+                    Document.id, Document.family_code, Document.document_type_code,
+                    Document.title, Document.legacy_entity_type, Document.case_id,
+                    Document.capa_cycle_id, Document.certificate_id,
+                    Document.business_eligibility_certificate_id, Document.change_request_id,
+                ).where(Document.id == document_id)
+            ).one_or_none()
+            if row is None:
+                raise HTTPException(status_code=404, detail="Document not found.")
+            variants = session.execute(
+                select(
+                    DocumentVariant.id, DocumentVariant.variant_type,
+                    DocumentVariant.language_code, DocumentVariant.is_active,
+                ).where(DocumentVariant.document_id == row.id)
+            ).all()
+            versions = session.execute(
+                select(
+                    DocumentVersion.document_variant_id, DocumentVersion.id,
+                    DocumentVersion.version_no, DocumentVersion.original_filename,
+                    DocumentVersion.is_current, DocumentVersion.issued_on,
+                ).join(
+                    DocumentVariant, DocumentVariant.id == DocumentVersion.document_variant_id,
+                ).where(DocumentVariant.document_id == row.id)
+                .order_by(DocumentVersion.version_no.asc())
+            ).all()
+            run_ids = session.scalars(
+                select(DocumentGenerationRun.id)
+                .where(DocumentGenerationRun.document_id == row.id)
+            ).all()
+            runs = [self._serialize_generation_status(session, run_id) for run_id in run_ids]
+        by_variant: dict[str, list[dict[str, Any]]] = {}
+        for version in versions:
+            by_variant.setdefault(version.document_variant_id, []).append({
+                "id": version.id,
+                "version_no": version.version_no,
+                "original_filename": version.original_filename,
+                "is_current": version.is_current,
+                "issued_on": version.issued_on,
+            })
         return {
             "document_id": row.id,
             "family_code": row.family_code,
@@ -796,24 +855,11 @@ class DocumentWorkflowService:
                     "variant_type": variant.variant_type.value,
                     "language_code": variant.language_code,
                     "is_active": variant.is_active,
-                    "versions": [
-                        {
-                            "id": version.id,
-                            "version_no": version.version_no,
-                            "original_filename": version.original_filename,
-                            "is_current": version.is_current,
-                            "issued_on": version.issued_on,
-                        }
-                        for version in session.scalars(
-                            select(DocumentVersion)
-                            .where(DocumentVersion.document_variant_id == variant.id)
-                            .order_by(DocumentVersion.version_no.asc())
-                        )
-                    ],
+                    "versions": by_variant.get(variant.id, []),
                 }
                 for variant in variants
             ],
-            "generation_runs": [self._serialize_generation_status(session, run.id) for run in runs],
+            "generation_runs": runs,
         }
 
     def prepare_generation(

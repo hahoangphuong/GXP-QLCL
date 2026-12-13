@@ -12,9 +12,9 @@ from sqlalchemy.orm import Session
 import pytest
 
 from backend.app.db.base import Base
-from backend.app.db.enums import CaseState, DocumentVariantType
+from backend.app.db.enums import CaseState, DocumentVariantType, DocumentGenerationStatus
 from backend.app.db.models.phase1 import (
-    CapaCycle, Case, Company, Document, DocumentVariant, DocumentVersion, Site,
+    CapaCycle, Case, Company, Document, DocumentVariant, DocumentVersion, DocumentGenerationRun, DocumentSourceDependency, Site,
 )
 from backend.app.services.document_api import DocumentWorkflowService
 
@@ -197,6 +197,135 @@ def test_locator_rechecks_committed_version_after_cached_identity(tmp_path):
             # The established clean-cache contract refreshes a version that
             # has no local draft; dirty cached versions remain untouched.
             assert version.storage_relative_path == "synthetic/updated.docx"
+            cached.rollback()
+    finally:
+        engine.dispose()
+
+
+@pytest.mark.parametrize(
+    "draft",
+    ["document_title", "document_owner", "variant", "version", "run_status", "dependency"],
+)
+def test_document_get_reports_persisted_scalar_metadata_without_losing_draft(tmp_path, draft):
+    """GET must not leak or write any locally edited document/variant/run metadata."""
+    engine, case_id, other_case_id, doc_id, _ = _seed_binary(tmp_path, scope="case")
+    service = DocumentWorkflowService()
+    try:
+        with Session(engine) as setup:
+            run = DocumentGenerationRun(
+                document_id=doc_id, status=DocumentGenerationStatus.PENDING,
+                source_application="Word", idempotency_key=None,
+            )
+            setup.add(run)
+            setup.flush()
+            dep = DocumentSourceDependency(
+                document_generation_run_id=run.id, source_document_id=doc_id,
+                dependency_type="copy_forward", source_bookmarks='["A"]',
+                notes="committed source",
+            )
+            setup.add(dep)
+            setup.commit()
+            run_id, dep_id = run.id, dep.id
+
+        with Session(engine, autoflush=True, expire_on_commit=False) as db:
+            document = db.get(Document, doc_id)
+            variant = db.query(DocumentVariant).filter_by(document_id=doc_id).one()
+            version = db.query(DocumentVersion).filter_by(document_variant_id=variant.id).one()
+            run = db.get(DocumentGenerationRun, run_id)
+            dep = db.get(DocumentSourceDependency, dep_id)
+            if draft == "document_title":
+                document.title = "UNSAVED-DOCUMENT-TITLE"
+            elif draft == "document_owner":
+                document.case_id = other_case_id
+            elif draft == "variant":
+                variant.is_active = False
+            elif draft == "version":
+                version.original_filename = "UNSAVED-OUTPUT.docx"
+            elif draft == "run_status":
+                run.status = DocumentGenerationStatus.FAILED
+            else:
+                dep.notes = "UNSAVED-DEPENDENCY"
+            pending = Company(legal_name="UNSAVED-GET-OTHER-ENTITY")
+            db.add(pending)
+
+            flushes = []
+            def forbid_flush(*_args):
+                flushes.append(True)
+                raise AssertionError("Document GET cannot flush a staged operator draft")
+
+            event.listen(db, "before_flush", forbid_flush)
+            try:
+                result = service.get_document(db, doc_id)
+                run_result = service.get_generation_run(db, run_id)
+            finally:
+                event.remove(db, "before_flush", forbid_flush)
+
+            assert result["document_id"] == doc_id
+            assert result["title"] is None
+            assert result["case_id"] == case_id
+            assert result["variants"][0]["is_active"] is True
+            assert result["variants"][0]["versions"][0]["original_filename"] == "owner.docx"
+            assert result["generation_runs"][0]["status"] == "pending"
+            assert run_result["status"] == "pending"
+            assert run_result["source_dependencies"] == [{
+                "source_family_code": "SYNTHETIC_BINARY_OWNER",
+                "dependency_type": "copy_forward",
+                "required_bookmarks": ["A"],
+                "condition": "committed source",
+            }]
+            assert not flushes
+            assert pending in db.new
+            assert any(db.is_modified(obj, include_collections=False)
+                       for obj in (document, variant, version, run, dep))
+            db.rollback()
+    finally:
+        engine.dispose()
+
+
+@pytest.mark.parametrize("changed", ["document_title", "variant", "version", "run_status"])
+def test_document_get_rechecks_committed_metadata_after_cached_identity(tmp_path, changed):
+    """A clean cached entity must not substitute for another writer's committed change."""
+    engine, _case_id, _other, doc_id, _ = _seed_binary(tmp_path, scope="case")
+    service = DocumentWorkflowService()
+    try:
+        with Session(engine) as setup:
+            run = DocumentGenerationRun(
+                document_id=doc_id, status=DocumentGenerationStatus.PENDING,
+            )
+            setup.add(run)
+            setup.commit()
+            run_id = run.id
+        with Session(engine, expire_on_commit=False) as cached:
+            doc = cached.get(Document, doc_id)
+            variant = cached.query(DocumentVariant).filter_by(document_id=doc_id).one()
+            version = cached.query(DocumentVersion).filter_by(document_variant_id=variant.id).one()
+            run = cached.get(DocumentGenerationRun, run_id)
+            with Session(engine) as writer:
+                if changed == "document_title":
+                    writer.get(Document, doc_id).title = "committed-new-title"
+                elif changed == "variant":
+                    writer.get(DocumentVariant, variant.id).is_active = False
+                elif changed == "version":
+                    writer.get(DocumentVersion, version.id).original_filename = "new-current.docx"
+                else:
+                    writer.get(DocumentGenerationRun, run_id).status = DocumentGenerationStatus.SUCCEEDED
+                writer.commit()
+
+            detail = service.get_document(cached, doc_id)
+            status = service.get_generation_run(cached, run_id)
+            if changed == "document_title":
+                assert detail["title"] == "committed-new-title"
+                assert doc.title is None
+            elif changed == "variant":
+                assert detail["variants"][0]["is_active"] is False
+                assert variant.is_active is True
+            elif changed == "version":
+                assert detail["variants"][0]["versions"][0]["original_filename"] == "new-current.docx"
+                assert version.original_filename == "owner.docx"
+            else:
+                assert status["status"] == "succeeded"
+                assert detail["generation_runs"][0]["status"] == "succeeded"
+                assert run.status == DocumentGenerationStatus.PENDING
             cached.rollback()
     finally:
         engine.dispose()

@@ -7769,6 +7769,8 @@ def test_document_read_only_entrypoints_do_not_flush_unrelated_drafts(
 
     case_id, _site_id = seed(pg_engine)
     other_case_id, _other_site_id = seed(pg_engine)
+    # Ensure a committed audit actor exists for the non-issuance fixture.
+    transition(pg_engine, case_id, "inspection_completed")
     with Session(pg_engine) as session:
         other_case = session.get(Case, other_case_id)
         original_scope = other_case.scope_code

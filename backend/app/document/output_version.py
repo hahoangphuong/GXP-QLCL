@@ -56,13 +56,26 @@ def _lock_generation_run_for_output_finalization(
     session: Session,
     generation_run_id: str,
 ) -> DocumentGenerationRun:
-    stmt: Select[tuple[DocumentGenerationRun]] = (
-        select(DocumentGenerationRun)
-        .where(DocumentGenerationRun.id == generation_run_id)
-        .with_for_update()
-        .execution_options(populate_existing=True)
-    )
-    generation_run = session.execute(stmt).scalar_one_or_none()
+    # Admission must precede populate_existing: refreshing a cached dirty
+    # identity would otherwise lose the operator's unsaved generation run draft.
+    # Keep this path safe even when callers enable default autoflush.
+    with session.no_autoflush:
+        cached = session.get(DocumentGenerationRun, generation_run_id)
+        if cached is not None and (
+            cached in session.deleted
+            or session.is_modified(cached, include_collections=True)
+        ):
+            raise OutputVersionAllocationError(
+                "Generation run has uncommitted changes; resolve the draft before output mutation."
+            )
+    with session.no_autoflush:
+        stmt: Select[tuple[DocumentGenerationRun]] = (
+            select(DocumentGenerationRun)
+            .where(DocumentGenerationRun.id == generation_run_id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+        generation_run = session.execute(stmt).scalar_one_or_none()
     if generation_run is None:
         raise OutputVersionAllocationError(
             f"DocumentGenerationRun {generation_run_id!r} was not found during output finalization."
@@ -74,13 +87,26 @@ def _lock_generation_run_for_output_allocation(
     session: Session,
     generation_run_id: str,
 ) -> DocumentGenerationRun:
-    stmt: Select[tuple[DocumentGenerationRun]] = (
-        select(DocumentGenerationRun)
-        .where(DocumentGenerationRun.id == generation_run_id)
-        .with_for_update()
-        .execution_options(populate_existing=True)
-    )
-    generation_run = session.execute(stmt).scalar_one_or_none()
+    # Admission must precede populate_existing: refreshing a cached dirty
+    # identity would otherwise lose the operator's unsaved generation run draft.
+    # Keep this path safe even when callers enable default autoflush.
+    with session.no_autoflush:
+        cached = session.get(DocumentGenerationRun, generation_run_id)
+        if cached is not None and (
+            cached in session.deleted
+            or session.is_modified(cached, include_collections=True)
+        ):
+            raise OutputVersionAllocationError(
+                "Generation run has uncommitted changes; resolve the draft before output mutation."
+            )
+    with session.no_autoflush:
+        stmt: Select[tuple[DocumentGenerationRun]] = (
+            select(DocumentGenerationRun)
+            .where(DocumentGenerationRun.id == generation_run_id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+        generation_run = session.execute(stmt).scalar_one_or_none()
     if generation_run is None:
         raise OutputVersionAllocationError(
             f"DocumentGenerationRun {generation_run_id!r} was not found during output allocation."
@@ -553,13 +579,26 @@ def _lock_document_variant_for_output_version(
     session: Session,
     document_variant_id: str,
 ) -> DocumentVariant:
-    stmt: Select[tuple[DocumentVariant]] = (
-        select(DocumentVariant)
-        .where(DocumentVariant.id == document_variant_id)
-        .with_for_update()
-        .execution_options(populate_existing=True)
-    )
-    variant = session.execute(stmt).scalar_one_or_none()
+    # Admission must precede populate_existing: refreshing a cached dirty
+    # identity would otherwise lose the operator's unsaved document variant draft.
+    # Keep this path safe even when callers enable default autoflush.
+    with session.no_autoflush:
+        cached = session.get(DocumentVariant, document_variant_id)
+        if cached is not None and (
+            cached in session.deleted
+            or session.is_modified(cached, include_collections=True)
+        ):
+            raise OutputVersionAllocationError(
+                "Document variant has uncommitted changes; resolve the draft before output mutation."
+            )
+    with session.no_autoflush:
+        stmt: Select[tuple[DocumentVariant]] = (
+            select(DocumentVariant)
+            .where(DocumentVariant.id == document_variant_id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+        variant = session.execute(stmt).scalar_one_or_none()
     if variant is None:
         raise OutputVersionAllocationError(
             f"DocumentVariant {document_variant_id!r} was not found during output version mutation."

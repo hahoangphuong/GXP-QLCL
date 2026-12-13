@@ -7645,3 +7645,109 @@ def test_case_transition_rejects_unrelated_session_drafts_before_autoflush(pg_en
         finally:
             event.remove(session, "before_flush", forbid_flush)
             session.rollback()
+
+
+@pytest.mark.parametrize("operation", ["prepare", "render"])
+@pytest.mark.parametrize(
+    "draft_kind",
+    ["pending_capa", "pending_nonissuance", "pending_approval", "dirty_case", "deleted_case"],
+)
+def test_document_generation_rejects_unrelated_session_drafts_without_flush(
+    pg_engine, operation, draft_kind,
+):
+    """A document create/render may not autoflush another Case's operator draft."""
+    from types import SimpleNamespace
+    from backend.app.services.document_api import DocumentWorkflowService
+
+    case_id, _site_id = seed(pg_engine)
+    other_case_id, _other_site = seed(pg_engine)
+    with Session(pg_engine) as session:
+        other = session.get(Case, other_case_id)
+        original_scope = other.scope_code
+        audits_before = session.scalar(select(func.count()).select_from(AuditEvent))
+        documents_before = session.scalar(select(func.count()).select_from(Document))
+        if draft_kind == "pending_capa":
+            staged = CapaCycle(
+                case_id=other_case_id, round_no=1, status="requested",
+                requested_on=DAY, incoming_reference="UNSAVED-DOC-CAPA",
+            )
+            session.add(staged)
+        elif draft_kind == "pending_nonissuance":
+            actor_id = session.scalar(
+                select(AuditEvent.actor_user_id)
+                .where(AuditEvent.actor_user_id.is_not(None)).limit(1)
+            )
+            # The owner table can be empty on a disposable schema.
+            if actor_id is None:
+                from backend.app.db.models.phase1 import AppUser
+                actor = AppUser(username=f"doc-test-{uuid4()}", display_name="Synthetic")
+                session.add(actor)
+                session.flush()
+                actor_id = actor.id
+                audits_before = session.scalar(select(func.count()).select_from(AuditEvent))
+            staged = CaseCertificateNonissuanceDecision(
+                case_id=other_case_id, decided_on=DAY,
+                decision_reference="UNSAVED-DOC-REFUSAL",
+                explanation="Synthetic pending decision",
+                recorded_by_user_id=actor_id,
+            )
+            session.add(staged)
+        elif draft_kind == "pending_approval":
+            staged = InspectionApprovalSubmission(
+                case_id=other_case_id, stage="PCT", round_no=1,
+                reference="UNSAVED-DOC-PCT", submitted_on=DAY,
+            )
+            session.add(staged)
+        elif draft_kind == "dirty_case":
+            staged = other
+            other.scope_code = "UNSAVED-DOC-OTHER-CASE"
+        else:
+            staged = other
+            session.delete(other)
+
+        flushes = []
+
+        def reject_flush(*_args):
+            flushes.append(True)
+            raise AssertionError("Document command autoflushed a separate operator draft")
+
+        event.listen(session, "before_flush", reject_flush)
+        try:
+            service = DocumentWorkflowService()
+            with pytest.raises(HTTPException) as blocked:
+                if operation == "prepare":
+                    service.prepare_generation(
+                        session, storage=None,
+                        payload={"family_code": "SYNTHETIC_DOC",
+                                 "case_id": case_id},
+                        user=USER,
+                    )
+                else:
+                    service.render_template_docx(
+                        session, storage=SimpleNamespace(),
+                        payload={"family_code": "SYNTHETIC_DOC",
+                                 "case_id": case_id},
+                        user=USER,
+                    )
+            assert blocked.value.status_code == 409
+            assert "uncommitted" in str(blocked.value.detail).lower()
+            assert not flushes
+            if draft_kind.startswith("pending_"):
+                assert staged in session.new
+            elif draft_kind == "dirty_case":
+                assert other in session.dirty
+                assert other.scope_code == "UNSAVED-DOC-OTHER-CASE"
+            else:
+                assert other in session.deleted
+            with session.no_autoflush:
+                assert session.scalar(select(func.count()).select_from(AuditEvent)) == audits_before
+                assert session.scalar(select(func.count()).select_from(Document)) == documents_before
+                assert session.scalar(
+                    select(Case.scope_code).where(Case.id == other_case_id)
+                ) == original_scope
+                assert session.scalar(
+                    select(Case.state).where(Case.id == case_id)
+                ) == CaseState.INSPECTION_IN_PROGRESS
+        finally:
+            event.remove(session, "before_flush", reject_flush)
+            session.rollback()

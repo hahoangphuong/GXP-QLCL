@@ -257,7 +257,12 @@ class DocumentWorkflowService:
         actor, document shell, generation run, binding, resolution log or
         storage output is created by this method.
         """
-        case = session.get(Case, case_id)
+        # Read a committed scalar Case snapshot without flushing or refreshing
+        # a cached, locally edited Case. The readiness GET is advisory only.
+        with session.no_autoflush:
+            case = session.execute(
+                select(Case.id, Case.gxp_type).where(Case.id == case_id)
+            ).one_or_none()
         if case is None:
             raise HTTPException(status_code=404, detail="Case was not found.")
         try:
@@ -1258,10 +1263,14 @@ class DocumentWorkflowService:
             raise
 
     def get_generation_run(self, session: Session, generation_run_id: str) -> dict[str, Any]:
-        return self._serialize_generation_status(session, generation_run_id)
+        # Serialization reads child rows; a GET must not flush independent drafts.
+        with session.no_autoflush:
+            return self._serialize_generation_status(session, generation_run_id)
 
     def get_document(self, session: Session, document_id: str) -> dict[str, Any]:
-        return self._serialize_document_detail(session, document_id)
+        # Variant/version/run lookups may otherwise flush the entire Session.
+        with session.no_autoflush:
+            return self._serialize_document_detail(session, document_id)
 
     def get_current_document_binary_locator_for_parent(
         self,

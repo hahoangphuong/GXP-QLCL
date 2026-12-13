@@ -68,7 +68,6 @@ def _lock_generation_run_for_output_finalization(
             raise OutputVersionAllocationError(
                 "Generation run has uncommitted changes; resolve the draft before output mutation."
             )
-    with session.no_autoflush:
         stmt: Select[tuple[DocumentGenerationRun]] = (
             select(DocumentGenerationRun)
             .where(DocumentGenerationRun.id == generation_run_id)
@@ -99,7 +98,6 @@ def _lock_generation_run_for_output_allocation(
             raise OutputVersionAllocationError(
                 "Generation run has uncommitted changes; resolve the draft before output mutation."
             )
-    with session.no_autoflush:
         stmt: Select[tuple[DocumentGenerationRun]] = (
             select(DocumentGenerationRun)
             .where(DocumentGenerationRun.id == generation_run_id)
@@ -591,7 +589,6 @@ def _lock_document_variant_for_output_version(
             raise OutputVersionAllocationError(
                 "Document variant has uncommitted changes; resolve the draft before output mutation."
             )
-    with session.no_autoflush:
         stmt: Select[tuple[DocumentVariant]] = (
             select(DocumentVariant)
             .where(DocumentVariant.id == document_variant_id)

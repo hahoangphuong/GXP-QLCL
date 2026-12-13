@@ -7751,3 +7751,101 @@ def test_document_generation_rejects_unrelated_session_drafts_without_flush(
         finally:
             event.remove(session, "before_flush", reject_flush)
             session.rollback()
+
+
+@pytest.mark.parametrize(
+    "read_kind",
+    ["document", "generation_run", "khkt_readiness"],
+)
+@pytest.mark.parametrize(
+    "draft_kind",
+    ["pending_capa", "pending_nonissuance", "dirty_other_case", "deleted_other_case"],
+)
+def test_document_read_only_entrypoints_do_not_flush_unrelated_drafts(
+    pg_engine, read_kind, draft_kind,
+):
+    """GET paths must not persist another Case's edits, inserts or deletes."""
+    from backend.app.services.document_api import DocumentWorkflowService
+
+    case_id, _site_id = seed(pg_engine)
+    other_case_id, _other_site_id = seed(pg_engine)
+    with Session(pg_engine) as session:
+        other_case = session.get(Case, other_case_id)
+        original_scope = other_case.scope_code
+        audit_before = session.scalar(select(func.count()).select_from(AuditEvent))
+        if draft_kind == "pending_capa":
+            staged = CapaCycle(
+                case_id=other_case_id,
+                round_no=1, status="requested", requested_on=DAY,
+                incoming_reference="UNSAVED-DOC-GET-CAPA",
+            )
+            session.add(staged)
+        elif draft_kind == "pending_nonissuance":
+            actor_id = session.scalar(
+                select(AuditEvent.actor_user_id)
+                .where(AuditEvent.actor_user_id.is_not(None)).limit(1)
+            )
+            assert actor_id is not None
+            staged = CaseCertificateNonissuanceDecision(
+                case_id=other_case_id,
+                decided_on=DAY, decision_reference="UNSAVED-DOC-GET-REFUSAL",
+                explanation="Synthetic read-only safety check",
+                recorded_by_user_id=actor_id,
+            )
+            session.add(staged)
+        elif draft_kind == "dirty_other_case":
+            staged = other_case
+            other_case.scope_code = "UNSAVED-DOC-GET-DRAFT"
+        else:
+            staged = other_case
+            session.delete(other_case)
+
+        flush_events = []
+
+        def forbid_flush(*_args):
+            flush_events.append(True)
+            raise AssertionError("Read-only document operation autoflushed a draft")
+
+        event.listen(session, "before_flush", forbid_flush)
+        try:
+            service = DocumentWorkflowService()
+            # Missing resources exercise actual select/get paths without
+            # preparing a render, allocating output or modifying storage.
+            with pytest.raises(HTTPException) as error:
+                if read_kind == "document":
+                    service.get_document(session, document_id=str(uuid4()))
+                elif read_kind == "generation_run":
+                    service.get_generation_run(session, generation_run_id=str(uuid4()))
+                else:
+                    service.get_case_inspection_plan_runtime_readiness(
+                        session, case_id=str(uuid4()), storage=None,
+                    )
+            assert error.value.status_code == 404
+            assert flush_events == []
+            if draft_kind.startswith("pending_"):
+                assert staged in session.new
+            elif draft_kind == "dirty_other_case":
+                assert other_case in session.dirty
+                assert other_case.scope_code == "UNSAVED-DOC-GET-DRAFT"
+            else:
+                assert other_case in session.deleted
+            with session.no_autoflush:
+                assert session.scalar(
+                    select(Case.scope_code).where(Case.id == other_case_id)
+                ) == original_scope
+                assert session.scalar(
+                    select(func.count()).select_from(AuditEvent)
+                ) == audit_before
+                if draft_kind == "pending_capa":
+                    assert session.scalar(
+                        select(func.count()).select_from(CapaCycle)
+                        .where(CapaCycle.case_id == other_case_id)
+                    ) == 0
+                elif draft_kind == "pending_nonissuance":
+                    assert session.scalar(
+                        select(func.count()).select_from(CaseCertificateNonissuanceDecision)
+                        .where(CaseCertificateNonissuanceDecision.case_id == other_case_id)
+                    ) == 0
+        finally:
+            event.remove(session, "before_flush", forbid_flush)
+            session.rollback()

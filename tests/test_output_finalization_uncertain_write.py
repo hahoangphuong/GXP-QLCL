@@ -12,7 +12,7 @@ class FakeSession:
     def __init__(self, version):
         self.version = version
         self.flushes = 0
-        self.deleted = set()
+        self.deleted = ()  # Read-only membership; fake version is intentionally unhashable.
         self.no_autoflush = nullcontext()
         self.scalar_reads = 0
 

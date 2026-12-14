@@ -87,6 +87,9 @@ def register_document_routes(app, session_factory) -> None:
         try:
             commit_or_409(session)
         except Exception as exc:
+            # A commit exception (especially connection loss) does not prove
+            # rollback: PostgreSQL might have committed before ACK was lost.
+            # No cleanup or retry may assume the transaction outcome.
             if storage is not None:
                 cleanup_error = service.cleanup_render_output_after_commit_failure(
                     storage,
@@ -96,7 +99,8 @@ def register_document_routes(app, session_factory) -> None:
                     raise HTTPException(
                         status_code=500,
                         detail=(
-                            "Document DB commit failed and output cleanup also failed: "
+                            "Document DB commit outcome could not be confirmed; "
+                            "output cleanup deferred pending reconciliation: "
                             + cleanup_error
                         ),
                     ) from exc

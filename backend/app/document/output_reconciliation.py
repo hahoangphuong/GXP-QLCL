@@ -32,6 +32,8 @@ class OutputVersionEvidence:
     generation_run_ids: tuple[str, ...]
     generation_run_statuses: tuple[str, ...]
     generation_run_variant_identity_verified: bool = False
+    # Persisted checksum evidence only; never physical file ownership.
+    checksum_sha256: str | None = None
 
 
 @dataclass(frozen=True)
@@ -109,6 +111,7 @@ def reconcile_output_locators(
     references: dict[tuple[str, str], list[tuple[str, str, bool, bool]]] = {}
     runs: dict[str, list[tuple[str, str, str | None]]] = {}
     raw_version_ids: set = set()
+    recorded_checksums: dict[str, str | None] = {}
     with session.no_autoflush:
         for start in range(0, len(pairs), 200):
             batch = pairs[start:start + 200]
@@ -129,6 +132,7 @@ def reconcile_output_locators(
             )
             for root, path, vid, variant_id, current, checksum in rows:
                 raw_version_ids.add(vid)
+                recorded_checksums[str(vid)] = checksum
                 references.setdefault((root, path), []).append((
                     str(vid), str(variant_id), bool(current), bool(checksum),
                 ))
@@ -168,6 +172,7 @@ def reconcile_output_locators(
                     bool(matched_runs)
                     and all(run_variant == variant_id for _, _, run_variant in matched_runs)
                 ),
+                checksum_sha256=recorded_checksums.get(vid),
             ))
         classification = (
             "no_exact_document_version_reference" if not versions else

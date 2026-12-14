@@ -1308,6 +1308,43 @@ class DocumentWorkflowService:
                 raise RuntimeError(detail) from exc
             raise
 
+    def resolve_generation_run_by_idempotency_key(
+        self,
+        session: Session,
+        *,
+        idempotency_key: str,
+        user: AuthenticatedUser,
+    ) -> dict[str, Any]:
+        """Read committed outcome for the requesting actor after an uncertain ACK.
+
+        This is an observation, never permission to retry, overwrite or delete
+        a file. Do not create the AppUser on a GET-style recovery operation.
+        An unknown key and a key owned by another actor have the same response.
+        The scalar query avoids autoflush or refreshing uncommitted ORM drafts.
+        """
+        if (
+            not isinstance(idempotency_key, str)
+            or not idempotency_key.strip()
+            or len(idempotency_key) > 128
+        ):
+            raise HTTPException(status_code=422, detail="Invalid document idempotency key.")
+        with session.no_autoflush:
+            generation_run_id = session.scalar(
+                select(DocumentGenerationRun.id)
+                .join(AppUser, AppUser.id == DocumentGenerationRun.requested_by_user_id)
+                .where(
+                    DocumentGenerationRun.idempotency_key == idempotency_key,
+                    AppUser.username == user.username,
+                    AppUser.is_active.is_(True),
+                )
+            )
+            if generation_run_id is None:
+                raise HTTPException(
+                    status_code=404,
+                    detail="Document generation run not found.",
+                )
+            return self._serialize_generation_status(session, generation_run_id)
+
     def get_generation_run(self, session: Session, generation_run_id: str) -> dict[str, Any]:
         # Serialization reads child rows; a GET must not flush independent drafts.
         with session.no_autoflush:

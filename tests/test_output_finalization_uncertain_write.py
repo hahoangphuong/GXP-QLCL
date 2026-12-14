@@ -1,4 +1,5 @@
 """A failed write cannot establish target ownership by matching checksum."""
+from contextlib import nullcontext
 from types import SimpleNamespace
 import pytest
 
@@ -6,9 +7,26 @@ import backend.app.document.output_version as module
 
 
 class FakeSession:
+    """Storage-failure double; preserve the production no-autoflush contract."""
+
     def __init__(self, version):
         self.version = version
         self.flushes = 0
+        self.deleted = ()  # Read-only membership; fake version is intentionally unhashable.
+        self.no_autoflush = nullcontext()
+        self.scalar_reads = 0
+
+    def scalar(self, statement):
+        self.scalar_reads += 1
+        return self.version.document_variant_id
+
+    def get(self, model, key):
+        assert key == self.version.id
+        return self.version
+
+    def is_modified(self, obj, *, include_collections):
+        assert obj is self.version
+        return False
 
     def execute(self, statement):
         return SimpleNamespace(scalar_one_or_none=lambda: self.version)
@@ -72,3 +90,4 @@ def test_uncertain_output_write_never_deletes_checksum_matching_target(monkeypat
     assert storage.deleted is False
     assert storage.checksummed is False
     assert session.flushes == 0
+    assert session.scalar_reads == 1

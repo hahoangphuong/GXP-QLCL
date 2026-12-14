@@ -12,11 +12,13 @@ from sqlalchemy.orm import Session
 import pytest
 
 from backend.app.db.base import Base
-from backend.app.db.enums import CaseState, DocumentVariantType, DocumentGenerationStatus
+from backend.app.db.enums import CaseState, DocumentVariantType, DocumentGenerationStatus, DocumentGenerationStatus
 from backend.app.db.models.phase1 import (
     CapaCycle, Case, Company, Document, DocumentVariant, DocumentVersion, DocumentGenerationRun, DocumentSourceDependency, Site,
 )
 from backend.app.services.document_api import DocumentWorkflowService
+import backend.app.document.output_version as output_version_module
+from backend.app.document.output_version import OutputVersionAllocationError
 
 
 def _seed_binary(tmp_path, *, scope: str):
@@ -327,5 +329,133 @@ def test_document_get_rechecks_committed_metadata_after_cached_identity(tmp_path
                 assert detail["generation_runs"][0]["status"] == "succeeded"
                 assert run.status == DocumentGenerationStatus.PENDING
             cached.rollback()
+    finally:
+        engine.dispose()
+
+
+@pytest.mark.parametrize(
+    "lock_kind",
+    ["allocation_run", "finalization_run", "output_variant"],
+)
+@pytest.mark.parametrize("draft_kind", ["dirty", "deleted"])
+def test_output_identity_refresh_rejects_target_draft_before_flush(tmp_path, lock_kind, draft_kind):
+    """A lock-refresh may never silently replace or autoflush its target draft."""
+    engine, _case_id, _other_case_id, doc_id, _ = _seed_binary(tmp_path, scope="case")
+    try:
+        with Session(engine) as setup:
+            variant = setup.query(DocumentVariant).filter_by(document_id=doc_id).one()
+            run = DocumentGenerationRun(
+                document_id=doc_id,
+                document_variant_id=variant.id,
+                status=DocumentGenerationStatus.PENDING,
+                source_application="Word",
+            )
+            setup.add(run)
+            setup.commit()
+            run_id, variant_id = run.id, variant.id
+
+        with Session(engine, autoflush=True, expire_on_commit=False) as session:
+            if lock_kind == "output_variant":
+                target = session.get(DocumentVariant, variant_id)
+                original = target.is_active
+                if draft_kind == "dirty":
+                    target.is_active = False
+                owner = output_version_module._lock_document_variant_for_output_version
+                target_id = variant_id
+            else:
+                target = session.get(DocumentGenerationRun, run_id)
+                original = target.error_summary
+                if draft_kind == "dirty":
+                    target.error_summary = "UNSAVED-RENDER-DRAFT"
+                owner = (
+                    output_version_module._lock_generation_run_for_output_allocation
+                    if lock_kind == "allocation_run"
+                    else output_version_module._lock_generation_run_for_output_finalization
+                )
+                target_id = run_id
+            if draft_kind == "deleted":
+                session.delete(target)
+
+            unrelated = Company(legal_name="UNSAVED-OUTPUT-LOCK-OTHER")
+            session.add(unrelated)
+            flushes = []
+
+            def forbid_flush(*_args):
+                flushes.append(True)
+                raise AssertionError("Output identity guard must not autoflush drafts")
+
+            event.listen(session, "before_flush", forbid_flush)
+            try:
+                with pytest.raises(OutputVersionAllocationError, match="uncommitted changes"):
+                    owner(session, target_id)
+            finally:
+                event.remove(session, "before_flush", forbid_flush)
+
+            assert flushes == []
+            assert unrelated in session.new
+            if draft_kind == "deleted":
+                assert target in session.deleted
+            else:
+                assert session.is_modified(target, include_collections=False)
+                if lock_kind == "output_variant":
+                    assert target.is_active is False
+                else:
+                    assert target.error_summary == "UNSAVED-RENDER-DRAFT"
+            session.rollback()
+        with Session(engine) as verification:
+            if lock_kind == "output_variant":
+                assert verification.get(DocumentVariant, variant_id).is_active == original
+            else:
+                assert verification.get(DocumentGenerationRun, run_id).error_summary == original
+    finally:
+        engine.dispose()
+
+
+@pytest.mark.parametrize("lock_kind", ["allocation_run", "finalization_run", "output_variant"])
+def test_output_identity_refresh_with_unrelated_pending_draft_never_autoflush(tmp_path, lock_kind):
+    """A valid clean identity lock can proceed without writing another draft."""
+    engine, _case_id, _other_case_id, doc_id, _ = _seed_binary(tmp_path, scope="case")
+    try:
+        with Session(engine) as setup:
+            variant = setup.query(DocumentVariant).filter_by(document_id=doc_id).one()
+            run = DocumentGenerationRun(
+                document_id=doc_id, document_variant_id=variant.id,
+                status=DocumentGenerationStatus.PENDING,
+            )
+            setup.add(run)
+            setup.commit()
+            run_id, variant_id = run.id, variant.id
+
+        with Session(engine, autoflush=True, expire_on_commit=False) as session:
+            if lock_kind == "output_variant":
+                target_id = variant_id
+                owner = output_version_module._lock_document_variant_for_output_version
+            else:
+                target_id = run_id
+                owner = (
+                    output_version_module._lock_generation_run_for_output_allocation
+                    if lock_kind == "allocation_run"
+                    else output_version_module._lock_generation_run_for_output_finalization
+                )
+            staged = Company(legal_name="UNSAVED-CLEAN-OUTPUT-LOCK-OTHER")
+            session.add(staged)
+            flushes = []
+
+            def forbid_flush(*_args):
+                flushes.append(True)
+                raise AssertionError("Output identity lock autoflushed unrelated draft")
+
+            event.listen(session, "before_flush", forbid_flush)
+            try:
+                locked = owner(session, target_id)
+            finally:
+                event.remove(session, "before_flush", forbid_flush)
+
+            assert locked.id == target_id
+            assert staged in session.new
+            assert flushes == []
+            session.rollback()
+        with Session(engine) as verify:
+            assert verify.query(Company).count() == 1
     finally:
         engine.dispose()

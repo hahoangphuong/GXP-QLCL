@@ -12,7 +12,7 @@ from sqlalchemy.orm import Session
 import pytest
 
 from backend.app.db.base import Base
-from backend.app.db.enums import CaseState, DocumentVariantType, DocumentGenerationStatus, DocumentGenerationStatus
+from backend.app.db.enums import CaseState, DocumentVariantType, DocumentGenerationStatus, DocumentGenerationStatus, DocumentGenerationStatus
 from backend.app.db.models.phase1 import (
     CapaCycle, Case, Company, Document, DocumentVariant, DocumentVersion, DocumentGenerationRun, DocumentSourceDependency, Site,
 )
@@ -457,5 +457,135 @@ def test_output_identity_refresh_with_unrelated_pending_draft_never_autoflush(tm
             session.rollback()
         with Session(engine) as verify:
             assert verify.query(Company).count() == 1
+    finally:
+        engine.dispose()
+
+
+def _seed_pending_finalization(tmp_path):
+    from backend.app.document.output_version import OutputVersionAllocation
+
+    engine, case_id, _other_case_id, document_id, _ = _seed_binary(
+        tmp_path, scope="case",
+    )
+    with Session(engine) as setup:
+        version = setup.query(DocumentVersion).join(DocumentVariant).filter(
+            DocumentVariant.document_id == document_id
+        ).one()
+        version.is_current = False
+        version.checksum_sha256 = None
+        run = DocumentGenerationRun(
+            document_id=document_id,
+            document_variant_id=version.document_variant_id,
+            output_document_version_id=version.id,
+            status=DocumentGenerationStatus.PENDING,
+            source_application="Word",
+        )
+        setup.add(run)
+        setup.commit()
+        allocation = OutputVersionAllocation(
+            document_id=document_id,
+            document_variant_id=version.document_variant_id,
+            document_version_id=version.id,
+            generation_run_id=run.id,
+            version_no=version.version_no,
+            storage_root=version.storage_root,
+            storage_relative_path=version.storage_relative_path,
+            original_filename=version.original_filename,
+            storage_binding_id=None,
+        )
+    return engine, allocation
+
+
+@pytest.mark.parametrize("draft_kind", ["dirty_locator", "dirty_current", "deleted"])
+def test_finalization_rejects_version_draft_before_storage_write(tmp_path, draft_kind):
+    """Version target drafts survive a rejected finalize without accidental I/O."""
+    from types import SimpleNamespace
+    from backend.app.document.output_version import (
+        OutputVersionAllocationError, finalize_output_document_version_write,
+    )
+
+    engine, allocation = _seed_pending_finalization(tmp_path)
+    try:
+        with Session(engine, autoflush=True, expire_on_commit=False) as db:
+            version = db.get(DocumentVersion, allocation.document_version_id)
+            if draft_kind == "dirty_locator":
+                version.storage_relative_path = "UNSAVED/local-draft.docx"
+            elif draft_kind == "dirty_current":
+                version.is_current = True
+            else:
+                db.delete(version)
+            unrelated = Company(legal_name="UNSAVED-FINALIZE-OTHER")
+            db.add(unrelated)
+            flushes = []
+            writes = []
+
+            def forbid_flush(*_args):
+                flushes.append(True)
+                raise AssertionError("Finalization may not flush a draft during admission")
+
+            def forbid_write(*_args, **_kwargs):
+                writes.append(True)
+                raise AssertionError("Finalization must not write before draft admission")
+
+            event.listen(db, "before_flush", forbid_flush)
+            try:
+                with pytest.raises(OutputVersionAllocationError, match="Document version has uncommitted changes"):
+                    finalize_output_document_version_write(
+                        db, SimpleNamespace(write_stream=forbid_write),
+                        allocation, binary_payload=b"must-not-write",
+                    )
+            finally:
+                event.remove(db, "before_flush", forbid_flush)
+            assert flushes == []
+            assert writes == []
+            assert unrelated in db.new
+            if draft_kind == "deleted":
+                assert version in db.deleted
+            elif draft_kind == "dirty_locator":
+                assert version.storage_relative_path == "UNSAVED/local-draft.docx"
+            else:
+                assert version.is_current is True
+            db.rollback()
+        with Session(engine) as verify:
+            persisted = verify.get(DocumentVersion, allocation.document_version_id)
+            assert persisted is not None
+            assert persisted.storage_relative_path == allocation.storage_relative_path
+            assert persisted.is_current is False
+    finally:
+        engine.dispose()
+
+
+def test_finalization_rechecks_committed_version_after_cached_identity(tmp_path):
+    """A concurrent persisted locator change must reject stale allocation before I/O."""
+    from types import SimpleNamespace
+    from backend.app.document.output_version import (
+        OutputVersionAllocationError, finalize_output_document_version_write,
+    )
+
+    engine, allocation = _seed_pending_finalization(tmp_path)
+    try:
+        with Session(engine, expire_on_commit=False) as cached:
+            version = cached.get(DocumentVersion, allocation.document_version_id)
+            assert version.storage_relative_path == allocation.storage_relative_path
+            cached.commit()  # Release the read transaction; preserve cached identity.
+
+            with Session(engine) as writer:
+                updated = writer.get(DocumentVersion, allocation.document_version_id)
+                updated.storage_relative_path = "synthetic/committed-new-target.docx"
+                writer.commit()
+
+            writes = []
+            def forbid_write(*_args, **_kwargs):
+                writes.append(True)
+                raise AssertionError("Stale allocation must fail before storage I/O")
+
+            with pytest.raises(OutputVersionAllocationError, match="finalization allocation identity mismatch"):
+                finalize_output_document_version_write(
+                    cached, SimpleNamespace(write_stream=forbid_write),
+                    allocation, binary_payload=b"must-not-write",
+                )
+            assert writes == []
+            assert version.storage_relative_path == "synthetic/committed-new-target.docx"
+            cached.rollback()
     finally:
         engine.dispose()

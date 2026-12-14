@@ -645,16 +645,42 @@ def finalize_output_document_version_write(
         allocation.generation_run_id,
     )
     _assert_generation_run_finalizable(generation_run)
-    stmt: Select[tuple[DocumentVersion]] = select(DocumentVersion).where(
-        DocumentVersion.id == allocation.document_version_id
-    )
-    document_version = session.execute(stmt).scalar_one_or_none()
-    if document_version is None:
-        raise OutputVersionAllocationError(f"Allocated DocumentVersion {allocation.document_version_id!r} was not found.")
+    # Never validate an allocation from a cached, potentially stale
+    # DocumentVersion. Keep lock order consistent with the binary reader:
+    # GenerationRun -> DocumentVariant -> DocumentVersion. Resolve the variant
+    # identity from committed scalars without flushing the caller's drafts.
+    with session.no_autoflush:
+        persisted_variant_id = session.scalar(
+            select(DocumentVersion.document_variant_id)
+            .where(DocumentVersion.id == allocation.document_version_id)
+        )
+    if persisted_variant_id is None:
+        raise OutputVersionAllocationError(
+            f"Allocated DocumentVersion {allocation.document_version_id!r} was not found."
+        )
     variant = _lock_document_variant_for_output_version(
         session,
-        document_version.document_variant_id,
+        persisted_variant_id,
     )
+    with session.no_autoflush:
+        cached_version = session.get(DocumentVersion, allocation.document_version_id)
+        if cached_version is not None and (
+            cached_version in session.deleted
+            or session.is_modified(cached_version, include_collections=True)
+        ):
+            raise OutputVersionAllocationError(
+                "Document version has uncommitted changes; resolve the draft before output finalization."
+            )
+        document_version = session.execute(
+            select(DocumentVersion)
+            .where(DocumentVersion.id == allocation.document_version_id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        ).scalar_one_or_none()
+    if document_version is None:
+        raise OutputVersionAllocationError(
+            f"Allocated DocumentVersion {allocation.document_version_id!r} was not found."
+        )
     _assert_finalization_allocation_identity(
         generation_run,
         document_version,

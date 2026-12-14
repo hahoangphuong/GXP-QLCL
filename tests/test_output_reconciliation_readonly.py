@@ -52,6 +52,7 @@ def test_reconciliation_matches_exact_root_and_path_without_storage_access():
     matched, missing = report.items[1], report.items[0]
     assert matched.classification == "registered_exact_document_version_locator"
     assert matched.versions[0].version_id == "v-1"
+    assert matched.versions[0].checksum_sha256 == "abc"
     assert matched.versions[0].generation_run_statuses == ("succeeded",)
     assert missing.classification == "no_exact_document_version_reference"
     assert missing.versions == ()

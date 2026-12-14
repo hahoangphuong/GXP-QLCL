@@ -3197,7 +3197,7 @@ def test_render_cleanup_preserves_target_before_finalizer_returns_checksum():
         shutil.rmtree(root, ignore_errors=True)
 
 
-def test_render_route_removes_new_output_when_db_commit_fails(monkeypatch):
+def test_render_route_retains_unowned_output_when_commit_outcome_uncertain(monkeypatch):
     storage, root = _build_storage()
     try:
         target = root / "inspection" / "2026" / "orphan.docx"
@@ -3242,7 +3242,8 @@ def test_render_route_removes_new_output_when_db_commit_fails(monkeypatch):
             )
         except HTTPException as exc:
             assert exc.status_code == 500
-            assert "Document DB commit failed" in exc.detail
+            assert "Document DB commit outcome could not be confirmed" in exc.detail
+            assert "pending reconciliation" in exc.detail
             assert "atomic generation-conditional delete" in exc.detail
         else:
             raise AssertionError("Expected DB commit failure")
@@ -3252,7 +3253,7 @@ def test_render_route_removes_new_output_when_db_commit_fails(monkeypatch):
         shutil.rmtree(root, ignore_errors=True)
 
 
-def test_render_route_preserves_replaced_output_when_db_commit_fails(monkeypatch):
+def test_render_route_preserves_replaced_output_when_commit_outcome_uncertain(monkeypatch):
     storage, root = _build_storage()
     try:
         target = root / "inspection" / "2026" / "replaced.docx"
@@ -3303,7 +3304,8 @@ def test_render_route_preserves_replaced_output_when_db_commit_fails(monkeypatch
             )
         except HTTPException as exc:
             assert exc.status_code == 500
-            assert "Document DB commit failed and output cleanup also failed" in exc.detail
+            assert "Document DB commit outcome could not be confirmed" in exc.detail
+            assert "pending reconciliation" in exc.detail
             assert "atomic generation-conditional delete" in exc.detail
         else:
             raise AssertionError(

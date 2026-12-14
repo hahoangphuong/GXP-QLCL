@@ -5,7 +5,7 @@ from typing import Literal
 import tempfile
 from urllib.parse import quote
 
-from fastapi import Depends, HTTPException, Request
+from fastapi import Body, Depends, HTTPException, Request, Response
 from fastapi.responses import StreamingResponse
 from sqlalchemy.orm import Session
 
@@ -198,6 +198,22 @@ def register_document_routes(app, session_factory) -> None:
         require_permissions(user, {"document.read"})
         result = service.get_generation_run(session, generation_run_id)
         return DocumentGenerationRunStatusRead(**result)
+
+    def resolve_document_generation_run_by_idempotency_key(
+        response: Response,
+        idempotency_key: str = Body(..., embed=True, min_length=1, max_length=128),
+        session: Session = dependency,
+        user: AuthenticatedUser = Depends(get_authenticated_user),
+    ):
+        # POST keeps opaque idempotency keys out of URL/query logs. Read-only:
+        # response is an observation of persisted DB state, not retry approval.
+        require_permissions(user, {"document.read"})
+        response.headers["Cache-Control"] = "private, no-store"
+        return DocumentGenerationRunStatusRead(
+            **service.resolve_generation_run_by_idempotency_key(
+                session, idempotency_key=idempotency_key, user=user,
+            )
+        )
 
     def get_document_detail(
         document_id: str,
@@ -446,6 +462,13 @@ def register_document_routes(app, session_factory) -> None:
         get_case_qdkt_readiness,
         methods=["GET"],
         response_model=CaseQdKtRuntimeReadinessRead,
+        tags=["documents"],
+    )
+    app.add_api_route(
+        "/document-generation-runs/resolve-idempotency",
+        resolve_document_generation_run_by_idempotency_key,
+        methods=["POST"],
+        response_model=DocumentGenerationRunStatusRead,
         tags=["documents"],
     )
     app.add_api_route(

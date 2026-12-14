@@ -1,6 +1,7 @@
 """A raised storage write does not establish target ownership for cleanup."""
 from __future__ import annotations
 
+from contextlib import nullcontext
 from hashlib import sha256
 from types import SimpleNamespace
 
@@ -10,8 +11,28 @@ from backend.app.document import output_version as owner
 
 
 class _Session:
+    """Minimal ORM-compatible session for storage-exception tests."""
+
+    def __init__(self):
+        self.version = SimpleNamespace(id="version", document_variant_id="variant")
+        self.no_autoflush = nullcontext()
+        self.deleted = set()
+        self.scalar_reads = 0
+
+    def scalar(self, _stmt):
+        self.scalar_reads += 1
+        return self.version.document_variant_id
+
+    def get(self, _model, key):
+        assert key == self.version.id
+        return self.version
+
+    def is_modified(self, item, *, include_collections):
+        assert item is self.version
+        return False
+
     def execute(self, _stmt):
-        return SimpleNamespace(scalar_one_or_none=lambda: SimpleNamespace(id="version", document_variant_id="variant"))
+        return SimpleNamespace(scalar_one_or_none=lambda: self.version)
 
 
 class _WriteThenRaiseStorage:
@@ -65,9 +86,11 @@ def test_finalization_storage_write_exception_never_deletes_unproven_target(
         storage_root="inspection", storage_relative_path="2026/case/rendered.docx",
         original_filename="rendered.docx", storage_binding_id=None,
     )
+    session = _Session()
     with pytest.raises((OSError, RuntimeError), match="simulated storage failure"):
         owner.finalize_output_document_version_write(
-            _Session(), storage, allocation, binary_payload=b"rendered-document",
+            session, storage, allocation, binary_payload=b"rendered-document",
         )
+    assert session.scalar_reads == 1
     assert storage.deleted is should_delete
     assert storage.persisted == (None if should_delete else persisted)

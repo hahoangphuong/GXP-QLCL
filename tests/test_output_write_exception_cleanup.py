@@ -16,7 +16,7 @@ class _Session:
     def __init__(self):
         self.version = SimpleNamespace(id="version", document_variant_id="variant")
         self.no_autoflush = nullcontext()
-        self.deleted = set()
+        self.deleted = ()  # Read-only membership; fake version is intentionally unhashable.
         self.scalar_reads = 0
 
     def scalar(self, _stmt):
